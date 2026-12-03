@@ -1,0 +1,95 @@
+import mujoco
+import numpy as np
+import pytest
+import torch
+
+from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE, ControlConfig
+from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, generate_terrain
+
+
+def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tmp_path) -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import HEIGHT_PROBES_M, TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            len(KINDS),
+            ControlConfig(),
+            VelocityTrackingConfig(),
+            TerrainCurriculumConfig(crossing_pause_s=1.0),
+        )
+        terrain = env.terrain
+        _, held_out_seed = TERRAIN_SETS["held-out"]
+        for course in terrain.courses:
+            kind, level = course["terrain"], course["level"]
+            kind_index = KINDS.index(kind)
+            terrain.level[kind_index] = level
+            assert course["seed"] != held_out_seed
+            scene = generate_terrain(
+                tmp_path / f"{kind}-{level}",
+                kind,
+                seed=course["seed"],
+                parameter_overrides=course["parameters"],
+            )
+            model = mujoco.MjModel.from_xml_path(str(scene))
+            data = mujoco.MjData(model)
+            mujoco.mj_forward(model, data)
+            points_xy = [(x, y) for x in (0.71, 0.98, 1.22, 1.45, 1.72, 2.25) for y in (0.0, 0.2)]
+            query = torch.tensor(points_xy).expand(len(KINDS), -1, -1).clone()
+            query[..., 1] += terrain.origin_y()[:, None]
+            heights = terrain.height_at(query)[kind_index].numpy()
+            mujoco_heights = [
+                1.0
+                - mujoco.mj_ray(
+                    model,
+                    data,
+                    np.array([x, y, 1.0]),
+                    np.array([0.0, 0.0, -1.0]),
+                    None,
+                    True,
+                    -1,
+                    np.empty(1, dtype=np.int32),
+                )
+                for x, y in points_xy
+            ]
+            np.testing.assert_allclose(heights, mujoco_heights, atol=2e-6)
+
+        terrain.level.zero_()
+        ramp = KINDS.index("ramp")
+        first_ramp = next(course for course in terrain.courses if course["terrain"] == "ramp")
+        finish_x = first_ramp["finish_x_m"]
+        position_indices = env.robot.get_link("base").joints[0].qs_idx_local[:3]
+        qpos = env.robot.get_qpos().clone()
+        qpos[ramp, position_indices[0]] = finish_x + 0.05
+        qpos[ramp, position_indices[2]] += 0.05
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        outcome = env.step(torch.zeros(len(KINDS), ACTION_SIZE))
+        assert outcome.truncated[ramp] and not outcome.terminated[ramp]
+        assert terrain.level[ramp] == 1
+        assert env.state.base_pos[ramp, 0] == pytest.approx(0.0, abs=1e-6)
+        assert env.state.base_pos[ramp, 1] == terrain.origin_y()[ramp]
+        assert terrain.metrics()["crossings"][ramp] == [1, 0, 0]
+
+        qpos = env.robot.get_qpos().clone()
+        qpos[ramp, position_indices[1]] += 1.2
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        outcome = env.step(torch.zeros(len(KINDS), ACTION_SIZE))
+        assert outcome.terminated[ramp] and not outcome.fell[ramp]
+        assert terrain.level[ramp] == 0
+        assert terrain.metrics()["failures"][ramp] == [0, 1, 0]
+
+        actor_obs, critic_obs = env.observations()
+        assert actor_obs.shape == (len(KINDS), OBSERVATION_SIZE)
+        assert critic_obs.shape == (len(KINDS), OBSERVATION_SIZE + 3 + len(HEIGHT_PROBES_M))
+        torch.testing.assert_close(critic_obs[:, :OBSERVATION_SIZE], actor_obs)
+
+        env.episode_steps.fill_(env.command_steps - 1)
+        env.step(torch.zeros(len(KINDS), ACTION_SIZE))
+        torch.testing.assert_close(env.commands[terrain.crossing], torch.zeros(3, 3))
+        env.episode_steps.fill_(env.command_steps + env.crossing_pause_steps - 1)
+        env.step(torch.zeros(len(KINDS), ACTION_SIZE))
+        torch.testing.assert_close(env.commands[terrain.crossing], terrain.command.expand(3, -1))
+    finally:
+        gs.destroy()

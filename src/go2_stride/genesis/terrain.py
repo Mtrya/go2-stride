@@ -1,0 +1,160 @@
+"""Terrain courses and per-environment progression for Genesis training."""
+
+from dataclasses import asdict, dataclass, replace
+from math import cos, isfinite, sin, tan
+
+import genesis as gs
+import torch
+
+from go2_stride.interface import COMMAND_LIMITS
+from go2_stride.mujoco.terrain import DEVELOPMENT, KINDS, terrain_course
+
+HEIGHT_PROBES_M = tuple((x, y) for x in (-0.25, 0.0, 0.25, 0.5) for y in (-0.18, 0.0, 0.18))
+
+
+@dataclass(frozen=True)
+class TerrainCurriculumConfig:
+    ramp_angles_deg: tuple[float, ...] = (2.0, 4.0, 8.0)
+    stair_rises_m: tuple[float, ...] = (0.012, 0.025, 0.045)
+    obstacle_heights_m: tuple[float, ...] = (0.012, 0.030, 0.055)
+    crossing_speed_m_s: float = 0.5
+    crossing_pause_s: float = 0.0
+
+    def __post_init__(self) -> None:
+        levels = (self.ramp_angles_deg, self.stair_rises_m, self.obstacle_heights_m)
+        if not levels[0] or any(len(values) != len(levels[0]) for values in levels):
+            raise ValueError("Each terrain kind must have the same nonzero number of levels")
+        limits = (
+            DEVELOPMENT.ramp_angle_deg,
+            DEVELOPMENT.stair_rise_m,
+            DEVELOPMENT.obstacle_height_m,
+        )
+        for values, maximum in zip(levels, limits, strict=True):
+            if not all(low < high for low, high in zip((0.0, *values), values)) or not (
+                values[-1] <= maximum
+            ):
+                raise ValueError(
+                    f"Terrain levels must increase from above zero to at most {maximum}"
+                )
+        if not 0 < self.crossing_speed_m_s <= COMMAND_LIMITS[0]:
+            raise ValueError("The crossing speed must be positive and within the forward limit")
+        if not isfinite(self.crossing_pause_s) or self.crossing_pause_s < 0:
+            raise ValueError("The crossing pause must be finite and nonnegative")
+
+
+class TerrainCurriculum:
+    def __init__(self, scene, num_envs: int, config: TerrainCurriculumConfig, seed: int) -> None:
+        self.num_levels = len(config.ramp_angles_deg)
+        self.kind = torch.arange(num_envs, device=gs.device) % len(KINDS)
+        self.level = torch.zeros_like(self.kind)
+        self.crossing = self.kind != 0
+        self.command = torch.tensor((config.crossing_speed_m_s, 0, 0), device=gs.device)
+        self._probes = torch.tensor(HEIGHT_PROBES_M, device=gs.device)
+        self._origin_y = torch.zeros((len(KINDS), self.num_levels), device=gs.device)
+        self._finish_x = torch.zeros_like(self._origin_y)
+        self._origin_y[0] = -16.0
+        self._width = DEVELOPMENT.width_m
+        self._wins = torch.zeros((len(KINDS), self.num_levels), dtype=torch.long, device=gs.device)
+        self._failures = torch.zeros_like(self._wins)
+        box_count = max(DEVELOPMENT.stair_count + 1, DEVELOPMENT.obstacle_count, 2)
+        # Local top-center x/y/z, projected half-width in x, half-width in y, and slope.
+        self._surfaces = torch.zeros((*self._origin_y.shape, box_count, 6), device=gs.device)
+        self.courses = []
+        ground = gs.materials.Rigid(friction=1.0)
+        for terrain_index, kind in enumerate(KINDS[1:], start=1):
+            for level in range(self.num_levels):
+                parameters = replace(
+                    DEVELOPMENT,
+                    ramp_angle_deg=config.ramp_angles_deg[level],
+                    stair_rise_m=config.stair_rises_m[level],
+                    obstacle_height_m=config.obstacle_heights_m[level],
+                )
+                course_seed = ((seed + 1) << 32) + terrain_index * self.num_levels + level
+                boxes, finish = terrain_course(kind, parameters, course_seed)
+                origin_y = 4.0 * ((terrain_index - 1) * self.num_levels + level)
+                self._origin_y[terrain_index, level] = origin_y
+                self._finish_x[terrain_index, level] = finish
+                self.courses.append(
+                    {
+                        "terrain": kind,
+                        "level": level,
+                        "parameters": asdict(parameters),
+                        "seed": course_seed,
+                        "finish_x_m": finish,
+                    }
+                )
+                for index, box in enumerate(boxes):
+                    x, y, z = box.center_m
+                    hx, hy, hz = box.half_size_m
+                    pitch = box.pitch_rad
+                    scene.add_entity(
+                        gs.morphs.Box(
+                            pos=(x, y + origin_y, z),
+                            quat=box.quat_wxyz,
+                            size=(2 * hx, 2 * hy, 2 * hz),
+                            fixed=True,
+                            visualization=False,
+                            batch_fixed_verts=False,
+                        ),
+                        material=ground,
+                    )
+                    self._surfaces[terrain_index, level, index] = torch.tensor(
+                        (
+                            x + hz * sin(pitch),
+                            y,
+                            z + hz * cos(pitch),
+                            hx * cos(pitch),
+                            hy,
+                            -tan(pitch),
+                        ),
+                        device=gs.device,
+                    )
+
+    def origin_y(self) -> torch.Tensor:
+        return self._origin_y[self.kind, self.level]
+
+    def height_at(self, positions_xy: torch.Tensor) -> torch.Tensor:
+        """Return course surface heights for each environment's world-frame query points."""
+        local_x = positions_xy[..., 0]
+        local_y = positions_xy[..., 1] - self.origin_y()[:, None]
+        surfaces = self._surfaces[self.kind, self.level]
+        x, y, z, hx, hy, slope = surfaces.unbind(dim=-1)
+        dx = local_x[..., None] - x[:, None]
+        dy = local_y[..., None] - y[:, None]
+        on_top = (dx.abs() <= hx[:, None]) & (dy.abs() <= hy[:, None])
+        return torch.where(on_top, z[:, None] + slope[:, None] * dx, 0).amax(dim=-1).clamp_min(0)
+
+    def critic_heights(self, base_pos: torch.Tensor, quat_wxyz: torch.Tensor) -> torch.Tensor:
+        w, x, y, z = quat_wxyz.unbind(dim=-1)
+        heading = torch.stack((1 - 2 * (y.square() + z.square()), 2 * (w * z + x * y)), dim=-1)
+        heading = torch.nn.functional.normalize(heading, dim=-1)
+        forward, left = heading, torch.stack((-heading[:, 1], heading[:, 0]), dim=-1)
+        probes = (
+            base_pos[:, None, :2]
+            + self._probes[None, :, :1] * forward[:, None]
+            + self._probes[None, :, 1:] * left[:, None]
+        )
+        return base_pos[:, 2:3] - self.height_at(probes)
+
+    def route_status(self, base_pos: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        outside = (base_pos[:, 1] - self.origin_y()).abs() > self._width / 2
+        crossed = (base_pos[:, 0] >= self._finish_x[self.kind, self.level]) & ~outside
+        return self.crossing & crossed, self.crossing & outside
+
+    def advance(self, done: torch.Tensor, success: torch.Tensor) -> None:
+        failure = done & self.crossing & ~success
+        index = self.kind * self.num_levels + self.level
+        self._wins.view(-1).scatter_add_(0, index, success.long())
+        self._failures.view(-1).scatter_add_(0, index, failure.long())
+        self.level = (self.level + success.long() - failure.long()).clamp(0, self.num_levels - 1)
+
+    def metrics(self) -> dict:
+        return {
+            "level_counts": torch.bincount(
+                self.kind * self.num_levels + self.level, minlength=len(KINDS) * self.num_levels
+            )
+            .reshape(len(KINDS), self.num_levels)
+            .tolist(),
+            "crossings": self._wins.tolist(),
+            "failures": self._failures.tolist(),
+        }

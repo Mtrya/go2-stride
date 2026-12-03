@@ -20,12 +20,23 @@ class PolicyConfig:
     action_size: int = ACTION_SIZE
     hidden_sizes: tuple[int, ...] = (128, 128)
     initial_std: float = 0.5
+    actor_history: str = "none"
+    history_size: int = 0
 
     def __post_init__(self) -> None:
         if min(self.actor_obs_size, self.critic_obs_size, self.action_size, *self.hidden_sizes) < 1:
             raise ValueError("Network dimensions must be positive")
         if not isfinite(self.initial_std) or self.initial_std <= 0:
             raise ValueError("initial_std must be finite and positive")
+        if type(self.history_size) is not int:
+            raise ValueError("Actor history size must be an integer")
+        if self.actor_history == "none" and self.history_size == 0:
+            return
+        if self.actor_history == "window" and self.history_size > 1:
+            return
+        if self.actor_history == "gru" and self.history_size > 0:
+            return
+        raise ValueError("Use no history, a window of at least two frames, or a positive GRU width")
 
 
 def _mlp(input_size: int, hidden_sizes: tuple[int, ...], output_size: int) -> nn.Sequential:
@@ -37,25 +48,101 @@ def _mlp(input_size: int, hidden_sizes: tuple[int, ...], output_size: int) -> nn
     return nn.Sequential(*layers)
 
 
+class WindowActor(nn.Module):
+    def __init__(self, config: PolicyConfig) -> None:
+        super().__init__()
+        self.state_shape = (config.history_size - 1, config.actor_obs_size)
+        self.network = _mlp(
+            config.history_size * config.actor_obs_size, (52, 96), config.action_size
+        )
+
+    def forward(
+        self, observation: torch.Tensor, state: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        window = torch.cat((state, observation.unsqueeze(-2)), dim=-2)
+        return self.network(window.flatten(-2)), window[..., 1:, :]
+
+
+class RecurrentActor(nn.Module):
+    def __init__(self, config: PolicyConfig) -> None:
+        super().__init__()
+        self.state_shape = (config.history_size,)
+        self.cell = nn.GRUCell(config.actor_obs_size, config.history_size)
+        self.network = _mlp(config.history_size, (96,), config.action_size)
+
+    def forward(
+        self, observation: torch.Tensor, state: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        state = self.cell(observation, state)
+        return self.network(state), state
+
+
 class ActorCritic(nn.Module):
     """The actor sees proprioception, and the critic can take privileged inputs."""
 
     def __init__(self, config: PolicyConfig = PolicyConfig()) -> None:
         super().__init__()
         self.config = config
-        self.actor = _mlp(config.actor_obs_size, config.hidden_sizes, config.action_size)
+        if config.actor_history == "window":
+            self.actor = WindowActor(config)
+        elif config.actor_history == "gru":
+            self.actor = RecurrentActor(config)
+        else:
+            self.actor = _mlp(config.actor_obs_size, config.hidden_sizes, config.action_size)
         self.critic = _mlp(config.critic_obs_size, config.hidden_sizes, 1)
         self.log_std = nn.Parameter(torch.full((config.action_size,), log(config.initial_std)))
 
-    def distribution(self, actor_obs: torch.Tensor) -> Normal:
-        """Return the Gaussian before squashing to the joint-action bounds."""
-        mean = self.actor(actor_obs)
+    def initial_actor_state(self, batch_shape: tuple[int, ...] = ()) -> torch.Tensor | None:
+        if self.config.actor_history == "none":
+            return None
+        return self.log_std.new_zeros((*batch_shape, *self.actor.state_shape))
+
+    @staticmethod
+    def reset_actor_state(state: torch.Tensor | None, done: torch.Tensor) -> torch.Tensor | None:
+        if state is None:
+            return None
+        batch_mask = done.reshape((*done.shape, *(1,) * (state.ndim - done.ndim)))
+        return state.masked_fill(batch_mask, 0)
+
+    def actor_step(
+        self, actor_obs: torch.Tensor, state: torch.Tensor | None
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        if self.config.actor_history == "none":
+            return self.actor(actor_obs), None
+        if state is None:
+            raise ValueError("Initialize the actor state before evaluating a history policy")
+        return self.actor(actor_obs, state)
+
+    def _distribution(self, mean: torch.Tensor) -> Normal:
         std = self.log_std.clamp(-8, 2).exp().expand_as(mean)
         return Normal(mean, std, validate_args=False)
 
+    def distribution(self, actor_obs: torch.Tensor) -> Normal:
+        """Return the Gaussian for one frame from the initial actor state."""
+        mean, _ = self.actor_step(actor_obs, self.initial_actor_state(actor_obs.shape[:-1]))
+        return self._distribution(mean)
+
+    def distribution_step(
+        self, actor_obs: torch.Tensor, state: torch.Tensor | None
+    ) -> tuple[Normal, torch.Tensor | None]:
+        mean, state = self.actor_step(actor_obs, state)
+        return self._distribution(mean), state
+
+    def sequence_distribution(
+        self, actor_obs: torch.Tensor, state: torch.Tensor, done: torch.Tensor
+    ) -> Normal:
+        """Run time-major observations with the same update and reset as deployment."""
+        means = []
+        for frame, reset in zip(actor_obs, done, strict=True):
+            mean, state = self.actor_step(frame, state)
+            means.append(mean)
+            state = self.reset_actor_state(state, reset)
+        return self._distribution(torch.stack(means))
+
     def forward(self, actor_obs: torch.Tensor) -> torch.Tensor:
-        """Deterministic bounded actions for deployment."""
-        return self.actor(actor_obs).tanh()
+        """Deterministic bounded actions from the initial actor state."""
+        mean, _ = self.actor_step(actor_obs, self.initial_actor_state(actor_obs.shape[:-1]))
+        return mean.tanh()
 
     def value(self, critic_obs: torch.Tensor) -> torch.Tensor:
         return self.critic(critic_obs).squeeze(-1)

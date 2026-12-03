@@ -141,6 +141,10 @@ class Go2MuJoCoSim:
         """Physics integration timestep in seconds."""
         return float(self.model.opt.timestep)
 
+    def set_base_lateral_force(self, force_n: float) -> None:
+        """Set the world +Y force at the base center of mass."""
+        self.data.xfrc_applied[self._base_body_id, 1] = force_n
+
     def reset_to_standing(
         self,
         joint_targets_rad: Mapping[str, float] | None = None,

@@ -65,6 +65,7 @@ class PolicyStep:
     mean: torch.Tensor
     std: torch.Tensor
     value: torch.Tensor
+    next_actor_state: torch.Tensor | None = None
 
     @property
     def action(self) -> torch.Tensor:
@@ -85,6 +86,7 @@ class RolloutBuffer:
             raise ValueError("Rollout steps and num_envs must be positive")
         self.steps = steps
         self.position = 0
+        self.initial_actor_state: torch.Tensor | None = None
         shape = (steps, num_envs)
         self.actor_obs = torch.empty(*shape, policy.actor_obs_size, device=device)
         self.critic_obs = torch.empty(*shape, policy.critic_obs_size, device=device)
@@ -126,6 +128,7 @@ class RolloutBuffer:
 
     def clear(self) -> None:
         self.position = 0
+        self.initial_actor_state = None
 
 
 class PPO:
@@ -135,8 +138,13 @@ class PPO:
         self.optimizer = torch.optim.Adam(policy.parameters(), lr=config.learning_rate)
 
     @torch.no_grad()
-    def sample(self, actor_obs: torch.Tensor, critic_obs: torch.Tensor) -> PolicyStep:
-        distribution = self.policy.distribution(actor_obs)
+    def sample(
+        self,
+        actor_obs: torch.Tensor,
+        critic_obs: torch.Tensor,
+        actor_state: torch.Tensor | None = None,
+    ) -> PolicyStep:
+        distribution, next_actor_state = self.policy.distribution_step(actor_obs, actor_state)
         raw_action = distribution.sample()
         return PolicyStep(
             raw_action,
@@ -144,6 +152,7 @@ class PPO:
             distribution.loc,
             distribution.scale,
             self.policy.value(critic_obs),
+            next_actor_state,
         )
 
     def update(self, rollout: RolloutBuffer) -> dict[str, float]:
@@ -159,27 +168,50 @@ class PPO:
             config.gamma,
             config.gae_lambda,
         )
-        advantages = advantages.flatten()
         advantages = (advantages - advantages.mean()) / (advantages.std(unbiased=False) + 1e-8)
-        returns = returns.flatten()
-        actor_obs = rollout.actor_obs.flatten(0, 1)
-        critic_obs = rollout.critic_obs.flatten(0, 1)
-        raw_actions = rollout.raw_actions.flatten(0, 1)
-        old_log_probs = rollout.log_probs.flatten()
+        state = rollout.initial_actor_state
+        done = rollout.terminated | rollout.truncated
+        sequence_batch = state is not None
+        if sequence_batch != (self.policy.config.actor_history != "none"):
+            raise ValueError("Rollout actor state must match the policy history")
+
+        def samples(tensor: torch.Tensor) -> torch.Tensor:
+            return tensor if sequence_batch else tensor.flatten(0, 1)
+
+        actor_obs = samples(rollout.actor_obs)
+        critic_obs = samples(rollout.critic_obs)
+        raw_actions = samples(rollout.raw_actions)
+        old_log_probs = samples(rollout.log_probs)
+        advantages = samples(advantages)
+        returns = samples(returns)
+        batch_size = advantages.shape[1] if sequence_batch else advantages.numel()
+        minibatch_size = (
+            max(1, config.minibatch_size // rollout.steps)
+            if sequence_batch
+            else config.minibatch_size
+        )
+
+        def distribution_for(indices: torch.Tensor | slice) -> Normal:
+            if state is None:
+                return self.policy.distribution(actor_obs[indices])
+            return self.policy.sequence_distribution(
+                actor_obs[:, indices], state[indices], done[:, indices]
+            )
 
         totals = torch.zeros(3, device=actor_obs.device)
         sample_count = 0
         for _ in range(config.epochs):
-            permutation = torch.randperm(advantages.numel(), device=advantages.device)
-            for indices in permutation.split(config.minibatch_size):
-                distribution = self.policy.distribution(actor_obs[indices])
+            permutation = torch.randperm(batch_size, device=advantages.device)
+            for indices in permutation.split(minibatch_size):
+                batch = (slice(None), indices) if sequence_batch else indices
+                distribution = distribution_for(indices)
                 # The tanh Jacobian cancels in the ratio at a fixed sampled action.
-                log_probs = distribution.log_prob(raw_actions[indices]).sum(dim=-1)
-                ratio = (log_probs - old_log_probs[indices]).exp()
+                log_probs = distribution.log_prob(raw_actions[batch]).sum(dim=-1)
+                ratio = (log_probs - old_log_probs[batch]).exp()
                 clipped = ratio.clamp(1 - config.clip_ratio, 1 + config.clip_ratio)
-                advantage = advantages[indices]
+                advantage = advantages[batch]
                 policy_loss = -torch.minimum(ratio * advantage, clipped * advantage).mean()
-                value_loss = (self.policy.value(critic_obs[indices]) - returns[indices]).square()
+                value_loss = (self.policy.value(critic_obs[batch]) - returns[batch]).square()
                 value_loss = value_loss.mean()
                 entropy = squashed_entropy(distribution).mean()
                 loss = policy_loss + config.value_coef * value_loss - config.entropy_coef * entropy
@@ -189,14 +221,16 @@ class PPO:
                 torch.nn.utils.clip_grad_norm_(self.policy.parameters(), config.max_grad_norm)
                 self.optimizer.step()
 
-                totals += torch.stack((policy_loss, value_loss, entropy)).detach() * indices.numel()
-                sample_count += indices.numel()
+                totals += (
+                    torch.stack((policy_loss, value_loss, entropy)).detach() * advantage.numel()
+                )
+                sample_count += advantage.numel()
 
         with torch.no_grad():
             old_distribution = Normal(
-                rollout.means.flatten(0, 1), rollout.stds.flatten(0, 1), validate_args=False
+                samples(rollout.means), samples(rollout.stds), validate_args=False
             )
-            new_distribution = self.policy.distribution(actor_obs)
+            new_distribution = distribution_for(slice(None))
             # A bijective tanh preserves the KL between the two action distributions.
             kl = kl_divergence(old_distribution, new_distribution).sum(dim=-1).mean().item()
 

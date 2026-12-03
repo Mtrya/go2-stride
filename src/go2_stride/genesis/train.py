@@ -37,12 +37,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", required=True, type=Path, help="Directory for this run")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument(
-        "--config", type=Path, help="TOML training, environment, terrain, control, and PPO settings"
+        "--config",
+        type=Path,
+        help="TOML training, environment, terrain, control, policy, and PPO settings",
     )
     parser.add_argument("--num-envs", type=int, help="Override the parallel environment count")
     parser.add_argument("--iterations", type=int, help="Override the number of PPO updates")
     parser.add_argument("--rollout-steps", type=int, help="Override the number of steps per update")
     parser.add_argument("--seed", type=int, help="Override the random seed")
+    parser.add_argument("--actor-history", choices=("none", "window", "gru"))
+    parser.add_argument("--history-size", type=int, help="Window length or GRU hidden width")
     parser.add_argument(
         "--init-policy", type=Path, help="Initialize model weights from a checkpoint"
     )
@@ -61,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     from go2_stride.mujoco.terrain import KINDS
 
     settings = {} if args.config is None else tomllib.loads(args.config.read_text())
-    unknown = settings.keys() - {"training", "environment", "terrain", "control", "ppo"}
+    unknown = settings.keys() - {"training", "environment", "terrain", "control", "policy", "ppo"}
     if unknown:
         parser.error(f"Unknown config sections: {', '.join(sorted(unknown))}")
     overrides = {
@@ -76,7 +80,17 @@ def main(argv: list[str] | None = None) -> int:
         PPOConfig(minibatch_size=2048, entropy_coef=0.004), **settings.get("ppo", {})
     )
     control = ControlConfig(**settings.get("control", {}))
-    flat_policy_config = PolicyConfig(critic_obs_size=OBSERVATION_SIZE + 3)
+    policy_settings = settings.get("policy", {})
+    if policy_settings.keys() - {"actor_history", "history_size"}:
+        parser.error("Only the actor history settings may be changed in [policy]")
+    policy_overrides = {
+        field: getattr(args, field)
+        for field in ("actor_history", "history_size")
+        if getattr(args, field) is not None
+    }
+    flat_policy_config = PolicyConfig(
+        critic_obs_size=OBSERVATION_SIZE + 3, **(policy_settings | policy_overrides)
+    )
     policy_config = (
         replace(
             flat_policy_config,
@@ -133,14 +147,16 @@ def main(argv: list[str] | None = None) -> int:
             }
         (args.output / "config.json").write_text(json.dumps(config, indent=2) + "\n")
         start = monotonic()
+        actor_state = policy.initial_actor_state((env.num_envs,))
         with (args.output / "training.jsonl").open("w", buffering=1) as log:
             for iteration in range(1, training.iterations + 1):
+                rollout.initial_actor_state = actor_state
                 errors = torch.zeros(3, device=env.device)
                 falls = torch.zeros((), device=env.device, dtype=torch.long)
                 for _ in range(training.rollout_steps):
                     with torch.no_grad():
                         actor_obs, critic_obs = env.observations()
-                        sample = learner.sample(actor_obs, critic_obs)
+                        sample = learner.sample(actor_obs, critic_obs, actor_state)
                         outcome = env.step(sample.action)
                         next_values = policy.value(outcome.next_critic_obs)
                         rollout.add(
@@ -151,6 +167,9 @@ def main(argv: list[str] | None = None) -> int:
                             next_values,
                             outcome.terminated,
                             outcome.truncated,
+                        )
+                        actor_state = policy.reset_actor_state(
+                            sample.next_actor_state, outcome.terminated | outcome.truncated
                         )
                         errors += outcome.tracking_error_sq.sum(dim=0)
                         falls += outcome.fell.sum()

@@ -99,7 +99,7 @@ def test_generated_protocol_exports_video_and_foot_trace(tmp_path) -> None:
     metrics, trajectory, feet, video = (
         tmp_path / name for name in ("metrics.json", "trajectory.csv", "feet.csv", "follow.mp4")
     )
-    subprocess.run(
+    rendered = subprocess.run(
         [
             sys.executable,
             "-m",
@@ -118,11 +118,12 @@ def test_generated_protocol_exports_video_and_foot_trace(tmp_path) -> None:
             "--video-out",
             str(video),
         ],
-        env=os.environ | {"MUJOCO_GL": "egl"},
-        check=True,
+        env=os.environ | {"MUJOCO_GL": "egl", "LIBGL_ALWAYS_SOFTWARE": "1"},
+        check=False,
         capture_output=True,
         text=True,
     )
+    assert rendered.returncode == 0, rendered.stderr
     result = json.loads(metrics.read_text())
     assert result["scenario"]["terrain"] == "obstacles"
     assert result["scenario"]["split"] == "held-out"

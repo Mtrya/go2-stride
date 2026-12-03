@@ -30,10 +30,10 @@ def demo(monkeypatch):
 
 def test_demo_lists_and_loads_a_checked_release_member_offline(demo, monkeypatch, tmp_path, capsys):
     default, presets = demo.load_presets(demo.MANIFEST)
-    assert default == "flat-walking"
-    assert {"flat-walking", "rough-pilot"} <= presets.keys()
+    assert default == "forward-stop"
+    assert {"flat-walking", "forward-stop", "rough-pilot"} <= presets.keys()
     assert demo.main(["--list"]) == 0
-    assert "default -> flat-walking" in capsys.readouterr().out
+    assert "default -> forward-stop" in capsys.readouterr().out
 
     checkpoint = tmp_path / "source.pt"
     save_policy(checkpoint, ActorCritic(), ControlConfig())

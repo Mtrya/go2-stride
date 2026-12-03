@@ -15,7 +15,10 @@ def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tm
     gs.init(backend=gs.cpu, seed=1, logging_level="error")
     try:
         env = Go2VelocityTracking(
-            len(KINDS), ControlConfig(), VelocityTrackingConfig(), TerrainCurriculumConfig()
+            len(KINDS),
+            ControlConfig(),
+            VelocityTrackingConfig(),
+            TerrainCurriculumConfig(crossing_pause_s=1.0),
         )
         terrain = env.terrain
         _, held_out_seed = TERRAIN_SETS["held-out"]
@@ -81,5 +84,12 @@ def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tm
         assert actor_obs.shape == (len(KINDS), OBSERVATION_SIZE)
         assert critic_obs.shape == (len(KINDS), OBSERVATION_SIZE + 3 + len(HEIGHT_PROBES_M))
         torch.testing.assert_close(critic_obs[:, :OBSERVATION_SIZE], actor_obs)
+
+        env.episode_steps.fill_(env.command_steps - 1)
+        env.step(torch.zeros(len(KINDS), ACTION_SIZE))
+        torch.testing.assert_close(env.commands[terrain.crossing], torch.zeros(3, 3))
+        env.episode_steps.fill_(env.command_steps + env.crossing_pause_steps - 1)
+        env.step(torch.zeros(len(KINDS), ACTION_SIZE))
+        torch.testing.assert_close(env.commands[terrain.crossing], terrain.command.expand(3, -1))
     finally:
         gs.destroy()

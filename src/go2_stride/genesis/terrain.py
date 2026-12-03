@@ -1,7 +1,7 @@
 """Terrain courses and per-environment progression for Genesis training."""
 
 from dataclasses import asdict, dataclass, replace
-from math import cos, sin, tan
+from math import cos, isfinite, sin, tan
 
 import genesis as gs
 import torch
@@ -18,6 +18,7 @@ class TerrainCurriculumConfig:
     stair_rises_m: tuple[float, ...] = (0.012, 0.025, 0.045)
     obstacle_heights_m: tuple[float, ...] = (0.012, 0.030, 0.055)
     crossing_speed_m_s: float = 0.5
+    crossing_pause_s: float = 0.0
 
     def __post_init__(self) -> None:
         levels = (self.ramp_angles_deg, self.stair_rises_m, self.obstacle_heights_m)
@@ -37,6 +38,8 @@ class TerrainCurriculumConfig:
                 )
         if not 0 < self.crossing_speed_m_s <= COMMAND_LIMITS[0]:
             raise ValueError("The crossing speed must be positive and within the forward limit")
+        if not isfinite(self.crossing_pause_s) or self.crossing_pause_s < 0:
+            raise ValueError("The crossing pause must be finite and nonnegative")
 
 
 class TerrainCurriculum:

@@ -94,6 +94,15 @@ class Go2VelocityTracking:
         self.command_steps = round(config.command_hold_s / control.period_s)
         if self.max_episode_steps < 1 or self.command_steps < 1:
             raise ValueError("Episode and command durations must span at least one control step")
+        pause_s = terrain_config.crossing_pause_s if terrain_config is not None else 0.0
+        self.crossing_pause_steps = round(pause_s / control.period_s)
+        if (
+            pause_s
+            and not 0 < self.crossing_pause_steps < self.max_episode_steps - self.command_steps
+        ):
+            raise ValueError(
+                "The crossing pause must span at least one step and allow time to resume"
+            )
 
         scene_file = default_go2_scene_path()
         model = mujoco.MjModel.from_xml_path(str(scene_file))
@@ -287,7 +296,14 @@ class Go2VelocityTracking:
                 anchor_sample < self.config.command_anchor_fraction, self.command_anchor, commands
             )
         if self.terrain is not None:
-            commands = torch.where(self.terrain.crossing[:, None], self.terrain.command, commands)
+            crossing_command = self.terrain.command
+            if self.crossing_pause_steps:
+                paused = (self.episode_steps >= self.command_steps) & (
+                    self.episode_steps < self.command_steps + self.crossing_pause_steps
+                )
+                crossing_command = torch.where(paused[:, None], 0, crossing_command)
+                mask = mask | self.terrain.crossing
+            commands = torch.where(self.terrain.crossing[:, None], crossing_command, commands)
         self.commands.copy_(torch.where(mask[:, None], commands, self.commands))
 
     def observations(self) -> tuple[torch.Tensor, torch.Tensor]:

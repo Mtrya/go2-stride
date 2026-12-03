@@ -146,16 +146,20 @@ class Go2MuJoCoSim:
         self.data.xfrc_applied[self._base_body_id, 1] = force_n
 
     def last_obstacle_far_x_m(self) -> float:
-        """Return the largest world X extent of the generated obstacle boxes."""
+        """Return the far edge of the generated blocks or stair treads."""
         edges = [
             float(self.data.geom_xpos[geom_id, 0] + abs(world_x) @ self.model.geom_size[geom_id])
             for geom_id, world_x in enumerate(self.data.geom_xmat[:, :3])
             if self.model.geom_bodyid[geom_id] == 0
             and self.model.geom_type[geom_id] == mujoco.mjtGeom.mjGEOM_BOX
-            and (self.model.geom(geom_id).name or "").startswith("stride_obstacle_")
+            and (self.model.geom(geom_id).name or "").startswith(
+                ("stride_obstacle_", "stride_step_")
+            )
         ]
         if not edges:
-            raise ValueError("Obstacle clearance requires at least one generated obstacle box")
+            raise ValueError(
+                "Clearance requires at least one generated obstacle box or stair tread"
+            )
         return max(edges)
 
     def reset_to_standing(
@@ -224,9 +228,7 @@ class Go2MuJoCoSim:
                 return True
         return False
 
-    def map_joint_targets_to_actuators(
-        self, joint_targets_rad: Mapping[str, float]
-    ) -> np.ndarray:
+    def map_joint_targets_to_actuators(self, joint_targets_rad: Mapping[str, float]) -> np.ndarray:
         """Map a {joint_name: target_angle_rad} dictionary into actuator index order."""
         provided = set(joint_targets_rad.keys())
         expected = set(self.actuator_joint_names)

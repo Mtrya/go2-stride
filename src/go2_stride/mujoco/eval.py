@@ -408,7 +408,9 @@ def main(argv: list[str] | None = None) -> int:
     feet = [] if args.foot_trajectory_out else None
     lateral_push = None if args.lateral_push is None else LateralPush(*args.lateral_push)
     obstacles = [] if args.track_obstacle_contact else None
-    clearance = [] if scenario is not None and scenario["terrain"] == "obstacles" else None
+    clearance = (
+        [] if scenario is not None and scenario["terrain"] in ("obstacles", "stairs") else None
+    )
     summary, samples = evaluate_checkpoint_in_mujoco(
         checkpoint_path=args.checkpoint,
         schedule=schedule,

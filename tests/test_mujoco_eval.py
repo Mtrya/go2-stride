@@ -78,12 +78,19 @@ def test_checkpoint_evaluation_records_commands_and_tracking_metrics(tmp_path) -
         )
 
 
-def test_obstacle_clearance_uses_scene_geometry_without_foot_csv(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("kind", "geom_name", "parameters"),
+    [
+        ("obstacles", "stride_obstacle_0", {"obstacle_count": 1}),
+        ("stairs", "stride_step_0", {"stair_count": 1}),
+    ],
+)
+def test_obstacle_clearance_uses_scene_geometry_without_foot_csv(
+    tmp_path, kind, geom_name, parameters
+) -> None:
     checkpoint = tmp_path / "go2.pt"
     metrics = tmp_path / "metrics.json"
-    scene = generate_terrain(
-        tmp_path / "obstacles", "obstacles", parameter_overrides={"obstacle_count": 1}
-    )
+    scene = generate_terrain(tmp_path / kind, kind, parameter_overrides=parameters)
     schedule = tmp_path / "commands.json"
     schedule.write_text(json.dumps([asdict(CommandSegment(0.02, 0, 0, 0))]))
     save_policy(checkpoint, _standing_policy(), ControlConfig())
@@ -97,7 +104,7 @@ def test_obstacle_clearance_uses_scene_geometry_without_foot_csv(tmp_path) -> No
         str(metrics),
     ]
     course = ET.parse(scene)
-    obstacle = course.find(".//geom[@name='stride_obstacle_0']")
+    obstacle = course.find(f".//geom[@name='{geom_name}']")
     assert obstacle is not None
     half_length = float(obstacle.attrib["size"].split()[0])
     center_x, center_y, center_z = map(float, obstacle.attrib["pos"].split())
@@ -119,13 +126,13 @@ def test_obstacle_clearance_uses_scene_geometry_without_foot_csv(tmp_path) -> No
 
     # Rotate the obstacle behind the standing robot while leaving the metadata unchanged.
     half_width = float(obstacle.attrib["size"].split()[1])
-    obstacle.set("pos", f"-1 {center_y} {center_z}")
+    obstacle.set("pos", f"{-1.0 - half_width} {center_y} {center_z}")
     obstacle.set("quat", "0.7071067811865476 0 0 0.7071067811865476")
     course.write(scene, encoding="unicode")
     assert main(arguments) == 0
     result = json.loads(metrics.read_text())
     assert not result["route_completed"]
-    assert result["obstacle_clearance"]["last_obstacle_far_x_m"] == pytest.approx(-1 + half_width)
+    assert result["obstacle_clearance"]["last_obstacle_far_x_m"] == pytest.approx(-1.0)
     assert result["obstacle_clearance"]["first_all_feet_clear_s"] == pytest.approx(0.02)
 
 

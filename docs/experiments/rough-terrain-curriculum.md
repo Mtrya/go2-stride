@@ -22,3 +22,27 @@ Actor 使用原有 45 维本体和指令输入。Critic 额外读取机身线速
 uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 4 --rollout-steps 8 --iterations 1 --config configs/rough-terrain-curriculum.toml --init-policy retain-forward/policy-0200.pt --output /tmp/go2-rough-smoke
 uv run --locked --extra genesis pytest -q tests/test_genesis_terrain.py
 ```
+
+## CPU 试训
+
+使用 [8663bce](https://github.com/Mtrya/go2-stride/commit/8663bcee44ac6504946302c0770e7921e505bed9)、Genesis 1.5.0、PyTorch 2.15.0 和种子 1，运行 32 个环境、100 次更新，每次采样 24 步，共 76,800 条转移。训练结束时，8 个坡面环境均在第三级。第二级台阶和障碍各仅通过一次，说明两个课程确实进入了更高难度，但成功仍少。
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cpu --seed 1 --num-envs 32 --rollout-steps 24 --iterations 100 --config configs/rough-terrain-curriculum.toml --init-policy retain-forward/policy-0200.pt --output /tmp/go2-rough-pilot
+```
+
+MuJoCo 比较同一套课程几何中的平地初始权重和第 100 次检查点。回放依次给 0.6 s 零指令、6.4 s 前向 0.5 m/s 和 1 s 零指令。下表给出机身达到的最远前向位置。终点分别为坡面 2.05 m、台阶 1.81 m、障碍 2.25 m。
+
+| 课程地形 | 平地初始化 | CPU 第 100 次检查点 |
+| --- | --- | --- |
+| 2° 坡面 | 3.13 m，通过 | 4.33 m，通过 |
+| 4° 坡面 | 2.91 m，通过 | 3.77 m，通过后摔倒 |
+| 8° 坡面 | 2.23 m，通过 | 2.65 m，通过后摔倒 |
+| 12 mm 台阶 | 1.21 m，未通过 | 3.36 m，通过 |
+| 25 mm 台阶 | 0.95 m，未通过 | 1.61 m，摔倒 |
+| 12 mm 障碍 | 3.32 m，通过 | 1.37 m，未通过 |
+| 30 mm 障碍 | 0.63 m，未通过 | 1.51 m，未通过 |
+
+12 mm 台阶是本轮可复跑的改善。第 100 次检查点在 5.00 s 走到终点，横向偏移 0.309 m，全程无摔倒。逐步足端轨迹显示两只前足约在 4.3 s 先踏上末段平台，右后足在 4.84 s 随后触地。四类开发地形的默认常规序列仍未显示完整的越障跟踪能力。原 12.5 s 平地跟踪序列的前向 RMSE 从 0.149 升至 0.198 m/s，停步段前向速度中位数从 −0.004 升至 0.136 m/s。下一轮 GPU 训练同时关注更高课程的到达率和停步漂移，保留停步检查点对照。
+
+[CPU 检查点、训练日志、开发地形回放与台阶录像](https://github.com/Mtrya/go2-stride/releases/tag/rough-terrain-cpu-pilot)

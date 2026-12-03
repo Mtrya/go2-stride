@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from math import isclose, isfinite
 from pathlib import Path
@@ -21,7 +22,8 @@ from go2_stride.interface import (
     observation_numpy,
     world_to_base_numpy,
 )
-from go2_stride.mujoco_sim import Go2MuJoCoSim
+from go2_stride.mujoco_sim import Go2MuJoCoSim, StepTelemetry
+from go2_stride.mujoco_video import FollowVideo
 from go2_stride.policy import ActorCritic, load_policy
 
 
@@ -107,6 +109,7 @@ def evaluate_policy_in_mujoco(
     schedule: tuple[CommandSegment, ...] = DEFAULT_EVAL_SCHEDULE,
     scene_path: str | Path | None = None,
     stop_on_fall: bool = True,
+    video_out: Path | None = None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Run deterministic policy rollout in headless MuJoCo over ``schedule``."""
     if policy.config.actor_obs_size != OBSERVATION_SIZE or policy.config.action_size != ACTION_SIZE:
@@ -116,7 +119,6 @@ def evaluate_policy_in_mujoco(
     sim = Go2MuJoCoSim(scene_path=scene_path)
     substeps = _step_count(control.period_s, sim.dt_s)
     segment_steps = [_step_count(segment.duration_s, control.period_s) for segment in schedule]
-    total_steps = sum(segment_steps)
     commands = np.repeat(
         [(segment.vx_m_s, segment.vy_m_s, segment.wz_rad_s) for segment in schedule],
         segment_steps,
@@ -125,6 +127,21 @@ def evaluate_policy_in_mujoco(
 
     nominal_targets = dict(zip(control.joint_names, control.nominal_joint_pos_rad, strict=True))
     telemetry = sim.reset_to_standing(nominal_targets)
+    recording = FollowVideo(video_out, sim.model, control.period_s) if video_out else nullcontext()
+    with recording as video:
+        return _rollout(sim, telemetry, policy, control, substeps, commands, stop_on_fall, video)
+
+
+def _rollout(
+    sim: Go2MuJoCoSim,
+    telemetry: StepTelemetry,
+    policy: ActorCritic,
+    control: ControlConfig,
+    substeps: int,
+    commands: np.ndarray,
+    stop_on_fall: bool,
+    video: FollowVideo | None,
+) -> tuple[EvalSummary, list[TrajectorySample]]:
     action = np.zeros(ACTION_SIZE, dtype=np.float32)
     parameter = next(policy.parameters())
     samples: list[TrajectorySample] = []
@@ -198,6 +215,8 @@ def evaluate_policy_in_mujoco(
             )
         )
 
+        if video is not None:
+            video.write(sim.data, final_pos)
         if first_fall_s is None and (proj_grav[2] > -0.5 or sim.base_has_external_contact()):
             first_fall_s = telemetry.sim_time_s
             if stop_on_fall:
@@ -217,7 +236,7 @@ def evaluate_policy_in_mujoco(
 
     summary = EvalSummary(
         scene_path=str(sim.scene_path),
-        total_steps=total_steps,
+        total_steps=len(commands),
         completed_steps=len(samples),
         survival_time_s=survival_time_s,
         fell=first_fall_s is not None,
@@ -237,6 +256,7 @@ def evaluate_checkpoint_in_mujoco(
     schedule: tuple[CommandSegment, ...] = DEFAULT_EVAL_SCHEDULE,
     scene_path: str | Path | None = None,
     stop_on_fall: bool = True,
+    video_out: Path | None = None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Load a checkpoint from disk and evaluate it in headless MuJoCo."""
     policy, control = load_policy(checkpoint_path)
@@ -246,6 +266,7 @@ def evaluate_checkpoint_in_mujoco(
         schedule=schedule,
         scene_path=scene_path,
         stop_on_fall=stop_on_fall,
+        video_out=video_out,
     )
 
 
@@ -274,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--trajectory-out", type=Path, default=None, help="Optional path to write CSV trajectory."
     )
+    parser.add_argument("--video-out", type=Path, help="Optional path to write an MP4 follow view.")
     parser.add_argument(
         "--no-stop-on-fall",
         action="store_true",
@@ -295,6 +317,7 @@ def main(argv: list[str] | None = None) -> int:
         schedule=schedule,
         scene_path=args.scene,
         stop_on_fall=not args.no_stop_on_fall,
+        video_out=args.video_out,
     )
     metrics = json.dumps(asdict(summary), indent=2, allow_nan=False)
     if args.metrics_out is not None:

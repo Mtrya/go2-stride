@@ -1,0 +1,140 @@
+"""Train a proprioceptive Go2 policy with the repository's PPO implementation."""
+
+import argparse
+import json
+import tomllib
+from dataclasses import asdict, dataclass, replace
+from importlib.metadata import version
+from pathlib import Path
+from time import monotonic
+
+import torch
+
+from go2_stride.interface import OBSERVATION_SIZE, ControlConfig
+from go2_stride.policy import ActorCritic, PolicyConfig, save_policy
+from go2_stride.ppo import PPO, PPOConfig, RolloutBuffer
+
+
+@dataclass(frozen=True)
+class TrainingConfig:
+    num_envs: int = 1024
+    iterations: int = 500
+    rollout_steps: int = 24
+    checkpoint_every: int = 50
+    seed: int = 1
+
+    def __post_init__(self) -> None:
+        if min(self.num_envs, self.iterations, self.rollout_steps, self.checkpoint_every) < 1:
+            raise ValueError(
+                "Environment, iteration, rollout, and checkpoint counts must be positive"
+            )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", required=True, type=Path, help="Directory for this run")
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
+    parser.add_argument(
+        "--config", type=Path, help="TOML settings for training, environment, and PPO"
+    )
+    parser.add_argument("--num-envs", type=int, help="Override the parallel environment count")
+    parser.add_argument("--iterations", type=int, help="Override the number of PPO updates")
+    parser.add_argument("--rollout-steps", type=int, help="Override the number of steps per update")
+    parser.add_argument("--seed", type=int, help="Override the random seed")
+    args = parser.parse_args(argv)
+    if args.device == "cuda" and not torch.cuda.is_available():
+        parser.error("CUDA is unavailable. Use --device cpu for a small local smoke run.")
+
+    try:
+        import genesis as gs
+    except ModuleNotFoundError as error:
+        if error.name != "genesis":
+            raise
+        parser.error("Install the Genesis extra with uv sync --extra genesis.")
+    from go2_stride.genesis_env import FlatGroundConfig, Go2FlatGround
+
+    settings = {} if args.config is None else tomllib.loads(args.config.read_text())
+    unknown = settings.keys() - {"training", "environment", "ppo"}
+    if unknown:
+        parser.error(f"Unknown config sections: {', '.join(sorted(unknown))}")
+    overrides = {
+        field: getattr(args, field)
+        for field in ("num_envs", "iterations", "rollout_steps", "seed")
+        if getattr(args, field) is not None
+    }
+    training = TrainingConfig(**(settings.get("training", {}) | overrides))
+    flat_ground = FlatGroundConfig(**settings.get("environment", {}))
+    ppo_config = replace(
+        PPOConfig(minibatch_size=2048, entropy_coef=0.004), **settings.get("ppo", {})
+    )
+    control = ControlConfig()
+    policy_config = PolicyConfig(critic_obs_size=OBSERVATION_SIZE + 3)
+
+    if args.device == "cpu":
+        torch.set_num_threads(min(4, torch.get_num_threads()))
+    gs.init(backend=gs.cuda if args.device == "cuda" else gs.cpu, seed=training.seed)
+    torch.manual_seed(training.seed)
+    try:
+        env = Go2FlatGround(training.num_envs, control, flat_ground)
+        policy = ActorCritic(policy_config).to(env.device)
+        learner = PPO(policy, ppo_config)
+        rollout = RolloutBuffer(training.rollout_steps, env.num_envs, policy_config, env.device)
+
+        args.output.mkdir(parents=True, exist_ok=False)
+        config = {
+            "training": asdict(training),
+            "environment": asdict(flat_ground),
+            "ppo": asdict(ppo_config),
+            "control": asdict(control),
+            "policy": asdict(policy_config),
+            "physics": env.physics,
+            "genesis_version": version("genesis-world"),
+            "torch_version": torch.__version__,
+            "device": torch.cuda.get_device_name() if args.device == "cuda" else "cpu",
+        }
+        (args.output / "config.json").write_text(json.dumps(config, indent=2) + "\n")
+        start = monotonic()
+        with (args.output / "training.jsonl").open("w", buffering=1) as log:
+            for iteration in range(1, training.iterations + 1):
+                errors = torch.zeros(3, device=env.device)
+                for _ in range(training.rollout_steps):
+                    with torch.no_grad():
+                        actor_obs, critic_obs = env.observations()
+                        sample = learner.sample(actor_obs, critic_obs)
+                        outcome = env.step(sample.action)
+                        next_values = policy.value(outcome.next_critic_obs)
+                        rollout.add(
+                            actor_obs,
+                            critic_obs,
+                            sample,
+                            outcome.reward,
+                            next_values,
+                            outcome.terminated,
+                            outcome.truncated,
+                        )
+                        errors += outcome.tracking_error_sq.sum(dim=0)
+
+                count = training.rollout_steps * env.num_envs
+                metrics = learner.update(rollout)
+                metrics.update(
+                    iteration=iteration,
+                    mean_reward=rollout.rewards.mean().item(),
+                    falls=rollout.terminated.sum().item(),
+                    tracking_rmse=(errors / count).sqrt().tolist(),
+                    transitions=iteration * count,
+                    elapsed_s=monotonic() - start,
+                )
+                line = json.dumps(metrics, allow_nan=False)
+                log.write(line + "\n")
+                if iteration == 1 or iteration % 10 == 0 or iteration == training.iterations:
+                    print(line, flush=True)
+                if iteration % training.checkpoint_every == 0 or iteration == training.iterations:
+                    save_policy(args.output / f"policy-{iteration:04d}.pt", policy, control)
+                rollout.clear()
+    finally:
+        gs.destroy()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

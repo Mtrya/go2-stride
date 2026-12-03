@@ -27,6 +27,7 @@ class FlatGroundConfig:
     base_height_target_m: float = 0.25
     tracking_linear: float = 1.5
     tracking_yaw: float = 0.8
+    directional_progress: float = 0.0
     upright: float = 0.7
     base_height: float = 3.0
     vertical_velocity: float = 0.4
@@ -268,12 +269,17 @@ class Go2FlatGround:
         torque = self.robot.get_dofs_control_force(self.dofs) / self.torque_limit
         velocity = torch.cat((state.base_velocity[:, :2], state.base_omega[:, 2:3]), dim=-1)
         tracking_error_sq = (velocity - self.commands).square()
+        signed_velocity = velocity * self.commands.sign()
+        progress = (torch.minimum(signed_velocity, self.commands.abs()) / self.command_limits).sum(
+            dim=-1
+        )
         numerical_error = self.scene.get_error_envs_mask()
         terminated = (gravity[:, 2] > -0.5) | (force[:, self.base_idx, 2] > 1) | numerical_error
         truncated = (self.episode_steps >= self.max_episode_steps) & ~terminated
         reward = (
             config.tracking_linear * torch.exp(-tracking_error_sq[:, :2].sum(dim=-1) / 0.25)
             + config.tracking_yaw * torch.exp(-tracking_error_sq[:, 2] / 0.25)
+            + config.directional_progress * progress
             + config.foot_air_time * touchdown.sum(dim=-1) * moving
             + config.diagonal_contact * diagonal * straight
             - config.upright * gravity[:, :2].square().sum(dim=-1)

@@ -37,7 +37,7 @@ def gravity_z(telemetry: StepTelemetry) -> float:
 
 
 class MuJoCoPolicy:
-    """Keep the previous action and apply one control tick of a loaded policy."""
+    """Keep the actor state and previous action across accepted control ticks."""
 
     def __init__(self, sim: Go2MuJoCoSim, policy: ActorCritic, control: ControlConfig) -> None:
         if (
@@ -64,6 +64,7 @@ class MuJoCoPolicy:
         self, base_pos_m: tuple[float, float, float] = GO2_STANDING_BASE_POS_M
     ) -> StepTelemetry:
         self._previous_action.fill(0)
+        self._actor_state = self.policy.initial_actor_state()
         self.command = np.zeros(3)
         self._ticks = 0
         self.telemetry = self.sim.reset_to_standing(self._nominal_targets, base_pos_m=base_pos_m)
@@ -91,10 +92,10 @@ class MuJoCoPolicy:
             dtype=self._parameter.dtype,
             device=self._parameter.device,
         )
-        action = self.policy(tensor).cpu().numpy()
+        mean, next_actor_state = self.policy.actor_step(tensor, self._actor_state)
+        action = mean.tanh().cpu().numpy()
         if not np.isfinite(action).all():
             raise FloatingPointError("Policy produced a non-finite action")
-        self._previous_action = action
         self.telemetry = self.sim.step_joint_targets(
             dict(zip(control.joint_names, joint_targets_numpy(action, control), strict=True)),
             n_substeps=self._substeps,
@@ -110,4 +111,6 @@ class MuJoCoPolicy:
             abs_tol=1e-7,
         ):
             raise FloatingPointError("MuJoCo state became unstable during the control step")
+        self._previous_action = action
+        self._actor_state = next_actor_state
         return self.telemetry

@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from go2_stride.assets import default_go2_scene_path
-from go2_stride.eval_mujoco import CommandSegment, evaluate_policy_in_mujoco, main
+from go2_stride.eval_mujoco import CommandSegment, LateralPush, evaluate_policy_in_mujoco, main
 from go2_stride.interface import ControlConfig
 from go2_stride.policy import ActorCritic, save_policy
 
@@ -18,6 +18,19 @@ def _standing_policy() -> ActorCritic:
         for parameter in policy.actor.parameters():
             parameter.zero_()
     return policy
+
+
+def test_lateral_push_changes_the_simulated_motion_only_after_its_start() -> None:
+    policy = _standing_policy()
+    control = ControlConfig()
+    schedule = (CommandSegment(0.6, 0, 0, 0),)
+    push = LateralPush(0.2, 0.1, 25.0)
+    _, reference = evaluate_policy_in_mujoco(policy, control, schedule)
+    _, disturbed = evaluate_policy_in_mujoco(policy, control, schedule, lateral_push=push)
+
+    assert reference[:10] == disturbed[:10]
+    assert disturbed[10].meas_vy_m_s > reference[10].meas_vy_m_s
+    assert disturbed[14].base_y_m != reference[14].base_y_m
 
 
 def test_checkpoint_evaluation_records_commands_and_tracking_metrics(tmp_path) -> None:

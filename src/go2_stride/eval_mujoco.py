@@ -79,6 +79,24 @@ class FootSample:
 
 
 @dataclass(frozen=True)
+class LateralPush:
+    start_s: float
+    duration_s: float
+    force_n: float
+
+    def forces(self, period_s: float, total_steps: int) -> np.ndarray:
+        if not all(map(isfinite, (self.start_s, self.duration_s, self.force_n))):
+            raise ValueError("Push start, duration and force must be finite")
+        start = 0 if self.start_s == 0 else step_count(self.start_s, period_s)
+        end = start + step_count(self.duration_s, period_s)
+        if end > total_steps:
+            raise ValueError("Push must finish within the command schedule")
+        forces = np.zeros(total_steps)
+        forces[start:end] = self.force_n
+        return forces
+
+
+@dataclass(frozen=True)
 class EvalSummary:
     """Aggregate metrics over a MuJoCo evaluation episode."""
 
@@ -104,6 +122,7 @@ def evaluate_policy_in_mujoco(
     stop_on_fall: bool = True,
     foot_samples: list[FootSample] | None = None,
     video_out: Path | None = None,
+    lateral_push: LateralPush | None = None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Run deterministic policy rollout in headless MuJoCo over ``schedule``."""
     if not schedule:
@@ -116,10 +135,11 @@ def evaluate_policy_in_mujoco(
         segment_steps,
         axis=0,
     )
+    forces = None if lateral_push is None else lateral_push.forces(control.period_s, len(commands))
 
     recording = FollowVideo(video_out, sim.model, control.period_s) if video_out else nullcontext()
     with recording as video:
-        return _rollout(controller, commands, stop_on_fall, foot_samples, video)
+        return _rollout(controller, commands, stop_on_fall, foot_samples, video, forces)
 
 
 def _rollout(
@@ -128,6 +148,7 @@ def _rollout(
     stop_on_fall: bool,
     foot_samples: list[FootSample] | None,
     video: FollowVideo | None,
+    forces: np.ndarray | None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     sim = controller.sim
     telemetry = controller.telemetry
@@ -141,9 +162,11 @@ def _rollout(
     distance_xy_m = 0.0
     min_base_z_m = float(final_pos[2])
 
-    for cmd in commands:
+    for tick, cmd in enumerate(commands):
         if not finite:
             break
+        if forces is not None:
+            sim.set_base_lateral_force(forces[tick])
         try:
             telemetry = controller.step(cmd)
         except FloatingPointError:
@@ -242,6 +265,7 @@ def evaluate_checkpoint_in_mujoco(
     stop_on_fall: bool = True,
     foot_samples: list[FootSample] | None = None,
     video_out: Path | None = None,
+    lateral_push: LateralPush | None = None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Load a checkpoint from disk and evaluate it in headless MuJoCo."""
     policy, control = load_policy(checkpoint_path)
@@ -253,6 +277,7 @@ def evaluate_checkpoint_in_mujoco(
         stop_on_fall=stop_on_fall,
         foot_samples=foot_samples,
         video_out=video_out,
+        lateral_push=lateral_push,
     )
 
 
@@ -295,6 +320,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--video-out", type=Path, help="Optional path to write an MP4 follow view.")
     parser.add_argument(
+        "--lateral-push",
+        type=float,
+        nargs=3,
+        metavar=("START_S", "DURATION_S", "FORCE_N"),
+        help="Apply a fixed world-Y force during the specified time interval.",
+    )
+    parser.add_argument(
         "--no-stop-on-fall",
         action="store_true",
         help="Continue running the full schedule even after a fall is detected.",
@@ -321,6 +353,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"Invalid command schedule: {error}")
 
     feet = [] if args.foot_trajectory_out else None
+    lateral_push = None if args.lateral_push is None else LateralPush(*args.lateral_push)
     summary, samples = evaluate_checkpoint_in_mujoco(
         checkpoint_path=args.checkpoint,
         schedule=schedule,
@@ -328,8 +361,11 @@ def main(argv: list[str] | None = None) -> int:
         stop_on_fall=not args.no_stop_on_fall,
         foot_samples=feet,
         video_out=args.video_out,
+        lateral_push=lateral_push,
     )
     result = asdict(summary)
+    if lateral_push is not None:
+        result["lateral_push"] = asdict(lateral_push)
     if scenario is not None:
         result["scenario"] = scenario
         result["route_completed"] = False

@@ -48,8 +48,8 @@ Use `save_policy` from `go2_stride.policy` to write a checkpoint with its networ
 Generate `flat`, `ramp`, `stairs`, or `obstacles` from the pinned Go2 model. Each scene directory includes the model assets, resolved terrain parameters and seed, and a regular and an extreme command sequence. Use `--split held-out` for the reserved ramp, stair, or obstacle geometry. `--seed` and `--parameters` allow additional procedural cases. `--parameters` accepts JSON overrides for the fields of `TerrainParameters`.
 
 ```bash
-go2-mujoco-terrain stairs /tmp/go2-heldout-stairs --split held-out
-MUJOCO_GL=egl go2-mujoco-eval /path/to/policy.pt --terrain-dir /tmp/go2-heldout-stairs --protocol regular --metrics-out /tmp/go2-stairs-metrics.json --trajectory-out /tmp/go2-stairs-tracking.csv --foot-trajectory-out /tmp/go2-stairs-feet.csv --video-out /tmp/go2-stairs.mp4
+uv run go2-mujoco-terrain stairs /tmp/go2-heldout-stairs --split held-out
+MUJOCO_GL=egl uv run go2-mujoco-eval /path/to/policy.pt --terrain-dir /tmp/go2-heldout-stairs --protocol regular --metrics-out /tmp/go2-stairs-metrics.json --trajectory-out /tmp/go2-stairs-tracking.csv --foot-trajectory-out /tmp/go2-stairs-feet.csv --video-out /tmp/go2-stairs.mp4
 ```
 
 The reported route is complete when the base reaches the forward finish position while staying inside the scene's lateral bounds. The result also records survival, falls, and tracking error. `--protocol extreme` holds a maximum forward command before applying full combined input. The foot CSV records each collision sphere's world position and contact with another object at the same control timestamps as the velocity CSV. Video export uses FFmpeg and an off-screen OpenGL context.

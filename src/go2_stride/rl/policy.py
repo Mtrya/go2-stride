@@ -23,6 +23,7 @@ class PolicyConfig:
     actor_history: str = "none"
     history_size: int = 0
     forward_height_probes_m: tuple[tuple[float, float], ...] = ()
+    window_hidden_sizes: tuple[int, ...] = (52, 96)
 
     def __post_init__(self) -> None:
         if min(self.actor_obs_size, self.critic_obs_size, self.action_size, *self.hidden_sizes) < 1:
@@ -41,6 +42,12 @@ class PolicyConfig:
                     "Height probes must have finite forward and left offsets with x > 0"
                 )
         object.__setattr__(self, "forward_height_probes_m", probes)
+        window_hidden_sizes = tuple(self.window_hidden_sizes)
+        if not window_hidden_sizes or any(
+            type(width) is not int or width < 1 for width in window_hidden_sizes
+        ):
+            raise ValueError("Window layer widths must be positive integers")
+        object.__setattr__(self, "window_hidden_sizes", window_hidden_sizes)
         if type(self.history_size) is not int:
             raise ValueError("Actor history size must be an integer")
         if self.actor_history == "none" and self.history_size == 0:
@@ -66,7 +73,9 @@ class WindowActor(nn.Module):
         super().__init__()
         self.state_shape = (config.history_size - 1, config.actor_obs_size)
         self.network = _mlp(
-            config.history_size * config.actor_obs_size, (52, 96), config.action_size
+            config.history_size * config.actor_obs_size,
+            config.window_hidden_sizes,
+            config.action_size,
         )
 
     def forward(
@@ -88,6 +97,18 @@ class RecurrentActor(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor]:
         state = self.cell(observation, state)
         return self.network(state), state
+
+
+@torch.no_grad()
+def initialize_window_from_mlp(target: WindowActor, source: nn.Sequential) -> None:
+    """Copy the MLP and zero the columns for all frames before the current frame."""
+    target_input = target.network[0]
+    source_input = source[0]
+    target_input.weight.zero_()
+    target_input.weight[:, -source_input.in_features :].copy_(source_input.weight)
+    target_input.bias.copy_(source_input.bias)
+    for target_layer, source_layer in zip(target.network[1:], source[1:], strict=True):
+        target_layer.load_state_dict(source_layer.state_dict())
 
 
 class ActorCritic(nn.Module):

@@ -5,8 +5,38 @@ import torch
 from go2_stride.interface import ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy
 from go2_stride.mujoco.sim import Go2MuJoCoSim
-from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
+from go2_stride.rl.policy import (
+    ActorCritic,
+    PolicyConfig,
+    initialize_window_from_mlp,
+    load_policy,
+    save_policy,
+)
 from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer
+
+
+def test_window_initialized_from_mlp_preserves_actions_and_can_learn_history(tmp_path) -> None:
+    torch.manual_seed(21)
+    source = ActorCritic()
+    target = ActorCritic(
+        PolicyConfig(actor_history="window", history_size=6, window_hidden_sizes=(128, 128))
+    )
+    initialize_window_from_mlp(target.actor, source.actor)
+    state = torch.randn(2, 5, source.config.actor_obs_size)
+    observation = torch.randn(2, source.config.actor_obs_size)
+    mean, updated = target.actor_step(observation, state)
+    torch.testing.assert_close(mean, source.actor(observation))
+    torch.testing.assert_close(updated[:, -1], observation)
+
+    mean.sum().backward()
+    layer = target.actor.network[0]
+    assert torch.count_nonzero(layer.weight.grad[:, : -source.config.actor_obs_size]) > 0
+
+    path = tmp_path / "window.pt"
+    save_policy(path, target, ControlConfig())
+    loaded, _ = load_policy(path)
+    assert loaded.config == target.config
+    torch.testing.assert_close(loaded.actor_step(observation, state)[0], mean)
 
 
 @pytest.mark.parametrize(("history", "size"), [("window", 8), ("gru", 56)])

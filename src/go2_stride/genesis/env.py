@@ -36,6 +36,7 @@ class VelocityTrackingConfig:
     command_anchor_fraction: float = 0.0
     base_height_target_m: float = 0.25
     tracking_linear: float = 1.5
+    tracking_linear_error_scale: float = 0.25
     tracking_yaw: float = 0.8
     directional_progress: float = 0.0
     upright: float = 0.7
@@ -51,6 +52,8 @@ class VelocityTrackingConfig:
     friction_ratio: tuple[float, float] = (0.75, 1.25)
 
     def __post_init__(self) -> None:
+        if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
+            raise ValueError("Linear tracking squared-error scale must be finite and positive")
         if not isfinite(self.stair_hind_clearance) or self.stair_hind_clearance < 0:
             raise ValueError("Stair hind-foot clearance weight must be finite and nonnegative")
         weights = self.command_mode_weights
@@ -449,7 +452,8 @@ class Go2VelocityTracking:
             diagonal = diagonal & ~self.terrain.crossing
         truncated = truncated & ~terminated
         reward = (
-            config.tracking_linear * torch.exp(-tracking_error_sq[:, :2].sum(dim=-1) / 0.25)
+            config.tracking_linear
+            * torch.exp(-tracking_error_sq[:, :2].sum(dim=-1) / config.tracking_linear_error_scale)
             + config.tracking_yaw * torch.exp(-tracking_error_sq[:, 2] / 0.25)
             + config.directional_progress * progress
             + config.foot_air_time * touchdown.sum(dim=-1) * moving

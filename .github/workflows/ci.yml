@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  mujoco-go2:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Cache Unitree Go2 MuJoCo Menagerie assets
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/go2-stride
+          key: go2-menagerie-${{ hashFiles('src/go2_stride/assets.py') }}
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Run MuJoCo Go2 tests
+        run: uv run pytest -v
+
+      - name: Run headless MuJoCo Go2 smoke check
+        run: uv run go2-mujoco-smoke --steps 500

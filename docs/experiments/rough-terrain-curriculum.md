@@ -46,3 +46,14 @@ MuJoCo 比较同一套课程几何中的平地初始权重和第 100 次检查�
 12 mm 台阶是本轮可复跑的改善。第 100 次检查点在 5.00 s 走到终点，横向偏移 0.309 m，全程无摔倒。逐步足端轨迹显示两只前足约在 4.3 s 先踏上末段平台，右后足在 4.84 s 随后触地。四类开发地形的默认常规序列仍未显示完整的越障跟踪能力。原 12.5 s 平地跟踪序列的前向 RMSE 从 0.149 升至 0.198 m/s，停步段前向速度中位数从 −0.004 升至 0.136 m/s。下一轮 GPU 训练同时关注更高课程的到达率和停步漂移，保留停步检查点对照。
 
 [CPU 检查点、训练日志、开发地形回放与台阶录像](https://github.com/Mtrya/go2-stride/releases/tag/rough-terrain-cpu-pilot)
+
+下载并解压试训归档，在仓库根目录运行以下命令可复放 12 mm 台阶。我用发布归档重放时，400 条速度记录和 1,600 条足端记录与发布 CSV 完全一致。
+
+```bash
+run=/path/to/rough-terrain-cpu-pilot
+info="$run/mujoco/scenes/stairs-0/terrain.json"
+scratch=$(mktemp -d)
+jq .parameters "$info" > "$scratch/course.json"
+uv run --locked go2-mujoco-terrain stairs "$scratch/stairs" --seed "$(jq -r .seed "$info")" --parameters "$scratch/course.json"
+MUJOCO_GL=egl uv run --locked go2-mujoco-eval "$run/training/policy-0100.pt" --terrain-dir "$scratch/stairs" --schedule "$run/mujoco/cross.json" --trajectory-out "$scratch/velocity.csv" --foot-trajectory-out "$scratch/feet.csv" --video-out "$scratch/stairs.mp4"
+```

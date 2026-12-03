@@ -45,7 +45,7 @@ Use `save_policy` from `go2_stride.policy` to write a checkpoint with its networ
 
 ### Terrain scenarios and foot trajectories
 
-Generate `flat`, `ramp`, `stairs`, or `obstacles` from the pinned Go2 model. Each scene directory includes the model assets, resolved terrain parameters and seed, and a regular and an extreme command sequence. Use `--split held-out` for the reserved ramp, stair, or obstacle geometry. `--seed` and `--parameters` allow additional procedural cases. `--parameters` accepts JSON overrides for the fields of `TerrainParameters`.
+Generate `flat`, `ramp`, `stairs`, or `obstacles` from the pinned Go2 model. Each scene directory includes the model assets, resolved terrain parameters and seed, and a regular and an extreme command sequence. Use `--split held-out` for the reserved ramp, stair, or obstacle geometry. `--seed` and `--parameters` allow additional procedural cases. Pass `--parameters` a JSON file containing overrides for the fields of `TerrainParameters`.
 
 ```bash
 uv run go2-mujoco-terrain stairs /tmp/go2-heldout-stairs --split held-out

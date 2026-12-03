@@ -77,6 +77,16 @@ class TrajectorySample:
 
 
 @dataclass(frozen=True)
+class FootSample:
+    sim_time_s: float
+    foot: str
+    center_x_m: float
+    center_y_m: float
+    center_z_m: float
+    contact: bool
+
+
+@dataclass(frozen=True)
 class EvalSummary:
     """Aggregate metrics over a MuJoCo evaluation episode."""
 
@@ -109,6 +119,7 @@ def evaluate_policy_in_mujoco(
     schedule: tuple[CommandSegment, ...] = DEFAULT_EVAL_SCHEDULE,
     scene_path: str | Path | None = None,
     stop_on_fall: bool = True,
+    foot_samples: list[FootSample] | None = None,
     video_out: Path | None = None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Run deterministic policy rollout in headless MuJoCo over ``schedule``."""
@@ -129,7 +140,17 @@ def evaluate_policy_in_mujoco(
     telemetry = sim.reset_to_standing(nominal_targets)
     recording = FollowVideo(video_out, sim.model, control.period_s) if video_out else nullcontext()
     with recording as video:
-        return _rollout(sim, telemetry, policy, control, substeps, commands, stop_on_fall, video)
+        return _rollout(
+            sim,
+            telemetry,
+            policy,
+            control,
+            substeps,
+            commands,
+            stop_on_fall,
+            foot_samples,
+            video,
+        )
 
 
 def _rollout(
@@ -140,8 +161,12 @@ def _rollout(
     substeps: int,
     commands: np.ndarray,
     stop_on_fall: bool,
+    foot_samples: list[FootSample] | None,
     video: FollowVideo | None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
+    foot_geoms = {}
+    if foot_samples is not None:
+        foot_geoms = {name: sim.model.geom(name).id for name in ("FL", "FR", "RL", "RR")}
     action = np.zeros(ACTION_SIZE, dtype=np.float32)
     parameter = next(policy.parameters())
     samples: list[TrajectorySample] = []
@@ -217,7 +242,12 @@ def _rollout(
 
         if video is not None:
             video.write(sim.data, final_pos)
-        if first_fall_s is None and (proj_grav[2] > -0.5 or sim.base_has_external_contact()):
+        torso_contact = False
+        if first_fall_s is None or foot_samples is not None:
+            torso_contact = sim.base_has_external_contact()
+        if foot_samples is not None:
+            foot_samples.extend(_foot_samples(sim, foot_geoms, telemetry.sim_time_s))
+        if first_fall_s is None and (proj_grav[2] > -0.5 or torso_contact):
             first_fall_s = telemetry.sim_time_s
             if stop_on_fall:
                 break
@@ -251,11 +281,31 @@ def _rollout(
     return summary, samples
 
 
+def _foot_samples(
+    sim: Go2MuJoCoSim,
+    foot_geoms: dict[str, int],
+    sim_time_s: float,
+) -> list[FootSample]:
+    """Read foot sphere centers and contacts after the simulator refreshes collisions."""
+    touching = set()
+    geom_roots = sim.model.body_rootid[sim.model.geom_bodyid]
+    for contact in sim.data.contact:
+        first, second = contact.geom
+        if contact.dist <= 0 and min(first, second) >= 0:
+            if geom_roots[first] != geom_roots[second]:
+                touching.update((first, second))
+    return [
+        FootSample(sim_time_s, name, *map(float, sim.data.geom_xpos[geom_id]), geom_id in touching)
+        for name, geom_id in foot_geoms.items()
+    ]
+
+
 def evaluate_checkpoint_in_mujoco(
     checkpoint_path: str | Path,
     schedule: tuple[CommandSegment, ...] = DEFAULT_EVAL_SCHEDULE,
     scene_path: str | Path | None = None,
     stop_on_fall: bool = True,
+    foot_samples: list[FootSample] | None = None,
     video_out: Path | None = None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Load a checkpoint from disk and evaluate it in headless MuJoCo."""
@@ -266,14 +316,19 @@ def evaluate_checkpoint_in_mujoco(
         schedule=schedule,
         scene_path=scene_path,
         stop_on_fall=stop_on_fall,
+        foot_samples=foot_samples,
         video_out=video_out,
     )
 
 
 def save_trajectory_csv(path: str | Path, samples: list[TrajectorySample]) -> Path:
+    return _save_csv(path, samples, TrajectorySample)
+
+
+def _save_csv(path: str | Path, samples, sample_type) -> Path:
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    fieldnames = list(TrajectorySample.__dataclass_fields__.keys())
+    fieldnames = list(sample_type.__dataclass_fields__)
     with out_path.open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
@@ -287,13 +342,21 @@ def main(argv: list[str] | None = None) -> int:
         description="Evaluate a Go2 Stride policy checkpoint in headless MuJoCo."
     )
     parser.add_argument("checkpoint", type=Path, help="Path to a saved .pt policy checkpoint.")
-    parser.add_argument("--scene", type=Path, default=None, help="Optional custom MuJoCo scene.")
+    scene = parser.add_mutually_exclusive_group()
+    scene.add_argument("--scene", type=Path, help="Optional custom MuJoCo scene.")
+    scene.add_argument(
+        "--terrain-dir", type=Path, help="Directory generated by go2-mujoco-terrain."
+    )
+    parser.add_argument("--protocol", choices=("regular", "extreme"), default="regular")
     parser.add_argument("--schedule", type=Path, help="JSON list of velocity command segments.")
     parser.add_argument(
         "--metrics-out", type=Path, default=None, help="Optional path to write JSON metrics."
     )
     parser.add_argument(
         "--trajectory-out", type=Path, default=None, help="Optional path to write CSV trajectory."
+    )
+    parser.add_argument(
+        "--foot-trajectory-out", type=Path, help="CSV of foot centers and contacts."
     )
     parser.add_argument("--video-out", type=Path, help="Optional path to write an MP4 follow view.")
     parser.add_argument(
@@ -304,27 +367,52 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     schedule = DEFAULT_EVAL_SCHEDULE
-    if args.schedule is not None:
+    scenario = None
+    scene_path = args.scene
+    schedule_path = args.schedule
+    if args.terrain_dir is not None:
+        scene_path = args.terrain_dir / "scene.xml"
+        scenario = json.loads((args.terrain_dir / "terrain.json").read_text())
+        scenario["protocol"] = args.protocol if schedule_path is None else "custom"
+        schedule_path = schedule_path or args.terrain_dir / f"{args.protocol}.json"
+    elif args.protocol == "extreme":
+        parser.error("--protocol extreme requires --terrain-dir")
+    if schedule_path is not None:
         try:
             schedule = tuple(
-                CommandSegment(**segment) for segment in json.loads(args.schedule.read_text())
+                CommandSegment(**segment) for segment in json.loads(schedule_path.read_text())
             )
         except (OSError, TypeError, ValueError) as error:
             parser.error(f"Invalid command schedule: {error}")
 
+    feet = [] if args.foot_trajectory_out else None
     summary, samples = evaluate_checkpoint_in_mujoco(
         checkpoint_path=args.checkpoint,
         schedule=schedule,
-        scene_path=args.scene,
+        scene_path=scene_path,
         stop_on_fall=not args.no_stop_on_fall,
+        foot_samples=feet,
         video_out=args.video_out,
     )
-    metrics = json.dumps(asdict(summary), indent=2, allow_nan=False)
+    result = asdict(summary)
+    if scenario is not None:
+        result["scenario"] = scenario
+        result["route_completed"] = False
+        for sample in samples:
+            if abs(sample.base_y_m) > scenario["route_half_width_m"]:
+                break
+            if sample.base_x_m >= scenario["route_goal_x_m"]:
+                result["route_completed"] = True
+                break
+    metrics = json.dumps(result, indent=2, allow_nan=False)
     if args.metrics_out is not None:
         args.metrics_out.parent.mkdir(parents=True, exist_ok=True)
         args.metrics_out.write_text(metrics + "\n")
     if args.trajectory_out is not None:
         save_trajectory_csv(args.trajectory_out, samples)
+
+    if args.foot_trajectory_out is not None:
+        _save_csv(args.foot_trajectory_out, feet, FootSample)
 
     print(metrics)
     return 0 if summary.finite else 1

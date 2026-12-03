@@ -26,6 +26,11 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
+      - name: Install headless rendering dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0
+
       - name: Lint
         run: uv run ruff check .
 

@@ -8,6 +8,7 @@ import torch
 
 from go2_stride.interface import COMMAND_LIMITS
 from go2_stride.mujoco.terrain import DEVELOPMENT, KINDS, terrain_course
+from go2_stride.perception import heading_probe_positions_xy
 
 HEIGHT_PROBES_M = tuple((x, y) for x in (-0.25, 0.0, 0.25, 0.5) for y in (-0.18, 0.0, 0.18))
 
@@ -125,15 +126,7 @@ class TerrainCurriculum:
         return torch.where(on_top, z[:, None] + slope[:, None] * dx, 0).amax(dim=-1).clamp_min(0)
 
     def critic_heights(self, base_pos: torch.Tensor, quat_wxyz: torch.Tensor) -> torch.Tensor:
-        w, x, y, z = quat_wxyz.unbind(dim=-1)
-        heading = torch.stack((1 - 2 * (y.square() + z.square()), 2 * (w * z + x * y)), dim=-1)
-        heading = torch.nn.functional.normalize(heading, dim=-1)
-        forward, left = heading, torch.stack((-heading[:, 1], heading[:, 0]), dim=-1)
-        probes = (
-            base_pos[:, None, :2]
-            + self._probes[None, :, :1] * forward[:, None]
-            + self._probes[None, :, 1:] * left[:, None]
-        )
+        probes = heading_probe_positions_xy(base_pos, quat_wxyz, self._probes)
         return base_pos[:, 2:3] - self.height_at(probes)
 
     def route_status(self, base_pos: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:

@@ -37,3 +37,7 @@ done
 改用从第一步就前进的序列，MLP 在 0.54 s 摔倒，滑窗和 GRU 的前向 RMSE 分别为 0.490 和 0.484 m/s。三个检查点在低坡、低台阶和低障碍回放中都未走到地形起点。当前样本预算下缺少持续行走的策略，因此行走过程中的扰动恢复和越障效果仍无法比较。
 
 用已经会走的平地权重另做外力校准。两次回放的前 150 个采样完全一致，施力期间的横向速度绝对峰值从 0.104 升到 0.282 m/s，两次均无摔倒。状态推进与复位测试、三组训练入口和扰动入口已跑通。 [流式 CPU 试训归档](https://github.com/Mtrya/go2-stride/releases/tag/streaming-policy-cpu-pilot)
+
+## 扰动恢复评分校准
+
+[Issue #46](https://github.com/Mtrya/go2-stride/issues/46) 用平地 `retain-forward/policy-0200.pt` 在 Ubuntu 的 MuJoCo 4.1.0 独立复跑。3.0–3.2 s 沿世界 +Y 施加 25 N，施力前 150 帧的横向速度和位置差均为零。施力窗口的同帧机身横向速度差峰值为 0.219 m/s，整段世界坐标 Y 位置差峰值为 0.078 m。撤力后 0.14 s 首次进入 0.10 m/s 的速度差阈值，并维持至少 0.50 s。零力对照全程的两项偏差均为零，首个撤力后采样在 0.02 s。两种回放均无摔倒。这组数据校准了评分入口，三种策略的比较由 #28 跟进。 [平地权重](https://github.com/Mtrya/go2-stride/releases/tag/flat-ground-walking) · [复跑命令](../../tools/README.md#score-lateral-push-recovery) · [实际复跑 CI](https://github.com/Mtrya/go2-stride/actions/runs/47102657732)

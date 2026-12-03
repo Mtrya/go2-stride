@@ -1,6 +1,8 @@
 """Actor-critic networks and portable Go2 policy checkpoints."""
 
-from dataclasses import asdict, dataclass
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, replace
 from math import isfinite, log
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -109,6 +111,51 @@ def initialize_window_from_mlp(target: WindowActor, source: nn.Sequential) -> No
     target_input.bias.copy_(source_input.bias)
     for target_layer, source_layer in zip(target.network[1:], source[1:], strict=True):
         target_layer.load_state_dict(source_layer.state_dict())
+
+
+def proprioceptive_window_config(config: PolicyConfig) -> PolicyConfig:
+    """Return the matching checkpoint configuration without forward probes."""
+    num_probes = len(config.forward_height_probes_m)
+    if not num_probes or config.actor_history != "window":
+        raise ValueError("Expected a window with forward-height observations")
+    return replace(
+        config,
+        actor_obs_size=config.actor_obs_size - num_probes,
+        critic_obs_size=config.critic_obs_size - num_probes,
+        forward_height_probes_m=(),
+    )
+
+
+@torch.no_grad()
+def initialize_window_with_forward_height(target: ActorCritic, source: ActorCritic) -> None:
+    """Keep the source actor and critic functions with their new probe weights at zero."""
+    config = target.config
+    if source.config != proprioceptive_window_config(config):
+        raise ValueError("Forward-height initialization requires a matching proprioceptive window")
+
+    target_actor = target.actor.network
+    source_actor = source.actor.network
+    target_frames = target_actor[0].weight.unflatten(
+        1, (config.history_size, config.actor_obs_size)
+    )
+    source_frames = source_actor[0].weight.unflatten(
+        1, (config.history_size, source.config.actor_obs_size)
+    )
+    target_frames.zero_()
+    target_frames[..., : source.config.actor_obs_size].copy_(source_frames)
+    target_actor[0].bias.copy_(source_actor[0].bias)
+    target_actor[1:].load_state_dict(source_actor[1:].state_dict())
+
+    # The critic receives the actor frame, followed by its privileged channels.
+    target_critic = target.critic[0]
+    source_critic = source.critic[0]
+    old_obs_size = source.config.actor_obs_size
+    target_critic.weight.zero_()
+    target_critic.weight[:, :old_obs_size].copy_(source_critic.weight[:, :old_obs_size])
+    target_critic.weight[:, config.actor_obs_size :].copy_(source_critic.weight[:, old_obs_size:])
+    target_critic.bias.copy_(source_critic.bias)
+    target.critic[1:].load_state_dict(source.critic[1:].state_dict())
+    target.log_std.copy_(source.log_std)
 
 
 class ActorCritic(nn.Module):

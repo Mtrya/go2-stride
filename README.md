@@ -115,4 +115,9 @@ uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 4 --ro
 uv run --locked go2-mujoco-eval /tmp/go2-forward-height-smoke/policy-0001.pt
 ```
 
+For a matched experiment, start both arms from the same proprioceptive window checkpoint. Use
+`--init-policy CHECKPOINT --actor-history window --history-size 6` for both arms, with the
+checkpoint's actual window length. In the forward-height arm, use the forward-height configuration
+and add `--init-forward-height`. The new probe weights start at zero in both actor and critic.
+
 The optional Genesis integration test compares readings on flat ground and at a stair approach with the same body roll and heading in both simulators. [MuJoCo ray casting API](https://mujoco.readthedocs.io/en/latest/APIreference/APIfunctions.html#mj-ray)

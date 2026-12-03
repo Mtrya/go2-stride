@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", required=True, type=Path, help="Directory for this run")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument(
-        "--config", type=Path, help="TOML settings for training, environment, and PPO"
+        "--config", type=Path, help="TOML training, environment, control, and PPO settings"
     )
     parser.add_argument("--num-envs", type=int, help="Override the parallel environment count")
     parser.add_argument("--iterations", type=int, help="Override the number of PPO updates")
@@ -54,7 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     from go2_stride.genesis_env import FlatGroundConfig, Go2FlatGround
 
     settings = {} if args.config is None else tomllib.loads(args.config.read_text())
-    unknown = settings.keys() - {"training", "environment", "ppo"}
+    unknown = settings.keys() - {"training", "environment", "control", "ppo"}
     if unknown:
         parser.error(f"Unknown config sections: {', '.join(sorted(unknown))}")
     overrides = {
@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     ppo_config = replace(
         PPOConfig(minibatch_size=2048, entropy_coef=0.004), **settings.get("ppo", {})
     )
-    control = ControlConfig()
+    control = ControlConfig(**settings.get("control", {}))
     policy_config = PolicyConfig(critic_obs_size=OBSERVATION_SIZE + 3)
 
     if args.device == "cpu":

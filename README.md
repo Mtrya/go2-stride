@@ -61,4 +61,4 @@ uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 2 --ro
 uv run --locked go2-mujoco-eval /tmp/go2-smoke/policy-0001.pt
 ```
 
-Choose a new output directory for each run. The trainer records the effective settings and model comparison in `config.json`, training metrics in `training.jsonl`, and checkpoints as `policy-NNNN.pt`. An optional TOML file passed to `--config` can override the `[training]`, `[environment]`, and `[ppo]` settings.
+Choose a new output directory for each run. The trainer records the effective settings and model comparison in `config.json`, training metrics in `training.jsonl`, and checkpoints as `policy-NNNN.pt`. An optional TOML file passed to `--config` can override the `[training]`, `[environment]`, `[control]`, and `[ppo]` settings.

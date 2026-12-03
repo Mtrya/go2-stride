@@ -30,5 +30,18 @@ MUJOCO_GL=egl uv run --locked go2-mujoco-eval /tmp/go2-flat-smoke/policy-0001.pt
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 零动作站立 | 10.0 s | 0.596 | 0.158 | 0.253 | 0.043 |
 | CPU 冒烟权重 | 10.0 s | 0.596 | 0.158 | 0.253 | 0.036 |
+| T4 初版，第 300 次更新 | 10.0 s | 0.582 | 0.156 | 0.264 | 0.255 |
+| 沿指令方向奖励，第 200 次更新 | 10.0 s | 0.571 | 0.163 | 0.297 | 0.381 |
 
-CPU 冒烟跑通了采样、更新、权重保存和 MuJoCo 加载。两份权重在指令变化时都基本原地站立。平地速度跟踪、步态质量和下一阶段的验收范围需要首轮 GPU 训练的结果。
+CPU 冒烟跑通了采样、更新、权重保存和 MuJoCo 加载。T4 初版在 Genesis 和 MuJoCo 中均能维持站姿。以第 100 次更新的同一份权重跑两边的默认序列，前向 RMSE 分别为 0.601 和 0.600 m/s。Genesis 的 0.6 和 1.0 m/s 指令段后半段前向速度中位数分别为 −0.003 和 −0.002 m/s。第 300 次更新的 MuJoCo 跟随录像显示四足持续着地，指令切换引起关节姿态变化和小幅位移。四段运动指令中，四足均未出现离地后重新触地。此结果把早期瓶颈定位到学步阶段。
+
+### T4 首轮训练
+
+在 Colab Tesla T4 上从 [6939445](https://github.com/Mtrya/go2-stride/commit/6939445607c4877a0c58aca48dcde18eb2cdbc19) 运行初版。使用种子 1、1024 个并行环境、每轮 24 步。检查点持续接近站立对照后，保留第 300 次更新的权重，共 7,372,800 条转移。将剩余更新用于直接奖励沿指令方向的速度分量。这个奖励按各轴速度范围归一化，并在达到指令幅值后封顶，因此即使初始速度接近零也能区分沿指令和逆指令的运动。
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-envs 1024 --rollout-steps 24 --iterations 300 --output /tmp/go2-flat-baseline
+uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-envs 1024 --rollout-steps 24 --iterations 200 --config configs/flat-ground-progress.toml --output /tmp/go2-flat-progress
+```
+
+沿指令方向奖励对照减少了少量前向误差，横向和转向误差上升。四段运动指令中仍观察不到足端离地后重新触地。用同一个 0.54 s 周期、对角相位相差半周期的开环关节目标在 MuJoCo 核对动作范围。目标摆动最高点相对支撑期抬高 0.065 m。在 0.25 rad 幅度限制下，启动后的四个足端碰撞球最低点均未离地。在 0.50 rad 限制下，两只前足最高离开地面约 8 mm，两只后足仍贴地。这个受控现象支持进一步比较动作幅度。

@@ -93,3 +93,31 @@ def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tm
         torch.testing.assert_close(env.commands[terrain.crossing], terrain.command.expand(3, -1))
     finally:
         gs.destroy()
+
+
+def test_command_modes_resample_on_flat_without_changing_crossing_commands() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=7, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            12,
+            ControlConfig(),
+            VelocityTrackingConfig(mix_command_axes=True, command_mode_weights=(0, 1, 0, 1, 0)),
+            TerrainCurriculumConfig(flat_envs_per_group=3),
+        )
+        terrain = env.terrain
+        assert terrain.kind.bincount().tolist() == [6, 2, 2, 2]
+        commands = []
+        resample = torch.ones(env.num_envs, dtype=torch.bool)
+        for _ in range(12):
+            env._sample_commands(resample)
+            torch.testing.assert_close(env.commands[terrain.crossing], terrain.command.expand(6, 3))
+            commands.append(env.commands[~terrain.crossing])
+        flat = torch.cat(commands)
+        assert flat[:, (0, 2)].count_nonzero() == 0
+        assert (flat[:, 1] == 0).any() and (flat[:, 1] > 0).any() and (flat[:, 1] < 0).any()
+    finally:
+        gs.destroy()

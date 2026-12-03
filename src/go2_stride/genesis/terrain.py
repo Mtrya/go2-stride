@@ -20,6 +20,7 @@ class TerrainCurriculumConfig:
     obstacle_heights_m: tuple[float, ...] = (0.012, 0.030, 0.055)
     crossing_speed_m_s: float = 0.5
     crossing_pause_s: float = 0.0
+    flat_envs_per_group: int = 1
 
     def __post_init__(self) -> None:
         levels = (self.ramp_angles_deg, self.stair_rises_m, self.obstacle_heights_m)
@@ -41,12 +42,16 @@ class TerrainCurriculumConfig:
             raise ValueError("The crossing speed must be positive and within the forward limit")
         if not isfinite(self.crossing_pause_s) or self.crossing_pause_s < 0:
             raise ValueError("The crossing pause must be finite and nonnegative")
+        if type(self.flat_envs_per_group) is not int or self.flat_envs_per_group < 1:
+            raise ValueError("Use at least one flat environment per group of terrain types")
 
 
 class TerrainCurriculum:
     def __init__(self, scene, num_envs: int, config: TerrainCurriculumConfig, seed: int) -> None:
         self.num_levels = len(config.ramp_angles_deg)
-        self.kind = torch.arange(num_envs, device=gs.device) % len(KINDS)
+        group = (0,) * config.flat_envs_per_group + tuple(range(1, len(KINDS)))
+        group_kinds = torch.tensor(group, device=gs.device)
+        self.kind = group_kinds[torch.arange(num_envs, device=gs.device) % len(group)]
         self.level = torch.zeros_like(self.kind)
         self.crossing = self.kind != 0
         self.command = torch.tensor((config.crossing_speed_m_s, 0, 0), device=gs.device)

@@ -24,6 +24,7 @@ from go2_stride.robot import GO2_STANDING_BASE_POS_M, GO2_STANDING_BASE_QUAT_WXY
 class FlatGroundConfig:
     episode_s: float = 12.0
     command_hold_s: float = 2.0
+    command_ranges: tuple[tuple[float, float], ...] | None = None
     base_height_target_m: float = 0.25
     tracking_linear: float = 1.5
     tracking_yaw: float = 0.8
@@ -38,6 +39,13 @@ class FlatGroundConfig:
     diagonal_contact: float = 0.1
     fall: float = 2.0
     friction_ratio: tuple[float, float] = (0.75, 1.25)
+
+    def __post_init__(self) -> None:
+        if self.command_ranges is not None:
+            for bounds, limit in zip(self.command_ranges, COMMAND_LIMITS, strict=True):
+                low, high = bounds
+                if not -limit <= low <= high <= limit:
+                    raise ValueError(f"Command range {(low, high)} must lie within ±{limit}")
 
 
 @dataclass(frozen=True)
@@ -138,6 +146,8 @@ class Go2FlatGround:
         )
         self.initial_qpos = initial_qpos
         self.command_limits = self._tensor(COMMAND_LIMITS)
+        if config.command_ranges is not None:
+            self.command_low, self.command_high = self._tensor(config.command_ranges).T
         self.down = self._tensor((0, 0, -1))
         self.commands = torch.zeros(num_envs, 3, device=self.device)
         self.previous_action = torch.zeros(num_envs, ACTION_SIZE, device=self.device)
@@ -228,11 +238,15 @@ class Go2FlatGround:
         self.episode_steps.masked_fill_(done, 0)
 
     def _sample_commands(self, mask: torch.Tensor) -> None:
-        commands = (2 * torch.rand_like(self.commands) - 1) * self.command_limits
-        # Give single-axis and stop commands regular exposure alongside three-axis motion.
-        mode = torch.randint(0, 10, (self.num_envs, 1), device=self.device)
-        axis = torch.arange(3, device=self.device)
-        commands = torch.where((mode == axis) | (mode >= 4), commands, 0)
+        unit = torch.rand_like(self.commands)
+        if self.config.command_ranges is None:
+            commands = (2 * unit - 1) * self.command_limits
+            # Give single-axis and stop commands exposure alongside three-axis motion.
+            mode = torch.randint(0, 10, (self.num_envs, 1), device=self.device)
+            axis = torch.arange(3, device=self.device)
+            commands = torch.where((mode == axis) | (mode >= 4), commands, 0)
+        else:
+            commands = torch.lerp(self.command_low, self.command_high, unit)
         self.commands.copy_(torch.where(mask[:, None], commands, self.commands))
 
     def observations(self) -> tuple[torch.Tensor, torch.Tensor]:

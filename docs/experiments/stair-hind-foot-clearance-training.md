@@ -1,6 +1,6 @@
 # 台阶后足局部净空惩罚的 CPU 对照
 
-[Issue #74](https://github.com/Mtrya/go2-stride/issues/74) 检查只在前向摆动时生效的净空惩罚，能否改善 25 mm 开发台阶上右后足碰到末级后的通过。比较碰撞前的高度与运动方向、首次接触到分离的时间、右后足碰撞球完全越过前缘以及整条路线是否完成。同时用 45 mm 台阶、30 mm 障碍和平地检查退化。 [设计依据与 2 ms 接触证据](stair-hind-foot-clearance-reward.md)
+[Issue #74](https://github.com/Mtrya/go2-stride/issues/74) 检查只在前向摆动时生效的净空惩罚，能否改善 25 mm 开发台阶上右后足碰到末级后的通过。比较碰撞前的高度与运动方向、首次接触到分离的时间、右后足碰撞球完全越过前缘以及整条路线是否完成。同时用 45 mm 台阶、30 mm 障碍和平地检查退化。 [设计依据与 2 ms 接触证据](../research/rewards-sim2sim/stair-hind-foot-clearance-reward.md)
 
 ## 训练与回放
 

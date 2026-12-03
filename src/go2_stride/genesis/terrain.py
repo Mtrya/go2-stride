@@ -22,6 +22,7 @@ class TerrainCurriculumConfig:
     crossing_pause_s: float = 0.0
     flat_envs_per_group: int = 1
     stair_exit_clearance_m: float = 0.0
+    stair_platform_start_fraction: float = 0.0
 
     def __post_init__(self) -> None:
         levels = (self.ramp_angles_deg, self.stair_rises_m, self.obstacle_heights_m)
@@ -47,6 +48,10 @@ class TerrainCurriculumConfig:
             raise ValueError("Use at least one flat environment per group of terrain types")
         if not isfinite(self.stair_exit_clearance_m) or self.stair_exit_clearance_m < 0:
             raise ValueError("The stair exit clearance must be finite and nonnegative")
+        if not 0 <= self.stair_platform_start_fraction < 1:
+            raise ValueError("The stair platform start fraction must be in [0, 1)")
+        if self.stair_platform_start_fraction and not self.stair_exit_clearance_m:
+            raise ValueError("Stair platform starts require a finish beyond the platform")
 
 
 class TerrainCurriculum:
@@ -57,6 +62,15 @@ class TerrainCurriculum:
         self.kind = group_kinds[torch.arange(num_envs, device=gs.device) % len(group)]
         self.level = torch.zeros_like(self.kind)
         self.crossing = self.kind != 0
+        stairs = KINDS.index("stairs")
+        self.platform_indices = torch.empty(0, dtype=torch.long, device=gs.device)
+        if config.stair_platform_start_fraction:
+            stair_indices = (self.kind == stairs).nonzero(as_tuple=True)[0]
+            reserved = int(stair_indices.numel() * config.stair_platform_start_fraction)
+            self.platform_indices = stair_indices[stair_indices.numel() - reserved :]
+            self.level[self.platform_indices] = self.num_levels - 1
+        self.platform_start_xz = None
+        self._platform_results = torch.zeros(2, dtype=torch.long, device=gs.device)
         self.command = torch.tensor((config.crossing_speed_m_s, 0, 0), device=gs.device)
         self._probes = torch.tensor(HEIGHT_PROBES_M, device=gs.device)
         self._origin_y = torch.zeros((len(KINDS), self.num_levels), device=gs.device)
@@ -86,6 +100,11 @@ class TerrainCurriculum:
                     platform = boxes[-1]
                     platform_end_x = platform.center_m[0] + platform.half_size_m[0]
                     finish = platform_end_x + config.stair_exit_clearance_m
+                    if self.platform_indices.numel() and level == self.num_levels - 1:
+                        self.platform_start_xz = torch.tensor(
+                            (platform_end_x - 0.75, platform.center_m[2] + platform.half_size_m[2]),
+                            device=gs.device,
+                        )
                 origin_y = 4.0 * ((terrain_index - 1) * self.num_levels + level)
                 self._origin_y[terrain_index, level] = origin_y
                 self._finish_x[terrain_index, level] = finish
@@ -155,18 +174,33 @@ class TerrainCurriculum:
 
     def advance(self, done: torch.Tensor, success: torch.Tensor) -> None:
         failure = done & self.crossing & ~success
+        if self.platform_indices.numel():
+            success = success.clone()
+            self._platform_results[0] += success[self.platform_indices].sum()
+            self._platform_results[1] += failure[self.platform_indices].sum()
+            success[self.platform_indices] = False
+            failure[self.platform_indices] = False
         index = self.kind * self.num_levels + self.level
         self._wins.view(-1).scatter_add_(0, index, success.long())
         self._failures.view(-1).scatter_add_(0, index, failure.long())
         self.level = (self.level + success.long() - failure.long()).clamp(0, self.num_levels - 1)
 
     def metrics(self) -> dict:
-        return {
-            "level_counts": torch.bincount(
-                self.kind * self.num_levels + self.level, minlength=len(KINDS) * self.num_levels
-            )
-            .reshape(len(KINDS), self.num_levels)
-            .tolist(),
+        counts = torch.bincount(
+            self.kind * self.num_levels + self.level, minlength=len(KINDS) * self.num_levels
+        ).reshape(len(KINDS), self.num_levels)
+        platform_count = self.platform_indices.numel()
+        counts[KINDS.index("stairs"), -1] -= platform_count
+        metrics = {
+            "level_counts": counts.tolist(),
             "crossings": self._wins.tolist(),
             "failures": self._failures.tolist(),
         }
+        if platform_count:
+            wins, failures = self._platform_results.tolist()
+            metrics["stair_platform"] = {
+                "environments": platform_count,
+                "crossings": wins,
+                "failures": failures,
+            }
+        return metrics

@@ -212,7 +212,7 @@ class Go2VelocityTracking:
             control.nominal_joint_pos_rad
         )
         self.initial_qpos = initial_qpos
-        self.base_qpos_y = base_qpos[1]
+        self.base_qpos_xyz = base_qpos[:3]
         self.command_limits = self._tensor(COMMAND_LIMITS)
         command_mode_totals = tuple(accumulate(config.command_mode_weights))
         self._command_mode_total = command_mode_totals[-1]
@@ -323,7 +323,13 @@ class Go2VelocityTracking:
         qpos = self.initial_qpos
         if self.terrain is not None:
             qpos = qpos.repeat(self.num_envs, 1)
-            qpos[:, self.base_qpos_y] += self.terrain.origin_y()
+            x, y, z = self.base_qpos_xyz
+            qpos[:, y] += self.terrain.origin_y()
+            if self.terrain.platform_start_xz is not None:
+                indices = self.terrain.platform_indices
+                start_x, height = self.terrain.platform_start_xz
+                qpos[indices, x] += start_x
+                qpos[indices, z] += height
         self.robot.set_qpos(qpos, envs_idx=done, zero_velocity=True)
         self.previous_action.masked_fill_(done[:, None], 0)
         self.air_time_s.masked_fill_(done[:, None], 0)

@@ -112,15 +112,17 @@ def simulate(checkpoint, config_file, output):
         ]
         radii = [float(sphere.data[0]) for sphere in spheres]
 
-        def snapshot():
+        def snapshot(*, read_contacts=True):
             bases = env.state.base_pos[selected].clone()
             feet = torch.stack([sphere.get_pos(selected) for sphere in spheres], dim=1)
             bases[:, 1] -= origin_y[selected]
             feet[:, :, 1] -= origin_y[selected, None]
-            forces = env.robot.get_links_net_contact_force()[selected][:, env.feet, 2]
-            return bases.tolist(), feet.tolist(), forces.tolist()
+            forces = [None] * len(cases)
+            if read_contacts:
+                forces = env.robot.get_links_net_contact_force()[selected][:, env.feet, 2].tolist()
+            return bases.tolist(), feet.tolist(), forces
 
-        initial_bases, initial_feet, initial_forces = snapshot()
+        initial_bases, initial_feet, initial_forces = snapshot(read_contacts=False)
         for case, centers in zip(cases, initial_feet, strict=True):
             for center, radius in zip(centers, radii, strict=True):
                 assert center[2] - radius >= case["surface_z_m"] - 0.005

@@ -53,3 +53,21 @@ MUJOCO_GL=egl uv run go2-mujoco-eval /path/to/policy.pt --terrain-dir /tmp/go2-h
 ```
 
 The reported route is complete when the base reaches the forward finish position while staying inside the scene's lateral bounds. The result also records survival, falls, and tracking error. `--protocol extreme` holds a maximum forward command before applying full combined input. The foot CSV records each collision sphere's world position and contact with another object at the same control timestamps as the velocity CSV. Video export and its integration test use FFmpeg and an off-screen OpenGL context. On Ubuntu, install `ffmpeg libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0` for headless rendering.
+
+## Train on flat ground in Genesis
+
+Install the training extra and run the PPO baseline on a CUDA runtime such as Colab:
+
+```bash
+uv sync --locked --extra genesis
+uv run --locked --extra genesis go2-genesis-train --device cuda --output /tmp/go2-flat
+```
+
+Check the complete training and checkpoint path with two environments and one PPO update on CPU:
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 2 --rollout-steps 8 --iterations 1 --output /tmp/go2-smoke
+uv run --locked go2-mujoco-eval /tmp/go2-smoke/policy-0001.pt
+```
+
+Choose a new output directory for each run. The trainer records the effective settings and model comparison in `config.json`, training metrics in `training.jsonl`, and checkpoints as `policy-NNNN.pt`. An optional TOML file passed to `--config` can override the `[training]`, `[environment]`, `[control]`, and `[ppo]` settings.

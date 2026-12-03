@@ -1,5 +1,7 @@
 # 非零纵向指令幅值与步态保留
 
+指令课程的原文及后续选择见 [复杂地形课程与指令分布](../research/curriculum/terrain-and-command-curricula.md)。
+
 [#70](https://github.com/Mtrya/go2-stride/issues/70) 检验提高非零纵向速度指令的最低幅值，能否保住平地行走并学会双向及停步。此前两组初始化在平地混合前进、后退和停步后都失去持续运动。原配方有约 36% 的总指令处于非零且绝对值低于 0.30 m/s 的区间，此时现有对角步态奖励不生效。 [平地换向对照](https://github.com/Mtrya/go2-stride/releases/tag/flat-ground-direction-switch) · [课程审校](https://github.com/Mtrya/go2-stride/issues/60#issuecomment-7379011820)
 
 ## 配置与判据

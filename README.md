@@ -2,6 +2,8 @@
 
 Unitree Go2 locomotion training in Genesis World and sim2sim verification in MuJoCo. See [GOAL.md](GOAL.md) for project objectives and acceptance criteria.
 
+Run configurations, measurements, and results are in [docs/experiments](docs/experiments/). Source papers, method comparisons, and their implications for Go2 are in [docs/research](docs/research/README.md).
+
 ## Environment Setup
 
 This repository uses [uv](https://docs.astral.sh/uv/) with Python 3.13.

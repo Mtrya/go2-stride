@@ -18,3 +18,5 @@
 Genesis 已有后足小腿 link 索引、与 Menagerie 核对过的碰撞球偏移和半径，以及解析地形函数 `TerrainCurriculum.height_at`。用 link 的世界位姿和同坐标约定下的球心偏移得到球心，用连续控制步的球心差分计算前向足速，重置时清除差分状态。球底高度为球心 Z 减半径。以当前点和前移一个半径的探点同时查询，只对上升高度差启用；可复用训练侧当前基于竖向净接触力的近似支撑掩码。它对立面接触不敏感，诊断仍用 MuJoCo 每物理步的真实碰撞对象核对。所需地形真值和足端状态只进入训练奖励，主策略 Actor 继续使用本体观测。 [Genesis link 位姿接口](https://genesis-world.readthedocs.io/en/latest/api_reference/engine/entity/rigid_entity/rigid_entity.html)
 
 如果净空上升但右后足仍未前移过线、触边持续时间和四足通过率也没有改善，便不支持保留这一奖励。用同一开发台阶回放报告触边前球底高度、边缘后首次前向落脚和碰撞持续时间。用同一平地权重评估流程对照速度跟踪、停步、支撑时足端水平滑移、摆动期拖脚和对角小跑，并以录像复核步频和落脚。 [训练主单 #26](https://github.com/Mtrya/go2-stride/issues/26)
+
+训练设置、触边状态与跨地形结果见 [后足净空惩罚 CPU 对照](../../experiments/stair-hind-foot-clearance-training.md)，原始观测过程见 [台阶末端诊断](../../experiments/stair-terminal-diagnostics.md)。

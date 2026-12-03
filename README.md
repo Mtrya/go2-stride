@@ -54,6 +54,8 @@ MUJOCO_GL=egl uv run go2-mujoco-eval /path/to/policy.pt --terrain-dir /tmp/go2-h
 
 The reported route is complete when the base reaches the forward finish position while staying inside the scene's lateral bounds. The result also records survival, falls, and tracking error. `--protocol extreme` holds a maximum forward command before applying full combined input. The foot CSV records each collision sphere's world position and contact with another object at the same control timestamps as the velocity CSV. Video export and its integration test use FFmpeg and an off-screen OpenGL context. On Ubuntu, install `ffmpeg libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0` for headless rendering.
 
+Add `--track-obstacle-contact` to include `first_obstacle_contact` in the JSON metrics. The evaluator checks the starting pose and each physics step (2 ms for the pinned Go2 scene) for zero or negative separation between the robot and a world geometry whose name starts with `stride_`. The record gives the simulation time, the terrain geometry, and the robot body and geometry. The value is `null` if the robot never touched a named piece of terrain. For a pre-contact comparison, use only foot CSV rows with timestamps strictly before the recorded time.
+
 ## Live driving in MuJoCo
 
 Use a desktop session with OpenGL. The same checkpoint, joint controller, and three-axis command limits apply in the live viewer and fixed evaluation.

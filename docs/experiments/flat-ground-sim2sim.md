@@ -56,3 +56,22 @@ uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-e
 0.50 rad 策略在 `(0.4, −0.25, −0.4)` 的右转组合指令段后半段，实测三轴中位数为 `(−0.068, −0.164, −0.587)`。车身向指定的横向和转向方向移动，前向速度为负。该段录像可见前足反复抬落、后足贴地移动，两只后足接触期间的足端球心平面速度中位数约为 0.10 和 0.23 m/s。0.6 和 1.0 m/s 直行段后半段的前向速度中位数仍接近零。三组试验都能完成 10 秒序列，但当前权重尚未建立可靠的直行步态，实测数据还不足以给三轴确定通过范围。下轮用较低速度的单轴直行检查策略是否能建立连续对角步态，再复核三轴组合。
 
 权重、实际运行配置、训练日志、MuJoCo 速度轨迹和两段跟随录像已发布到团队仓库。 [平地试验产物](https://github.com/Mtrya/go2-stride/releases/tag/flat-ground-pilot)
+
+### 固定前向指令与对角步态
+
+沿用 0.50 rad 对照的奖励、动作范围、种子和采样规模，将训练指令改成持续前向 0.5 m/s，检查收窄指令分布能否先学出直行。速度取自 Genesis 的 Go2 教程配置。完成 200 次更新，分别重放第 100 和 200 次检查点。验证序列为 1 s 零指令、6 s 前向 0.5 m/s、1 s 零指令。 [Genesis Go2 教程配置](https://github.com/Genesis-Embodied-AI/genesis-world/blob/main/examples/locomotion/go2_train.py) · [训练实现](https://github.com/Mtrya/go2-stride/commit/b10a1a5198405558c729df1ab454c103eea5c729)
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-envs 1024 --rollout-steps 24 --iterations 200 --config configs/flat-ground-forward.toml --output /tmp/go2-forward
+```
+
+| 检查点 | 2–7 s 前向速度中位数 | 7.5–8 s 前向速度中位数 | 2–7 s 仅一对对角足接触的占比 | 摔倒 |
+| --- | ---: | ---: | ---: | --- |
+| 100 | 0.569 m/s | 0.517 m/s | 75.7% | 否 |
+| 200 | 0.522 m/s | 0.484 m/s | 75.7% | 否 |
+
+第 200 次检查点在 251 个稳定段采样点上有 95 个由左前与右后足支撑，另有 95 个由右前与左后足支撑。速度在目标附近，两对支撑交替出现。停步段仍维持前进，所以选取直行误差较低的第 200 次检查点作为初始化，将停步、单轴以及三轴组合加入训练分布。此阶段重新创建 PPO 优化器，沿用策略权重和控制参数。
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-envs 1024 --rollout-steps 24 --iterations 200 --config configs/flat-ground-mixed.toml --init-policy /tmp/go2-forward/policy-0200.pt --output /tmp/go2-mixed
+```

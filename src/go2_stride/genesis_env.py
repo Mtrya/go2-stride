@@ -1,0 +1,337 @@
+"""Batched flat-ground Go2 velocity tracking in Genesis World."""
+
+from dataclasses import dataclass
+from math import isclose
+
+import genesis as gs
+import mujoco
+import numpy as np
+import torch
+
+from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
+from go2_stride.interface import (
+    ACTION_SIZE,
+    COMMAND_LIMITS,
+    ControlConfig,
+    joint_targets_torch,
+    observation_torch,
+    world_to_base_torch,
+)
+from go2_stride.robot import GO2_STANDING_BASE_POS_M, GO2_STANDING_BASE_QUAT_WXYZ
+
+
+@dataclass(frozen=True)
+class FlatGroundConfig:
+    episode_s: float = 12.0
+    command_hold_s: float = 2.0
+    command_ranges: tuple[tuple[float, float], ...] | None = None
+    mix_command_axes: bool = False
+    command_anchor: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    command_anchor_fraction: float = 0.0
+    base_height_target_m: float = 0.25
+    tracking_linear: float = 1.5
+    tracking_yaw: float = 0.8
+    directional_progress: float = 0.0
+    upright: float = 0.7
+    base_height: float = 3.0
+    vertical_velocity: float = 0.4
+    roll_pitch_rate: float = 0.03
+    action_rate: float = 0.012
+    torque: float = 0.05
+    foot_air_time: float = 0.4
+    diagonal_contact: float = 0.1
+    fall: float = 2.0
+    friction_ratio: tuple[float, float] = (0.75, 1.25)
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.command_anchor_fraction <= 1:
+            raise ValueError("The anchor fraction must lie within [0, 1]")
+        for value, limit in zip(self.command_anchor, COMMAND_LIMITS, strict=True):
+            if not -limit <= value <= limit:
+                raise ValueError(f"Anchor command {value} must lie within ±{limit}")
+        if self.command_ranges is not None:
+            for bounds, limit in zip(self.command_ranges, COMMAND_LIMITS, strict=True):
+                low, high = bounds
+                if not -limit <= low <= high <= limit:
+                    raise ValueError(f"Command range {(low, high)} must lie within ±{limit}")
+
+
+@dataclass(frozen=True)
+class Transition:
+    reward: torch.Tensor
+    next_critic_obs: torch.Tensor
+    terminated: torch.Tensor
+    truncated: torch.Tensor
+    tracking_error_sq: torch.Tensor
+
+
+@dataclass(frozen=True)
+class State:
+    base_pos: torch.Tensor
+    base_quat: torch.Tensor
+    base_velocity: torch.Tensor
+    base_omega: torch.Tensor
+    joint_pos: torch.Tensor
+    joint_vel: torch.Tensor
+
+
+class Go2FlatGround:
+    def __init__(self, num_envs: int, control: ControlConfig, config: FlatGroundConfig) -> None:
+        self.config = config
+        self.control = control
+        self.num_envs = num_envs
+        self.device = gs.device
+        self.max_episode_steps = round(config.episode_s / control.period_s)
+        self.command_steps = round(config.command_hold_s / control.period_s)
+        if self.max_episode_steps < 1 or self.command_steps < 1:
+            raise ValueError("Episode and command durations must span at least one control step")
+
+        scene_file = default_go2_scene_path()
+        model = mujoco.MjModel.from_xml_path(str(scene_file))
+        substeps = round(control.period_s / model.opt.timestep)
+        if substeps < 1 or not isclose(substeps * model.opt.timestep, control.period_s):
+            raise ValueError("The control period must be a multiple of the Go2 physics timestep")
+        self.scene = gs.Scene(
+            show_viewer=False,
+            sim_options=gs.options.SimOptions(dt=control.period_s, substeps=substeps),
+            rigid_options=gs.options.RigidOptions(
+                enable_mujoco_compatibility=True,
+                enable_torsional_friction=True,
+                enable_rolling_friction=True,
+                friction_cone=gs.friction_cone.elliptic,
+                impratio=float(model.opt.impratio),
+                contact_pruning_tolerance=None,
+                integrator=gs.integrator.Euler,
+                max_collision_pairs=48,
+            ),
+        )
+        self.scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=1.0))
+        self.robot = self.scene.add_entity(
+            gs.morphs.MJCF(
+                file=str(scene_file.with_name("go2.xml")), align=False, visualization=False
+            )
+        )
+        self.scene.build(n_envs=num_envs)
+
+        joints = [self.robot.get_joint(name) for name in control.joint_names]
+        self.dofs = tuple(joint.dofs_idx_local[0] for joint in joints)
+        base = self.robot.get_link("base")
+        self.base_idx = base.idx_local
+        if base.idx != self.robot.base_link_idx:
+            raise ValueError("Expected the pinned Go2's floating body to be its Genesis base link")
+        self.feet = tuple(
+            self.robot.get_link(f"{leg}_calf").idx_local
+            for leg in (
+                "FL",
+                "FR",
+                "RL",
+                "RR",
+            )
+        )
+
+        # Read the MuJoCo motor limits in policy joint order, then apply the same PD controller.
+        actuator_ids_by_joint = dict(zip(model.actuator_trnid[:, 0], range(model.nu), strict=True))
+        joint_ids = [model.joint(name).id for name in control.joint_names]
+        limits = model.actuator_ctrlrange[[actuator_ids_by_joint[index] for index in joint_ids]]
+        lower, upper = self._tensor(limits).T.contiguous()
+        self.robot.set_dofs_kp([control.kp_nm_per_rad] * ACTION_SIZE, self.dofs)
+        self.robot.set_dofs_kv([control.kd_nms_per_rad] * ACTION_SIZE, self.dofs)
+        self.robot.set_dofs_force_range(lower, upper, self.dofs)
+        self.torque_limit = torch.maximum(lower.abs(), upper.abs())
+
+        friction_low, friction_high = config.friction_ratio
+        friction = torch.empty(num_envs, 1, device=self.device).uniform_(
+            friction_low, friction_high
+        )
+        self.robot.set_friction_ratio(friction.expand(-1, len(self.feet)).contiguous(), self.feet)
+
+        initial_qpos = self.robot.get_qpos()[0].clone()
+        initial_qpos[base.joints[0].qs_idx_local] = self._tensor(
+            (*GO2_STANDING_BASE_POS_M, *GO2_STANDING_BASE_QUAT_WXYZ)
+        )
+        initial_qpos[[joint.qs_idx_local[0] for joint in joints]] = self._tensor(
+            control.nominal_joint_pos_rad
+        )
+        self.initial_qpos = initial_qpos
+        self.command_limits = self._tensor(COMMAND_LIMITS)
+        if config.command_ranges is not None:
+            self.command_low, self.command_high = self._tensor(config.command_ranges).T
+        if config.command_anchor_fraction:
+            self.command_anchor = self._tensor(config.command_anchor)
+        self.down = self._tensor((0, 0, -1))
+        self.commands = torch.zeros(num_envs, 3, device=self.device)
+        self.previous_action = torch.zeros(num_envs, ACTION_SIZE, device=self.device)
+        self.air_time_s = torch.zeros(num_envs, len(self.feet), device=self.device)
+        self.episode_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
+        all_envs = torch.ones(num_envs, dtype=torch.bool, device=self.device)
+        self._reset(all_envs)
+        self._sample_commands(all_envs)
+        self.state = self._read_state()
+        self.physics = self._compare_models(model, joint_ids, limits, substeps)
+
+    def _compare_models(self, model, joint_ids, limits, substeps) -> dict:
+        genesis, mujoco_model = {}, {}
+        dof_ids = model.jnt_dofadr[joint_ids]
+        for label, authored, installed in (
+            ("joint_damping", model.dof_damping[dof_ids], self.robot.get_dofs_damping(self.dofs)),
+            (
+                "joint_frictionloss",
+                model.dof_frictionloss[dof_ids],
+                self.robot.get_dofs_frictionloss(self.dofs),
+            ),
+            (
+                "joint_armature",
+                model.dof_armature[dof_ids],
+                self.robot.get_dofs_armature(self.dofs),
+            ),
+        ):
+            mujoco_model[label] = authored.tolist()
+            genesis[label] = installed.tolist()
+        mujoco_model["joint_torque_bounds_nm"] = limits.tolist()
+        genesis["joint_torque_bounds_nm"] = torch.stack(
+            self.robot.get_dofs_force_range(self.dofs), dim=-1
+        ).tolist()
+        mujoco_model["mass_kg"] = float(model.body_mass.sum())
+        genesis["mass_kg"] = self.robot.get_links_mass().sum().item()
+        genesis["initial_joint_positions_rad"] = self.state.joint_pos[0].tolist()
+        mujoco_model["initial_joint_positions_rad"] = list(self.control.nominal_joint_pos_rad)
+        genesis["initial_base_position_m"] = self.state.base_pos[0].tolist()
+        mujoco_model["initial_base_position_m"] = list(GO2_STANDING_BASE_POS_M)
+
+        genesis_feet, mujoco_feet = {}, {}
+        for leg, link_idx in zip(("FL", "FR", "RL", "RR"), self.feet, strict=True):
+            foot = model.geom(leg)
+            link = self.robot.links[link_idx]
+            sphere = next(geom for geom in link.geoms if geom.type == gs.GEOM_TYPE.SPHERE)
+            genesis_feet[leg] = {
+                "radius_m": float(sphere.data[0]),
+                "offset_m": sphere.init_pos.tolist(),
+            }
+            mujoco_feet[leg] = {"radius_m": float(foot.size[0]), "offset_m": foot.pos.tolist()}
+        genesis["foot_spheres"] = genesis_feet
+        mujoco_model["foot_spheres"] = mujoco_feet
+
+        for field in genesis.keys() - {"foot_spheres"}:
+            if not np.allclose(genesis[field], mujoco_model[field], atol=1e-6):
+                raise ValueError(f"Genesis and MuJoCo disagree on {field}")
+        for leg in genesis_feet:
+            for field in genesis_feet[leg]:
+                if not np.allclose(genesis_feet[leg][field], mujoco_feet[leg][field], atol=1e-6):
+                    raise ValueError(f"Genesis and MuJoCo disagree on {leg} foot {field}")
+        return {
+            "menagerie_commit": MUJOCO_MENAGERIE_COMMIT,
+            "joint_names": self.control.joint_names,
+            "physics_step_s": float(model.opt.timestep),
+            "substeps": substeps,
+            "genesis": genesis,
+            "mujoco": mujoco_model,
+        }
+
+    def _tensor(self, data) -> torch.Tensor:
+        return torch.as_tensor(data, dtype=torch.float32, device=self.device)
+
+    def _read_state(self) -> State:
+        quat = self.robot.get_quat()
+        return State(
+            base_pos=self.robot.get_pos(),
+            base_quat=quat,
+            base_velocity=world_to_base_torch(quat, self.robot.get_vel()),
+            base_omega=world_to_base_torch(quat, self.robot.get_ang()),
+            joint_pos=self.robot.get_dofs_position(self.dofs),
+            joint_vel=self.robot.get_dofs_velocity(self.dofs),
+        )
+
+    def _reset(self, done: torch.Tensor) -> None:
+        self.robot.set_qpos(self.initial_qpos, envs_idx=done, zero_velocity=True)
+        self.previous_action.masked_fill_(done[:, None], 0)
+        self.air_time_s.masked_fill_(done[:, None], 0)
+        self.episode_steps.masked_fill_(done, 0)
+
+    def _sample_commands(self, mask: torch.Tensor) -> None:
+        unit = torch.rand_like(self.commands)
+        if self.config.command_ranges is None:
+            commands = (2 * unit - 1) * self.command_limits
+        else:
+            commands = torch.lerp(self.command_low, self.command_high, unit)
+        if self.config.command_ranges is None or self.config.mix_command_axes:
+            # Give single-axis and stop commands exposure alongside three-axis motion.
+            mode = torch.randint(0, 10, (self.num_envs, 1), device=self.device)
+            axis = torch.arange(3, device=self.device)
+            commands = torch.where((mode == axis) | (mode >= 4), commands, 0)
+        if self.config.command_anchor_fraction:
+            anchor_sample = torch.rand((self.num_envs, 1), device=self.device)
+            commands = torch.where(
+                anchor_sample < self.config.command_anchor_fraction, self.command_anchor, commands
+            )
+        self.commands.copy_(torch.where(mask[:, None], commands, self.commands))
+
+    def observations(self) -> tuple[torch.Tensor, torch.Tensor]:
+        state = self.state
+        actor_obs = observation_torch(
+            self.commands,
+            state.base_quat,
+            state.base_omega,
+            state.joint_pos,
+            state.joint_vel,
+            self.previous_action,
+            self.control,
+        )
+        return actor_obs, torch.cat((actor_obs, state.base_velocity), dim=-1)
+
+    def step(self, action: torch.Tensor) -> Transition:
+        self.robot.control_dofs_position(joint_targets_torch(action, self.control), self.dofs)
+        self.scene.step()
+        self.state = self._read_state()
+        self.episode_steps += 1
+
+        state, config = self.state, self.config
+        gravity = world_to_base_torch(state.base_quat, self.down)
+        force = self.robot.get_links_net_contact_force()
+        contact = force[:, self.feet, 2] > 1.0
+        min_air_s = 0.08
+        moving = (self.commands / self.command_limits).square().sum(dim=-1) > 0.04
+        touchdown = contact * (self.air_time_s - min_air_s).clamp(0, 0.18)
+        self.air_time_s = torch.where(contact, 0, self.air_time_s + self.control.period_s)
+
+        fl, fr, rl, rr = contact.unbind(dim=-1)
+        diagonal = (fl == rr) & (fr == rl) & (fl != fr)
+        straight = (self.commands[:, 0].abs() >= 0.3) & (self.commands[:, 1:].abs().amax(-1) < 0.25)
+        torque = self.robot.get_dofs_control_force(self.dofs) / self.torque_limit
+        velocity = torch.cat((state.base_velocity[:, :2], state.base_omega[:, 2:3]), dim=-1)
+        tracking_error_sq = (velocity - self.commands).square()
+        signed_velocity = velocity * self.commands.sign()
+        progress = (torch.minimum(signed_velocity, self.commands.abs()) / self.command_limits).sum(
+            dim=-1
+        )
+        numerical_error = self.scene.get_error_envs_mask()
+        terminated = (gravity[:, 2] > -0.5) | (force[:, self.base_idx, 2] > 1) | numerical_error
+        truncated = (self.episode_steps >= self.max_episode_steps) & ~terminated
+        reward = (
+            config.tracking_linear * torch.exp(-tracking_error_sq[:, :2].sum(dim=-1) / 0.25)
+            + config.tracking_yaw * torch.exp(-tracking_error_sq[:, 2] / 0.25)
+            + config.directional_progress * progress
+            + config.foot_air_time * touchdown.sum(dim=-1) * moving
+            + config.diagonal_contact * diagonal * straight
+            - config.upright * gravity[:, :2].square().sum(dim=-1)
+            - config.base_height * (state.base_pos[:, 2] - config.base_height_target_m).square()
+            - config.vertical_velocity * state.base_velocity[:, 2].square()
+            - config.roll_pitch_rate * state.base_omega[:, :2].square().sum(dim=-1)
+            - config.action_rate * (action - self.previous_action).square().sum(dim=-1)
+            - config.torque * torque.square().sum(dim=-1)
+            - config.fall * terminated
+        )
+        self.previous_action = action.clone()
+        _, next_critic_obs = self.observations()
+        next_critic_obs = next_critic_obs.masked_fill(terminated[:, None], 0)
+
+        done = terminated | truncated
+        self._reset(done)
+        self._sample_commands(done | (self.episode_steps % self.command_steps == 0))
+        self.state = self._read_state()
+        return Transition(
+            torch.where(numerical_error, -config.fall, reward),
+            next_critic_obs,
+            terminated,
+            truncated,
+            tracking_error_sq.masked_fill(numerical_error[:, None], 0),
+        )

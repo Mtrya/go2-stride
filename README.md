@@ -55,3 +55,43 @@ MUJOCO_GL=egl uv run go2-mujoco-eval /path/to/policy.pt --terrain-dir /tmp/go2-h
 The reported route is complete when the base reaches the forward finish position while staying inside the scene's lateral bounds. The result also records survival, falls, and tracking error. `--protocol extreme` holds a maximum forward command before applying full combined input. The foot CSV records each collision sphere's world position and contact with another object at the same control timestamps as the velocity CSV. Video export and its integration test use FFmpeg and an off-screen OpenGL context. On Ubuntu, install `ffmpeg libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0` for headless rendering.
 
 Add `--track-obstacle-contact` to include `first_obstacle_contact` in the JSON metrics. The evaluator checks the starting pose and each physics step (2 ms for the pinned Go2 scene) for zero or negative separation between the robot and a world geometry whose name starts with `stride_`. The record gives the simulation time, the terrain geometry, and the robot body and geometry. The value is `null` if the robot never touched a named piece of terrain. For a pre-contact comparison, use only foot CSV rows with timestamps strictly before the recorded time.
+
+## Live driving in MuJoCo
+
+Use a desktop session with OpenGL. The same checkpoint, joint controller, and three-axis command limits apply in the live viewer and fixed evaluation.
+
+```bash
+uv run go2-mujoco-teleop /path/to/policy.pt --terrain-dir /tmp/go2-flat --terrain-dir /tmp/go2-heldout-stairs --trace-out /tmp/go2-drive.jsonl
+```
+
+Generate each terrain directory with `go2-mujoco-terrain`. Omit both directories to start on the default flat scene. The terminal displays the active terrain, commanded and measured `(vx, vy, wz)`, fall status, and reset count. The trace records the command passed to the policy and the resulting measured state on each step.
+
+| Input | Keyboard | Gamepad |
+| --- | --- | --- |
+| Forward / back and left / right | Hold W/S and A/D | Left stick |
+| Turn left / right | Hold Q/E | Right stick left / right |
+| Reduce speed | Hold Shift while driving | Move the sticks closer to center |
+| Zero the command | Hold Space | Hold A |
+| Reset to standing | R | X |
+| Switch among the specified terrains | Tab | Y |
+| Exit | Escape | Close the viewer |
+
+The three axes can be used simultaneously. Moving the gamepad sticks takes precedence over keyboard driving while the sticks are off center. Choose another controller slot with `--gamepad 2`.
+
+## Train on flat ground in Genesis
+
+Install the training extra and run the PPO baseline on a CUDA runtime such as Colab:
+
+```bash
+uv sync --locked --extra genesis
+uv run --locked --extra genesis go2-genesis-train --device cuda --output /tmp/go2-flat
+```
+
+Check the complete training and checkpoint path with two environments and one PPO update on CPU:
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 2 --rollout-steps 8 --iterations 1 --output /tmp/go2-smoke
+uv run --locked go2-mujoco-eval /tmp/go2-smoke/policy-0001.pt
+```
+
+Choose a new output directory for each run. The trainer records the effective settings and model comparison in `config.json`, training metrics in `training.jsonl`, and checkpoints as `policy-NNNN.pt`. An optional TOML file passed to `--config` can override the `[training]`, `[environment]`, `[control]`, and `[ppo]` settings.

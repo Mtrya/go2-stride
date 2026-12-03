@@ -7,22 +7,14 @@ import csv
 import json
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
-from math import isclose, isfinite
+from math import isfinite
 from pathlib import Path
 
 import numpy as np
-import torch
 
-from go2_stride.interface import (
-    ACTION_SIZE,
-    COMMAND_LIMITS,
-    OBSERVATION_SIZE,
-    ControlConfig,
-    joint_targets_numpy,
-    observation_numpy,
-    world_to_base_numpy,
-)
-from go2_stride.mujoco_sim import Go2MuJoCoSim, ObstacleContact, StepTelemetry
+from go2_stride.interface import COMMAND_LIMITS, ControlConfig
+from go2_stride.mujoco_policy import MuJoCoPolicy, body_velocity, gravity_z, step_count
+from go2_stride.mujoco_sim import Go2MuJoCoSim, ObstacleContact
 from go2_stride.mujoco_video import FollowVideo
 from go2_stride.policy import ActorCritic, load_policy
 
@@ -104,15 +96,6 @@ class EvalSummary:
     final_base_pos_m: tuple[float, float, float]
 
 
-def _step_count(duration_s: float, step_s: float) -> int:
-    ratio = duration_s / step_s
-    count = round(ratio)
-    if count < 1 or not isclose(ratio, count, rel_tol=0, abs_tol=1e-8):
-        raise ValueError(f"{duration_s:g} s must be a positive multiple of {step_s:g} s")
-    return count
-
-
-@torch.inference_mode()
 def evaluate_policy_in_mujoco(
     policy: ActorCritic,
     control: ControlConfig,
@@ -125,55 +108,37 @@ def evaluate_policy_in_mujoco(
     obstacle_contacts: list[ObstacleContact] | None = None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Run deterministic policy rollout in headless MuJoCo over ``schedule``."""
-    if policy.config.actor_obs_size != OBSERVATION_SIZE or policy.config.action_size != ACTION_SIZE:
-        raise ValueError("Checkpoint actor dimensions must match the Go2 observation and action")
     if not schedule:
         raise ValueError("The evaluation schedule is empty")
     sim = Go2MuJoCoSim(scene_path=scene_path, track_obstacle_contact=obstacle_contacts is not None)
-    substeps = _step_count(control.period_s, sim.dt_s)
-    segment_steps = [_step_count(segment.duration_s, control.period_s) for segment in schedule]
+    controller = MuJoCoPolicy(sim, policy, control)
+    segment_steps = [step_count(segment.duration_s, control.period_s) for segment in schedule]
     commands = np.repeat(
         [(segment.vx_m_s, segment.vy_m_s, segment.wz_rad_s) for segment in schedule],
         segment_steps,
         axis=0,
     )
 
-    nominal_targets = dict(zip(control.joint_names, control.nominal_joint_pos_rad, strict=True))
-    telemetry = sim.reset_to_standing(nominal_targets)
     recording = FollowVideo(video_out, sim.model, control.period_s) if video_out else nullcontext()
     with recording as video:
-        result = _rollout(
-            sim,
-            telemetry,
-            policy,
-            control,
-            substeps,
-            commands,
-            stop_on_fall,
-            foot_samples,
-            video,
-        )
+        result = _rollout(controller, commands, stop_on_fall, foot_samples, video)
     if obstacle_contacts is not None and sim.first_obstacle_contact is not None:
         obstacle_contacts.append(sim.first_obstacle_contact)
     return result
 
 
 def _rollout(
-    sim: Go2MuJoCoSim,
-    telemetry: StepTelemetry,
-    policy: ActorCritic,
-    control: ControlConfig,
-    substeps: int,
+    controller: MuJoCoPolicy,
     commands: np.ndarray,
     stop_on_fall: bool,
     foot_samples: list[FootSample] | None,
     video: FollowVideo | None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
+    sim = controller.sim
+    telemetry = controller.telemetry
     foot_geoms = {}
     if foot_samples is not None:
         foot_geoms = {name: sim.model.geom(name).id for name in ("FL", "FR", "RL", "RR")}
-    action = np.zeros(ACTION_SIZE, dtype=np.float32)
-    parameter = next(policy.parameters())
     samples: list[TrajectorySample] = []
     first_fall_s = None
     finite = telemetry.is_finite
@@ -181,48 +146,16 @@ def _rollout(
     distance_xy_m = 0.0
     min_base_z_m = float(final_pos[2])
 
-    for step_idx, cmd in enumerate(commands):
+    for cmd in commands:
         if not finite:
             break
-        dof_pos = np.array(
-            [telemetry.joint_pos_rad[name] for name in control.joint_names],
-        )
-        dof_vel = np.array(
-            [telemetry.joint_vel_rad_s[name] for name in control.joint_names],
-        )
-        obs = observation_numpy(
-            cmd,
-            telemetry.base_quat_wxyz,
-            telemetry.base_angular_vel_rad_s,
-            dof_pos,
-            dof_vel,
-            action,
-            control,
-        )
-        action = policy(torch.as_tensor(obs, dtype=parameter.dtype, device=parameter.device))
-        action = action.cpu().numpy()
-        if not np.isfinite(action).all():
+        try:
+            telemetry = controller.step(cmd)
+        except FloatingPointError:
             finite = False
             break
-        telemetry = sim.step_joint_targets(
-            dict(zip(control.joint_names, joint_targets_numpy(action, control), strict=True)),
-            n_substeps=substeps,
-            kp_nm_per_rad=control.kp_nm_per_rad,
-            kd_nms_per_rad=control.kd_nms_per_rad,
-        )
-        # MuJoCo can reset unstable dynamics automatically. Detect a reset via the clock.
-        finite = telemetry.is_finite and isclose(
-            telemetry.sim_time_s,
-            (step_idx + 1) * control.period_s,
-            rel_tol=0,
-            abs_tol=1e-7,
-        )
-        if not finite:
-            break
-
-        post_quat = telemetry.base_quat_wxyz
-        post_lin_vel_body = world_to_base_numpy(post_quat, telemetry.base_linear_vel_world_m_s)
-        proj_grav = world_to_base_numpy(post_quat, np.array((0.0, 0.0, -1.0)))
+        measured = body_velocity(telemetry)
+        up = gravity_z(telemetry)
 
         distance_xy_m += float(np.linalg.norm(telemetry.base_pos_m[:2] - final_pos[:2]))
         final_pos = telemetry.base_pos_m
@@ -235,13 +168,13 @@ def _rollout(
                 cmd_vx_m_s=float(cmd[0]),
                 cmd_vy_m_s=float(cmd[1]),
                 cmd_wz_rad_s=float(cmd[2]),
-                meas_vx_m_s=float(post_lin_vel_body[0]),
-                meas_vy_m_s=float(post_lin_vel_body[1]),
-                meas_wz_rad_s=float(telemetry.base_angular_vel_rad_s[2]),
+                meas_vx_m_s=float(measured[0]),
+                meas_vy_m_s=float(measured[1]),
+                meas_wz_rad_s=float(measured[2]),
                 base_x_m=float(final_pos[0]),
                 base_y_m=float(final_pos[1]),
                 base_z_m=base_z,
-                proj_gravity_z=float(proj_grav[2]),
+                proj_gravity_z=up,
             )
         )
 
@@ -252,7 +185,7 @@ def _rollout(
             torso_contact = sim.base_has_external_contact()
         if foot_samples is not None:
             foot_samples.extend(_foot_samples(sim, foot_geoms, telemetry.sim_time_s))
-        if first_fall_s is None and (proj_grav[2] > -0.5 or torso_contact):
+        if first_fall_s is None and (up > -0.5 or torso_contact):
             first_fall_s = telemetry.sim_time_s
             if stop_on_fall:
                 break
@@ -267,7 +200,9 @@ def _rollout(
     else:
         vx_rmse = vy_rmse = wz_rmse = None
 
-    survival_time_s = first_fall_s if first_fall_s is not None else len(samples) * control.period_s
+    survival_time_s = (
+        first_fall_s if first_fall_s is not None else len(samples) * controller.period_s
+    )
 
     summary = EvalSummary(
         scene_path=str(sim.scene_path),

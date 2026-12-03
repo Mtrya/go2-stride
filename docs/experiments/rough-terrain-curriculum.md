@@ -113,6 +113,18 @@ done
 
 使用 MuJoCo 4.1.0 和 PyTorch 2.15.0 在 Ubuntu CI 独立复跑了两段。两组分别跑完 400 和 480 个控制步，机身仍在 3.94 s 和 4.40 s 越线，均无摔倒。新增指标从碰撞几何得出末块后缘 2.10592048 m，两组的 `first_all_feet_clear_s` 均为 `null`。末帧右后足球心同原始轨迹在 1 mm 内一致。训练诊断可分别看机身进度与完整清障。 [T4 Insight #34](https://github.com/Mtrya/go2-stride/issues/34) · [回放 CI](https://github.com/Mtrya/go2-stride/actions/runs/47094838073)
 
+## 增加停步和单轴指令的采样
+
+[Issue #26](https://github.com/Mtrya/go2-stride/issues/26) 的这组对照检验指令采样能否恢复平地停步与单轴跟踪，同时保留开发地形的行走能力。用相同站姿独立复放 −0.25 m/s 的后退指令，平地初始化权重的前向中位数为 −0.024 m/s，常速组和停步组第 200 次检查点均前进，分别为 0.368 和 0.309 m/s。停步组第 200 次检查点在右移与右转单轴段也分别以 0.395 和 0.298 m/s 向前。正向指令在原复杂地形采样中占主导，优先检验增加其他指令的实际曝光。Unitree 的 Go2 公开训练配置为零指令保留单独的采样份额。 [Unitree Go2 训练配置](https://github.com/unitreerobotics/unitree_rl_lab/blob/main/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go2/velocity_env_cfg.py)
+
+参照使用已发布的停步组。同样从平地权重开始，使用种子 1、1,024 个环境、每轮 24 步、200 次更新和同一奖励。新配方将平地环境份额从约四分之一提高到约二分之一。平地每次采样时，前后、横向和转向的单轴指令各占 18%，零指令占 23%，三轴组合占 23%。原先平地额外抽取固定前进指令的份额在这组取消。坡面、台阶和障碍仍用相同的 0.5 m/s 前向与途中停步序列。训练日志统计每轮真正施加的各类指令步数。
+
+检查每 50 次更新的同一套开发回放。用此前固定的组合序列和六方向诊断，另外在常规范围内单独复核 −0.25 m/s 后退、±0.20 m/s 横移和 ±0.45 rad/s 原地转向。取运动段后半段的实测中位数，停步沿用平移速度范数 0.08 m/s 和转向速度绝对值 0.10 rad/s 的建议上限。平地两档直行的误差和四类开发地形轨迹用于检查行走是否退化。坡面、台阶和障碍同时查机身越线、摔倒与足端，首次到达终点后继续回放至固定序列结束。预留地形留待候选权重通过开发验证。
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-envs 1024 --rollout-steps 24 --iterations 200 --config configs/rough-terrain-balanced-commands.toml --init-policy retain-forward/policy-0200.pt --output /tmp/go2-rough-balanced
+```
+
 ### 接触前对照
 
 用常速课程的第 50 次检查点，从同一站姿输入同一序列，只替换平地前方的几何。第一处台阶接触在 1.302 s，第一处障碍接触在 1.006 s，均由左前足触发。接触前分别有 65 和 50 个控制步，各自与平地回放的机身速度、机身位置和四足球心轨迹逐样本相同。这为接触前轨迹比较建立了本体策略对照。HIM 以本体历史估计环境扰动所产生的机器人响应，前视探索可在出现这类响应前比较足端变化。 [HIM，第 3 节](https://arxiv.org/html/2312.11460v3) · [探索 Issue #10](https://github.com/Mtrya/go2-stride/issues/10)

@@ -10,9 +10,26 @@ from time import monotonic
 
 import torch
 
-from go2_stride.interface import OBSERVATION_SIZE, ControlConfig
+from go2_stride.interface import COMMAND_LIMITS, OBSERVATION_SIZE, ControlConfig
 from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
 from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer
+
+
+def _command_step_counts(actor_obs: torch.Tensor) -> dict[str, int]:
+    # The first observation fields hold the command applied at each collected step.
+    commands = actor_obs[..., : len(COMMAND_LIMITS)].flatten(0, 1)
+    active_axes = (commands != 0).sum(dim=-1)
+    single = active_axes[:, None] == 1
+    counts = torch.cat(
+        (
+            (active_axes == 0).sum().reshape(1),
+            (single & (commands > 0)).sum(dim=0),
+            (single & (commands < 0)).sum(dim=0),
+            (active_axes > 1).sum().reshape(1),
+        )
+    ).tolist()
+    labels = ("stop", "forward", "left", "turn_left", "backward", "right", "turn_right", "combined")
+    return dict(zip(labels, counts, strict=True))
 
 
 @dataclass(frozen=True)
@@ -191,6 +208,7 @@ def main(argv: list[str] | None = None) -> int:
                     mean_reward=rollout.rewards.mean().item(),
                     falls=falls.item(),
                     tracking_rmse=(errors / count).sqrt().tolist(),
+                    command_step_counts=_command_step_counts(rollout.actor_obs),
                     transitions=iteration * count,
                     elapsed_s=monotonic() - start,
                 )

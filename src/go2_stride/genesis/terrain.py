@@ -7,7 +7,7 @@ import genesis as gs
 import torch
 
 from go2_stride.interface import COMMAND_LIMITS
-from go2_stride.mujoco.terrain import DEVELOPMENT, KINDS, terrain_course
+from go2_stride.mujoco.terrain import DEVELOPMENT, KINDS, route_half_width_m, terrain_course
 from go2_stride.perception import heading_probe_positions_xy
 
 HEIGHT_PROBES_M = tuple((x, y) for x in (-0.25, 0.0, 0.25, 0.5) for y in (-0.18, 0.0, 0.18))
@@ -62,7 +62,9 @@ class TerrainCurriculum:
         self._origin_y = torch.zeros((len(KINDS), self.num_levels), device=gs.device)
         self._finish_x = torch.zeros_like(self._origin_y)
         self._origin_y[0] = -16.0
-        self._width = DEVELOPMENT.width_m
+        self._route_half_width_m = torch.tensor(
+            [route_half_width_m(kind, DEVELOPMENT) for kind in KINDS], device=gs.device
+        )
         self._wins = torch.zeros((len(KINDS), self.num_levels), dtype=torch.long, device=gs.device)
         self._failures = torch.zeros_like(self._wins)
         box_count = max(DEVELOPMENT.stair_count + 1, DEVELOPMENT.obstacle_count, 2)
@@ -142,7 +144,8 @@ class TerrainCurriculum:
         return base_pos[:, 2:3] - self.height_at(probes)
 
     def route_status(self, base_pos: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        outside = (base_pos[:, 1] - self.origin_y()).abs() > self._width / 2
+        offset_y_m = (base_pos[:, 1] - self.origin_y()).abs()
+        outside = offset_y_m > self._route_half_width_m[self.kind]
         crossed = (base_pos[:, 0] >= self._finish_x[self.kind, self.level]) & ~outside
         return self.crossing & crossed, self.crossing & outside
 

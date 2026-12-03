@@ -114,6 +114,28 @@ def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tm
         assert terrain.level[stairs] == 1
         assert terrain.metrics()["crossings"][stairs] == [1, 0, 0]
 
+        obstacles = KINDS.index("obstacles")
+        obstacle_route = json.loads((tmp_path / "obstacles-0" / "terrain.json").read_text())
+        qpos = env.robot.get_qpos().clone()
+        qpos[obstacles, position_indices[0]] = obstacle_route["route_goal_x_m"] + 0.05
+        qpos[obstacles, position_indices[1]] += obstacle_route["route_half_width_m"] - 0.05
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        outcome = env.step(torch.zeros(len(KINDS), ACTION_SIZE))
+        assert outcome.truncated[obstacles] and not outcome.terminated[obstacles]
+        assert terrain.level[obstacles] == 1
+        assert terrain.metrics()["crossings"][obstacles] == [1, 0, 0]
+
+        # Reproduce the published checkpoint's out-of-lane finish on the next course.
+        qpos = env.robot.get_qpos().clone()
+        qpos[obstacles, position_indices[0]] = 2.252
+        qpos[obstacles, position_indices[1]] -= 0.521
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        outcome = env.step(torch.zeros(len(KINDS), ACTION_SIZE))
+        assert outcome.terminated[obstacles] and not outcome.truncated[obstacles]
+        assert not outcome.fell[obstacles]
+        assert terrain.level[obstacles] == 0
+        assert terrain.metrics()["failures"][obstacles] == [0, 1, 0]
+
         actor_obs, critic_obs = env.observations()
         assert actor_obs.shape == (len(KINDS), OBSERVATION_SIZE)
         assert critic_obs.shape == (len(KINDS), OBSERVATION_SIZE + 3 + len(HEIGHT_PROBES_M))

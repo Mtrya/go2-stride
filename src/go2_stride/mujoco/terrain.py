@@ -151,6 +151,12 @@ def terrain_course(
     return boxes, x + (params.obstacle_count - 1) * params.obstacle_spacing_m + 0.25
 
 
+def route_half_width_m(kind: str, params: TerrainParameters) -> float:
+    """Return the lateral limit of the course around its centerline."""
+    half_width = params.width_m / 2
+    return min(half_width, 0.35) if kind == "obstacles" else half_width
+
+
 def _regular_schedule(kind: str, route_goal_x_m: float) -> tuple[CommandSegment, ...]:
     if kind == "flat":
         return DEFAULT_EVAL_SCHEDULE
@@ -212,9 +218,7 @@ def generate_terrain(
         "parameters": asdict(params),
         "menagerie_commit": MUJOCO_MENAGERIE_COMMIT,
         "route_goal_x_m": route_goal,
-        "route_half_width_m": min(params.width_m / 2, 0.35)
-        if kind == "obstacles"
-        else params.width_m / 2,
+        "route_half_width_m": route_half_width_m(kind, params),
     }
     (directory / "terrain.json").write_text(json.dumps(metadata, indent=2) + "\n")
     for filename, commands in (("regular.json", regular), ("extreme.json", extreme)):

@@ -1,3 +1,5 @@
+import json
+
 import mujoco
 import numpy as np
 import pytest
@@ -12,13 +14,16 @@ def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tm
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
     from go2_stride.genesis.terrain import HEIGHT_PROBES_M, TerrainCurriculumConfig
 
+    stair_exit_clearance_m = 0.45
     gs.init(backend=gs.cpu, seed=1, logging_level="error")
     try:
         env = Go2VelocityTracking(
             len(KINDS),
             ControlConfig(),
             VelocityTrackingConfig(),
-            TerrainCurriculumConfig(crossing_pause_s=1.0),
+            TerrainCurriculumConfig(
+                crossing_pause_s=1.0, stair_exit_clearance_m=stair_exit_clearance_m
+            ),
         )
         terrain = env.terrain
         _, held_out_seed = TERRAIN_SETS["held-out"]
@@ -56,6 +61,16 @@ def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tm
             ]
             np.testing.assert_allclose(heights, mujoco_heights, atol=2e-6)
 
+            if kind == "stairs" and level == 0:
+                platform = model.geom("stride_stair_platform")
+                platform_far_x = data.geom_xpos[platform.id, 0] + platform.size[0]
+                platform_top = data.geom_xpos[platform.id, 2] + platform.size[2]
+                old_stair_finish = json.loads(scene.with_name("terrain.json").read_text())[
+                    "route_goal_x_m"
+                ]
+                stair_finish = platform_far_x + stair_exit_clearance_m
+                assert course["finish_x_m"] == pytest.approx(stair_finish)
+
         terrain.level.zero_()
         ramp = KINDS.index("ramp")
         first_ramp = next(course for course in terrain.courses if course["terrain"] == "ramp")
@@ -79,6 +94,25 @@ def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tm
         assert outcome.terminated[ramp] and not outcome.fell[ramp]
         assert terrain.level[ramp] == 0
         assert terrain.metrics()["failures"][ramp] == [0, 1, 0]
+
+        stairs = KINDS.index("stairs")
+        qpos = env.robot.get_qpos().clone()
+        standing_height = qpos[stairs, position_indices[2]].item()
+        qpos[stairs, position_indices[0]] = old_stair_finish + 0.05
+        qpos[stairs, position_indices[2]] = standing_height + platform_top
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        outcome = env.step(torch.zeros(len(KINDS), ACTION_SIZE))
+        assert not outcome.truncated[stairs] and not outcome.terminated[stairs]
+        assert terrain.level[stairs] == 0
+
+        qpos = env.robot.get_qpos().clone()
+        qpos[stairs, position_indices[0]] = stair_finish + 0.05
+        qpos[stairs, position_indices[2]] = standing_height
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        outcome = env.step(torch.zeros(len(KINDS), ACTION_SIZE))
+        assert outcome.truncated[stairs] and not outcome.terminated[stairs]
+        assert terrain.level[stairs] == 1
+        assert terrain.metrics()["crossings"][stairs] == [1, 0, 0]
 
         actor_obs, critic_obs = env.observations()
         assert actor_obs.shape == (len(KINDS), OBSERVATION_SIZE)

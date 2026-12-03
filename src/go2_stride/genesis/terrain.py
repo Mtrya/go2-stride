@@ -21,6 +21,7 @@ class TerrainCurriculumConfig:
     crossing_speed_m_s: float = 0.5
     crossing_pause_s: float = 0.0
     flat_envs_per_group: int = 1
+    stair_exit_clearance_m: float = 0.0
 
     def __post_init__(self) -> None:
         levels = (self.ramp_angles_deg, self.stair_rises_m, self.obstacle_heights_m)
@@ -44,6 +45,8 @@ class TerrainCurriculumConfig:
             raise ValueError("The crossing pause must be finite and nonnegative")
         if type(self.flat_envs_per_group) is not int or self.flat_envs_per_group < 1:
             raise ValueError("Use at least one flat environment per group of terrain types")
+        if not isfinite(self.stair_exit_clearance_m) or self.stair_exit_clearance_m < 0:
+            raise ValueError("The stair exit clearance must be finite and nonnegative")
 
 
 class TerrainCurriculum:
@@ -77,6 +80,10 @@ class TerrainCurriculum:
                 )
                 course_seed = ((seed + 1) << 32) + terrain_index * self.num_levels + level
                 boxes, finish = terrain_course(kind, parameters, course_seed)
+                if kind == "stairs" and config.stair_exit_clearance_m:
+                    platform = boxes[-1]
+                    platform_end_x = platform.center_m[0] + platform.half_size_m[0]
+                    finish = platform_end_x + config.stair_exit_clearance_m
                 origin_y = 4.0 * ((terrain_index - 1) * self.num_levels + level)
                 self._origin_y[terrain_index, level] = origin_y
                 self._finish_x[terrain_index, level] = finish

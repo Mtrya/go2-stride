@@ -34,3 +34,29 @@ uv run --locked python tools/probe_flat_axes.py policy.pt /tmp/go2-flat-axis-pro
 ```
 
 The tool runs forward, backward, left, right, left turn, and right turn independently from the same standing pose. Each run uses 1 s of settle, 3 s at half the corresponding command bound, and 1 s of zero command. The durations are rounded to whole control steps of the checkpoint. The output directory contains a velocity CSV per run and a summary with falls, sample counts, and measured three-axis medians from the latter halves of the motion and stop intervals. If a run stops early, use its sample counts to interpret the medians.
+
+## Score lateral push recovery
+
+Run the same checkpoint, scene, initial pose and schedule twice. Apply a fixed world +Y force in the disturbed run.
+
+```bash
+weight=/path/to/retain-forward/policy-0200.pt
+run=$(mktemp -d)
+cat > "$run/commands.json" <<'EOF'
+[
+  {"duration_s": 1.0, "vx_m_s": 0,   "vy_m_s": 0, "wz_rad_s": 0},
+  {"duration_s": 6.0, "vx_m_s": 0.5, "vy_m_s": 0, "wz_rad_s": 0},
+  {"duration_s": 1.0, "vx_m_s": 0,   "vy_m_s": 0, "wz_rad_s": 0}
+]
+EOF
+uv run --locked go2-mujoco-eval "$weight" --schedule "$run/commands.json" \
+  --metrics-out "$run/control.json" --trajectory-out "$run/control.csv"
+uv run --locked go2-mujoco-eval "$weight" --schedule "$run/commands.json" \
+  --lateral-push 3.0 0.2 25 --metrics-out "$run/push.json" --trajectory-out "$run/push.csv"
+uv run --locked python tools/score_lateral_push.py \
+  --control-metrics "$run/control.json" --control-trajectory "$run/control.csv" \
+  --disturbed-metrics "$run/push.json" --disturbed-trajectory "$run/push.csv" \
+  --output "$run/score.json"
+```
+
+The scorer compares aligned samples through the shorter run, verifies common commands, and reports any pre-push mismatch. The push window includes control samples whose preceding intervals contained the force. It measures the difference in measured body-frame `vy` and separately reports the peak difference in world-frame base Y position. Recovery starts at the first post-release sample where the absolute paired `vy` error is at most 0.10 m/s for 0.50 s of consecutive control intervals. Use `--speed-tolerance-m-s` and `--hold-s` to set these thresholds consistently across arms. Recovery time is measured from force release. It is `null` if the runs end or a fall interrupts the hold interval.

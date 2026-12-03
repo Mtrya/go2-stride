@@ -9,6 +9,48 @@ from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE, ControlConfig
 from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, generate_terrain
 
 
+def test_stair_clearance_cost_at_the_final_tread() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            len(KINDS),
+            ControlConfig(),
+            VelocityTrackingConfig(stair_hind_clearance=10),
+            TerrainCurriculumConfig(),
+        )
+        stair = KINDS.index("stairs")
+        env.terrain.level[stair] = 1
+        env._reset(torch.ones(len(KINDS), dtype=torch.bool))
+        qpos = env.robot.get_qpos().clone()
+        base = env.robot.get_link("base").joints[0].qs_idx_local
+        centers = env._hind_foot_centers()
+        qpos[stair, base[0]] += 1.36 - centers[0, 0, 0]
+        qpos[stair, base[2]] += 0.10 - centers[0, 0, 2]
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        centers = env._hind_foot_centers()
+        torch.testing.assert_close(centers[..., 0], torch.full((1, 2), 1.36))
+        torch.testing.assert_close(centers[..., 2], torch.full((1, 2), 0.10))
+        previous = centers.clone()
+        previous[..., 0] -= 0.01
+        support = torch.zeros(1, 2, dtype=torch.bool)
+        assert env._hind_clearance_cost(previous, support).item() == pytest.approx(0.032, abs=1e-6)
+        assert env._hind_clearance_cost(centers, support).item() == 0
+        assert env._hind_clearance_cost(previous, ~support).item() == 0
+        env.commands[stair, 0] = 0
+        assert env._hind_clearance_cost(previous, support).item() == 0
+        env.commands[stair, 0] = 0.5
+        qpos[stair, base[2]] += 0.04
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        assert env._hind_clearance_cost(previous, support).item() == 0
+        assert env.observations()[0].shape == (len(KINDS), OBSERVATION_SIZE)
+    finally:
+        gs.destroy()
+
+
 def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tmp_path) -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

@@ -32,6 +32,7 @@ MUJOCO_GL=egl uv run --locked go2-mujoco-eval /tmp/go2-flat-smoke/policy-0001.pt
 | CPU 冒烟权重 | 10.0 s | 0.596 | 0.158 | 0.253 | 0.036 |
 | T4 初版，第 300 次更新 | 10.0 s | 0.582 | 0.156 | 0.264 | 0.255 |
 | 沿指令方向奖励，第 200 次更新 | 10.0 s | 0.571 | 0.163 | 0.297 | 0.381 |
+| 动作幅度 0.50 rad，第 200 次更新 | 10.0 s | 0.604 | 0.125 | 0.201 | 0.470 |
 
 CPU 冒烟跑通了采样、更新、权重保存和 MuJoCo 加载。T4 初版在 Genesis 和 MuJoCo 中均能维持站姿。以第 100 次更新的同一份权重跑两边的默认序列，前向 RMSE 分别为 0.601 和 0.600 m/s。Genesis 的 0.6 和 1.0 m/s 指令段后半段前向速度中位数分别为 −0.003 和 −0.002 m/s。第 300 次更新的 MuJoCo 跟随录像显示四足持续着地，指令切换引起关节姿态变化和小幅位移。四段运动指令中，四足均未出现离地后重新触地。此结果把早期瓶颈定位到学步阶段。
 
@@ -45,3 +46,13 @@ uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-e
 ```
 
 沿指令方向奖励对照减少了少量前向误差，横向和转向误差上升。四段运动指令中仍观察不到足端离地后重新触地。用同一个 0.54 s 周期、对角相位相差半周期的开环关节目标在 MuJoCo 核对动作范围。目标摆动最高点相对支撑期抬高 0.065 m。在 0.25 rad 幅度限制下，启动后的四个足端碰撞球最低点均未离地。在 0.50 rad 限制下，两只前足最高离开地面约 8 mm，两只后足仍贴地。这个受控现象支持进一步比较动作幅度。
+
+对照使用 [242ea3d](https://github.com/Mtrya/go2-stride/commit/242ea3d4555fcfe7fc5f0838ae7a0abb521bed50)。进一步用 [f7a1c4d](https://github.com/Mtrya/go2-stride/commit/f7a1c4d) 保留方向奖励、种子、环境数和更新数，只将动作幅度改为 0.50 rad。
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-envs 1024 --rollout-steps 24 --iterations 200 --config configs/flat-ground-wider-actions.toml --output /tmp/go2-flat-wider
+```
+
+0.50 rad 策略在 `(0.4, −0.25, −0.4)` 的右转组合指令段后半段，实测三轴中位数为 `(−0.068, −0.164, −0.587)`。车身向指定的横向和转向方向移动，前向速度为负。该段录像可见前足反复抬落、后足贴地移动，两只后足接触期间的足端球心平面速度中位数约为 0.10 和 0.23 m/s。0.6 和 1.0 m/s 直行段后半段的前向速度中位数仍接近零。三组试验都能完成 10 秒序列，但当前权重尚未建立可靠的直行步态，实测数据还不足以给三轴确定通过范围。下轮用较低速度的单轴直行检查策略是否能建立连续对角步态，再复核三轴组合。
+
+权重、实际运行配置、训练日志、MuJoCo 速度轨迹和两段跟随录像已发布到团队仓库。 [平地试验产物](https://github.com/Mtrya/go2-stride/releases/tag/flat-ground-pilot)

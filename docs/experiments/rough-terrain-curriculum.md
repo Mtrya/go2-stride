@@ -57,3 +57,52 @@ jq .parameters "$info" > "$scratch/course.json"
 uv run --locked go2-mujoco-terrain stairs "$scratch/stairs" --seed "$(jq -r .seed "$info")" --parameters "$scratch/course.json"
 MUJOCO_GL=egl uv run --locked go2-mujoco-eval "$run/training/policy-0100.pt" --terrain-dir "$scratch/stairs" --schedule "$run/mujoco/cross.json" --trajectory-out "$scratch/velocity.csv" --foot-trajectory-out "$scratch/feet.csv" --video-out "$scratch/stairs.mp4"
 ```
+
+## 两组 Colab T4 训练
+
+常速课程使用 [8663bce](https://github.com/Mtrya/go2-stride/commit/8663bcee44ac6504946302c0770e7921e505bed9)，种子 1、1,024 个环境、每轮 24 步，训练 200 次，共 4,915,200 条转移。Genesis 训练日志在最高一级台阶和障碍分别记录了 11 次和 20 次通过。MuJoCo 复放沿用 CPU 试训的固定序列和独立的开发场景。
+
+| 检查点 | 开发 8° 坡面常规序列 | 12 mm 台阶 | 25 mm 台阶 | 45 mm 台阶 | 12 mm 障碍 | 平地停步前向中位数 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 50 | 通过 | 通过 | 未到终点 | 未到终点 | 未到终点 | 0.145 m/s |
+| 100 | 摔倒 | 通过 | 摔倒 | 摔倒 | 未到终点 | 0.377 m/s |
+| 150 | 到终点后摔倒 | 通过 | 摔倒 | 到终点后摔倒 | 未到终点 | 0.481 m/s |
+| 200 | 到终点后摔倒 | 通过 | 到终点后摔倒 | 到终点后摔倒 | 通过 | 0.513 m/s |
+
+台阶和障碍列使用 0.5 m/s 固定前向序列。30 和 55 mm 障碍在第 200 次回放中都越出路线侧边界，尚未走完。同一权重在 25 和 45 mm 台阶上均登上平台，并分别在越过平台远端 0.60 s 和 0.28 s 后摔倒。仅把两个开发场景的平台向远端延长 3 m，两次回放就都走完全程，支持平台末端落差是此处的失稳诱因。
+
+常速课程在续训期间逐渐失去平地停步。用同一平地初始权重、种子和训练规模做第二组对照，唯一的训练设置变化是在每段复杂地形的前进 2 s 后发出 1 s 零指令，再恢复前进。平地仍用原指令分布。两组使用 Genesis 1.5.0 和 PyTorch 2.15.0+cu132。
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-envs 1024 --rollout-steps 24 --iterations 200 --config configs/rough-terrain-curriculum.toml --init-policy retain-forward/policy-0200.pt --output /tmp/go2-rough-t4
+uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-envs 1024 --rollout-steps 24 --iterations 200 --config configs/rough-terrain-curriculum-with-pause.toml --init-policy retain-forward/policy-0200.pt --output /tmp/go2-rough-pause-t4
+```
+
+加入停步的课程使用 [cf5ad96](https://github.com/Mtrya/go2-stride/commit/cf5ad96375947d8cfe4ae6fb653f45270faf7b6d)，同样采集 4,915,200 条转移。12.5 s 平地跟踪序列的末段前向中位数从常速课程的 0.513 降到 0.448 m/s，仍高于停步判据。另用 0.6 s 零指令、2 s 前进、1 s 零指令、5 s 前进、1 s 零指令对比途中停步。两组第 200 次检查点在平地中途零指令后半段的实测前向中位数为 0.446 和 0.345 m/s。4° 坡面的对应值为 0.419 和 0.316 m/s。加入训练停步减少了前漂，两组仍难以停稳。
+
+| 加入停步后的检查点及场景 | 首次通过终点 | 结果 |
+| --- | ---: | --- |
+| 150，25 mm 台阶，0.5 m/s 固定前进 | 4.48 s | 8 s 无摔倒 |
+| 200，8° 坡面，开发常规序列 | 5.60 s | 10.04 s 无摔倒 |
+| 200，30 mm 障碍，0.5 m/s 固定前进 | 3.94 s | 8 s 无摔倒 |
+| 200，30 mm 障碍，中途停步序列 | 4.40 s | 9.60 s 无摔倒 |
+| 200，45 mm 台阶，开发常规序列 | 5.28 s | 8.14 s 摔倒 |
+
+第 200 次检查点在更容易的 12 mm 台阶固定序列中停在途中，稳定通过的场景随检查点而变。下一轮的选择依据应同时考虑平地停步、路线内通过和通过后的稳定性。预留地形留待同一候选权重完成开发地形验证后使用。
+
+[T4 权重、两组回放、接触前数据与录像](https://github.com/Mtrya/go2-stride/releases/tag/rough-terrain-t4-pilot)
+
+解压 T4 归档后，用以下命令复放停步组第 200 次检查点通过 30 mm 障碍的过程。
+
+```bash
+run=/path/to/rough-terrain-t4-pilot
+info="$run/mujoco/scenes/obstacles-1/terrain.json"
+scratch=$(mktemp -d)
+jq .parameters "$info" > "$scratch/course.json"
+uv run --locked go2-mujoco-terrain obstacles "$scratch/obstacles" --seed "$(jq -r .seed "$info")" --parameters "$scratch/course.json"
+MUJOCO_GL=egl uv run --locked go2-mujoco-eval "$run/training/pause/policy-0200.pt" --terrain-dir "$scratch/obstacles" --schedule "$run/mujoco/cross.json" --track-obstacle-contact --metrics-out "$scratch/mujoco.json" --trajectory-out "$scratch/velocity.csv" --foot-trajectory-out "$scratch/feet.csv" --video-out "$scratch/obstacles.mp4"
+```
+
+### 接触前对照
+
+用常速课程的第 50 次检查点，从同一站姿输入同一序列，只替换平地前方的几何。第一处台阶接触在 1.302 s，第一处障碍接触在 1.006 s，均由左前足触发。接触前分别有 65 和 50 个控制步，各自与平地回放的机身速度、机身位置和四足球心轨迹逐样本相同。这为接触前轨迹比较建立了本体策略对照。HIM 以本体历史估计环境扰动所产生的机器人响应，前视探索可在出现这类响应前比较足端变化。 [HIM，第 3 节](https://arxiv.org/html/2312.11460v3) · [探索 Issue #10](https://github.com/Mtrya/go2-stride/issues/10)

@@ -93,3 +93,11 @@ uv run --locked go2-mujoco-eval /tmp/go2-smoke/policy-0001.pt
 ```
 
 Choose a new output directory for each run. The trainer records the effective settings and model comparison in `config.json`, training metrics in `training.jsonl`, and checkpoints as `policy-NNNN.pt`. An optional TOML file passed to `--config` can override the `[training]`, `[environment]`, `[control]`, and `[ppo]` settings.
+
+For slopes, stairs and obstacles, add the `[terrain]` settings from `configs/rough-terrain-curriculum.toml` and start from a walking checkpoint. The command below loads the published flat-ground policy from the extracted [flat-ground release](https://github.com/Mtrya/go2-stride/releases/tag/flat-ground-walking).
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cuda --config configs/rough-terrain-curriculum.toml --init-policy /path/to/retain-forward/policy-0200.pt --output /tmp/go2-rough
+```
+
+The training log reports crossings and failures by terrain and level. See the [complex-terrain experiment record](docs/experiments/rough-terrain-curriculum.md) for the initial course schedule and CPU check.

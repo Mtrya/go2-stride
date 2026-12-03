@@ -28,6 +28,8 @@ class TrainingConfig:
             raise ValueError(
                 "Environment, iteration, rollout, and checkpoint counts must be positive"
             )
+        if self.seed < 0:
+            raise ValueError("The training seed must be nonnegative")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -35,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", required=True, type=Path, help="Directory for this run")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
     parser.add_argument(
-        "--config", type=Path, help="TOML training, environment, control, and PPO settings"
+        "--config", type=Path, help="TOML training, environment, terrain, control, and PPO settings"
     )
     parser.add_argument("--num-envs", type=int, help="Override the parallel environment count")
     parser.add_argument("--iterations", type=int, help="Override the number of PPO updates")
@@ -54,10 +56,12 @@ def main(argv: list[str] | None = None) -> int:
         if error.name != "genesis":
             raise
         parser.error("Install the Genesis extra with uv sync --extra genesis.")
-    from go2_stride.genesis_env import FlatGroundConfig, Go2FlatGround
+    from go2_stride.genesis_env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis_terrain import HEIGHT_PROBES_M, TerrainCurriculumConfig
+    from go2_stride.terrain import KINDS
 
     settings = {} if args.config is None else tomllib.loads(args.config.read_text())
-    unknown = settings.keys() - {"training", "environment", "control", "ppo"}
+    unknown = settings.keys() - {"training", "environment", "terrain", "control", "ppo"}
     if unknown:
         parser.error(f"Unknown config sections: {', '.join(sorted(unknown))}")
     overrides = {
@@ -66,16 +70,26 @@ def main(argv: list[str] | None = None) -> int:
         if getattr(args, field) is not None
     }
     training = TrainingConfig(**(settings.get("training", {}) | overrides))
-    flat_ground = FlatGroundConfig(**settings.get("environment", {}))
+    environment = VelocityTrackingConfig(**settings.get("environment", {}))
+    terrain = TerrainCurriculumConfig(**settings["terrain"]) if "terrain" in settings else None
     ppo_config = replace(
         PPOConfig(minibatch_size=2048, entropy_coef=0.004), **settings.get("ppo", {})
     )
     control = ControlConfig(**settings.get("control", {}))
-    policy_config = PolicyConfig(critic_obs_size=OBSERVATION_SIZE + 3)
+    flat_policy_config = PolicyConfig(critic_obs_size=OBSERVATION_SIZE + 3)
+    policy_config = (
+        replace(
+            flat_policy_config,
+            critic_obs_size=flat_policy_config.critic_obs_size + len(HEIGHT_PROBES_M),
+        )
+        if terrain is not None
+        else flat_policy_config
+    )
     initial_policy = None
     if args.init_policy is not None:
         initial_policy, initial_control = load_policy(args.init_policy)
-        if initial_policy.config != policy_config or initial_control != control:
+        compatible = (policy_config, flat_policy_config)
+        if initial_policy.config not in compatible or initial_control != control:
             parser.error(
                 "The initial checkpoint must match the training policy and control settings"
             )
@@ -85,15 +99,22 @@ def main(argv: list[str] | None = None) -> int:
     gs.init(backend=gs.cuda if args.device == "cuda" else gs.cpu, seed=training.seed)
     torch.manual_seed(training.seed)
     try:
-        env = Go2FlatGround(training.num_envs, control, flat_ground)
-        policy = (initial_policy or ActorCritic(policy_config)).to(env.device)
+        env = Go2VelocityTracking(training.num_envs, control, environment, terrain, training.seed)
+        if initial_policy is not None and initial_policy.config == policy_config:
+            policy = initial_policy.to(env.device)
+        else:
+            policy = ActorCritic(policy_config).to(env.device)
+            if initial_policy is not None:
+                policy.actor.load_state_dict(initial_policy.actor.state_dict())
+                with torch.no_grad():
+                    policy.log_std.copy_(initial_policy.log_std)
         learner = PPO(policy, ppo_config)
         rollout = RolloutBuffer(training.rollout_steps, env.num_envs, policy_config, env.device)
 
         args.output.mkdir(parents=True, exist_ok=False)
         config = {
             "training": asdict(training),
-            "environment": asdict(flat_ground),
+            "environment": asdict(environment),
             "ppo": asdict(ppo_config),
             "control": asdict(control),
             "policy": asdict(policy_config),
@@ -104,11 +125,18 @@ def main(argv: list[str] | None = None) -> int:
         }
         if args.init_policy is not None:
             config["initial_checkpoint"] = args.init_policy.name
+        if env.terrain is not None:
+            config["terrain"] = asdict(terrain) | {
+                "kind_order": KINDS,
+                "critic_probe_offsets_xy_m": HEIGHT_PROBES_M,
+                "courses": env.terrain.courses,
+            }
         (args.output / "config.json").write_text(json.dumps(config, indent=2) + "\n")
         start = monotonic()
         with (args.output / "training.jsonl").open("w", buffering=1) as log:
             for iteration in range(1, training.iterations + 1):
                 errors = torch.zeros(3, device=env.device)
+                falls = torch.zeros((), device=env.device, dtype=torch.long)
                 for _ in range(training.rollout_steps):
                     with torch.no_grad():
                         actor_obs, critic_obs = env.observations()
@@ -125,17 +153,20 @@ def main(argv: list[str] | None = None) -> int:
                             outcome.truncated,
                         )
                         errors += outcome.tracking_error_sq.sum(dim=0)
+                        falls += outcome.fell.sum()
 
                 count = training.rollout_steps * env.num_envs
                 metrics = learner.update(rollout)
                 metrics.update(
                     iteration=iteration,
                     mean_reward=rollout.rewards.mean().item(),
-                    falls=rollout.terminated.sum().item(),
+                    falls=falls.item(),
                     tracking_rmse=(errors / count).sqrt().tolist(),
                     transitions=iteration * count,
                     elapsed_s=monotonic() - start,
                 )
+                if env.terrain is not None:
+                    metrics["terrain"] = env.terrain.metrics()
                 line = json.dumps(metrics, allow_nan=False)
                 log.write(line + "\n")
                 if iteration == 1 or iteration % 10 == 0 or iteration == training.iterations:

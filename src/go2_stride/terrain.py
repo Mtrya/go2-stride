@@ -52,36 +52,50 @@ TERRAIN_SETS = {"development": (DEVELOPMENT, 103), "held-out": (HELD_OUT, 1619)}
 KINDS = ("flat", "ramp", "stairs", "obstacles")
 
 
-def _box(world: ET.Element, name: str, center, size, quat=None) -> None:
+@dataclass(frozen=True)
+class TerrainBox:
+    name: str
+    center_m: tuple[float, float, float]
+    half_size_m: tuple[float, float, float]
+    pitch_rad: float = 0.0
+
+    @property
+    def quat_wxyz(self) -> tuple[float, float, float, float]:
+        return (math.cos(self.pitch_rad / 2), 0, math.sin(self.pitch_rad / 2), 0)
+
+
+def _add_box(world: ET.Element, box: TerrainBox) -> None:
     args = {
-        "name": name,
+        "name": box.name,
         "type": "box",
-        "pos": " ".join(map(str, center)),
-        "size": " ".join(map(str, size)),
+        "pos": " ".join(map(str, box.center_m)),
+        "size": " ".join(map(str, box.half_size_m)),
         "rgba": "0.52 0.53 0.52 1",
     }
-    if quat is not None:
-        args["quat"] = " ".join(map(str, quat))
+    if box.pitch_rad:
+        args["quat"] = " ".join(map(str, box.quat_wxyz))
     ET.SubElement(world, "geom", args)
 
 
-def _platform(
-    world: ET.Element, name: str, start: float, length: float, height: float, width: float
-) -> None:
-    _box(world, name, (start + length / 2, 0, height / 2), (length / 2, width / 2, height / 2))
+def _platform(name: str, start: float, length: float, height: float, width: float) -> TerrainBox:
+    return TerrainBox(
+        name, (start + length / 2, 0, height / 2), (length / 2, width / 2, height / 2)
+    )
 
 
-def _add_terrain(world: ET.Element, kind: str, params: TerrainParameters, seed: int) -> float:
+def terrain_course(
+    kind: str, params: TerrainParameters, seed: int
+) -> tuple[list[TerrainBox], float]:
+    """Resolve collision boxes and the finish position in the course frame."""
     x = params.start_x_m
     if kind == "flat":
-        return 1.2
+        return [], 1.2
     if kind == "ramp":
         angle = math.radians(params.ramp_angle_deg)
         run = params.ramp_run_m
         rise = run * math.tan(angle)
         half_thickness = 0.08
-        _box(
-            world,
+        ramp = TerrainBox(
             "stride_ramp",
             (
                 x + run / 2 + half_thickness * math.sin(angle),
@@ -89,45 +103,52 @@ def _add_terrain(world: ET.Element, kind: str, params: TerrainParameters, seed: 
                 rise / 2 - half_thickness * math.cos(angle),
             ),
             (run / (2 * math.cos(angle)), params.width_m / 2, half_thickness),
-            (math.cos(angle / 2), 0, -math.sin(angle / 2), 0),
+            -angle,
         )
-        _platform(world, "stride_ramp_platform", x + run, 2.0, rise, params.width_m)
-        return x + run + 0.2
+        platform = _platform("stride_ramp_platform", x + run, 2.0, rise, params.width_m)
+        return [ramp, platform], x + run + 0.2
     if kind == "stairs":
+        boxes = []
         for step in range(params.stair_count):
-            _platform(
-                world,
-                f"stride_step_{step}",
-                x + step * params.stair_tread_m,
-                params.stair_tread_m,
-                (step + 1) * params.stair_rise_m,
-                params.width_m,
+            boxes.append(
+                _platform(
+                    f"stride_step_{step}",
+                    x + step * params.stair_tread_m,
+                    params.stair_tread_m,
+                    (step + 1) * params.stair_rise_m,
+                    params.width_m,
+                )
             )
         end = x + params.stair_count * params.stair_tread_m
-        _platform(
-            world,
-            "stride_stair_platform",
-            end,
-            2.0,
-            params.stair_count * params.stair_rise_m,
-            params.width_m,
+        boxes.append(
+            _platform(
+                "stride_stair_platform",
+                end,
+                2.0,
+                params.stair_count * params.stair_rise_m,
+                params.width_m,
+            )
         )
-        return end + 0.2
+        return boxes, end + 0.2
 
+    if kind != "obstacles":
+        raise ValueError(f"Unknown terrain {kind!r}")
     rng = np.random.default_rng(seed)
+    boxes = []
     for index in range(params.obstacle_count):
         half_length = float(rng.uniform(0.055, 0.09))
         half_width = float(rng.uniform(0.18, 0.28))
         height = params.obstacle_height_m * float(rng.uniform(0.65, 1.0))
         center_x = x + index * params.obstacle_spacing_m + float(rng.uniform(-0.035, 0.035))
         center_y = float(rng.uniform(-0.12, 0.12))
-        _box(
-            world,
-            f"stride_obstacle_{index}",
-            (center_x, center_y, height / 2),
-            (half_length, half_width, height / 2),
+        boxes.append(
+            TerrainBox(
+                f"stride_obstacle_{index}",
+                (center_x, center_y, height / 2),
+                (half_length, half_width, height / 2),
+            )
         )
-    return x + (params.obstacle_count - 1) * params.obstacle_spacing_m + 0.25
+    return boxes, x + (params.obstacle_count - 1) * params.obstacle_spacing_m + 0.25
 
 
 def _regular_schedule(kind: str, route_goal_x_m: float) -> tuple[CommandSegment, ...]:
@@ -165,7 +186,10 @@ def generate_terrain(
         raise ValueError("Seed must be nonnegative")
     source = default_go2_scene_path()
     scene = ET.parse(source)
-    route_goal = _add_terrain(scene.getroot().find("worldbody"), kind, params, seed)
+    boxes, route_goal = terrain_course(kind, params, seed)
+    world = scene.getroot().find("worldbody")
+    for box in boxes:
+        _add_box(world, box)
     regular = _regular_schedule(kind, route_goal)
     extreme = (
         CommandSegment(0.6, 0, 0, 0),

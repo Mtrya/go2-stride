@@ -1,0 +1,47 @@
+# 25–45 mm 台阶失效的独立复跑
+
+[Issue #45](https://github.com/Mtrya/go2-stride/issues/45) 比较平衡采样第 150 次检查点在 25 mm、45 mm 台阶上的两种失效，并用停步组第 150 次检查点在同一 25 mm 台阶上的成功轨迹对照。判读同时看最后一级到平台的交界、机身终点和台后落差。三条回放均使用开发地形。
+
+## 运行设置
+
+从平衡采样归档取 `training/policy-0150.pt`，SHA-256 为 `905fb30e3d54d19b11977a431b18b70c7faaba803840145823c389e29e477f21`。从 T4 归档取 `training/pause/policy-0150.pt`，SHA-256 为 `4a61a307c9cba74c9edbcf37fad7f59b9b2bbce12f14cd3e4170a8e3a81a64fd`。种子 8589934599 和 8589934600 及场景参数取自平衡采样归档，对三组均使用同一个 `schedules/cross.json`。速度指令为停止 0.6 s、前进 0.5 m/s 持续 6.4 s、停止 1 s。 [平衡采样归档](https://github.com/Mtrya/go2-stride/releases/tag/rough-terrain-balanced-commands) · [停步组权重](https://github.com/Mtrya/go2-stride/releases/tag/rough-terrain-t4-pilot)
+
+```bash
+balanced=/path/to/rough-terrain-balanced-commands
+t4=/path/to/rough-terrain-t4-pilot
+scratch=$(mktemp -d)
+for scene in stairs-1 stairs-2; do
+  info="$balanced/scenes/$scene/terrain.json"
+  jq .parameters "$info" > "$scratch/$scene-parameters.json"
+  uv run --locked go2-mujoco-terrain stairs "$scratch/$scene" \
+    --seed "$(jq -r .seed "$info")" --parameters "$scratch/$scene-parameters.json"
+done
+for case in balanced-25 balanced-45 pause-25; do
+  weight="$balanced/training/policy-0150.pt"
+  scene=stairs-1
+  if [ "$case" = balanced-45 ]; then scene=stairs-2; fi
+  if [ "$case" = pause-25 ]; then weight="$t4/training/pause/policy-0150.pt"; fi
+  uv run --locked go2-mujoco-eval "$weight" --terrain-dir "$scratch/$scene" \
+    --schedule "$balanced/schedules/cross.json" --track-obstacle-contact \
+    --metrics-out "$scratch/$case.json" --trajectory-out "$scratch/$case-velocity.csv" \
+    --foot-trajectory-out "$scratch/$case-feet.csv"
+done
+```
+
+沿世界 +X，台阶分别从 0.65、0.89、1.13、1.37 m 起步。最后一级和平台接在 1.61 m，机身路线终点在 1.81 m，平台在 3.61 m 落回平地。25 mm 与 45 mm 是单级高度，平台远端落差分别为 0.10 m 和 0.18 m。四足清障要求每个球的后缘都超过 1.61 m。脚的接触为 20 ms 控制采样，接触标签为真实碰撞，接触物按球心位置与场景几何推断。首次接触生成地形由 2 ms 物理步记录。
+
+## 回放结果
+
+在 Ubuntu 上以 MuJoCo 4.1.0 和锁定依赖复跑，三组复现原归档的路线、清障和摔倒结果。足端触地时刻取控制采样。发布归档附 1,194 行按控制时刻对齐的机身与四足记录 `edge-aligned.csv`，其中带末级起点、平台起止和路线终点的 X 坐标。 [实际复跑 CI](https://github.com/Mtrya/go2-stride/actions/runs/47100867624) · [轨迹归档](https://github.com/Mtrya/go2-stride/releases/tag/stair-terminal-replay)
+
+| 回放 | 首次地形接触 | 四足越过末级 | 机身到达 1.81 m | 结局 |
+| --- | --- | --- | --- | --- |
+| 平衡组 25 mm | 1.064 s，左前足 | 未达到 | 未达到 | 8.00 s 无摔倒，在末级附近停滞 |
+| 平衡组 45 mm | 1.056 s，左前足 | 4.86 s | 4.90 s | 7.88 s 平台落差后摔倒 |
+| 停步组 25 mm | 0.992 s，左前足 | 4.40 s | 4.48 s | 8.00 s 无摔倒 |
+
+- **25 mm 平衡组。** 前足球均在 3.00 s 前越过 1.61 m，左后足在 4.06 s 越过。右后足球心全程最多到 1.363 m，当时仍有碰撞接触，球心在末级起点 1.37 m 前约 7 mm。机身约 3.9 s 开始减速，4.44 s 达到最远的 1.746 m，随后侧漂。其侧向位移始终在路线边界内。现有证据把最明显异常定位到右后足在最后一级上台阶段的前移与落脚。
+- **45 mm 平衡组。** 机身 7.50 s 越过平台远端。右前足和左前足分别在 7.52 s、7.62 s 出现落差下方接触，此时两后足尚无下方接触。右后足在 7.68 s 仍有平台高度附近的支撑样本。接着机身倾角继续增大，7.88 s 的重力投影 Z 达 −0.469，触发摔倒判定。录像的 7.0–7.9 s 可见由前足先下落到机身俯倾的过程。 [45 mm 录像所在归档](https://github.com/Mtrya/go2-stride/releases/tag/rough-terrain-balanced-commands)
+- **25 mm 停步组。** 右后足在 4.32 s 已越过末级，左右后足分别在 7.36 s 与 7.46 s 出现平台下方接触，机身保持到回放结束。两组使用相同 25 mm 场景与指令，支持用末级后足进度区分停滞。
+
+下一轮优先在同一 25 mm 场景记录右后足逐物理步的摆动高度、末级前缘接触对象和前向足端位移，区分摆动高度不足与较低高度时提前落脚。现有 CSV 的接触标记支持定位停滞阶段，无法单独区分这些动作原因。45 mm 的摔倒发生在已经完成登阶之后，可用保持前段几何和指令、只延长平台的对照验证落差的作用。 [主策略训练 #26](https://github.com/Mtrya/go2-stride/issues/26)

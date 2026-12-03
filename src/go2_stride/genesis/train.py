@@ -11,7 +11,13 @@ from time import monotonic
 import torch
 
 from go2_stride.interface import OBSERVATION_SIZE, ControlConfig
-from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
+from go2_stride.rl.policy import (
+    ActorCritic,
+    PolicyConfig,
+    initialize_window_from_mlp,
+    load_policy,
+    save_policy,
+)
 from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer
 
 
@@ -49,6 +55,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--history-size", type=int, help="Window length or GRU hidden width")
     parser.add_argument(
         "--init-policy", type=Path, help="Initialize model weights from a checkpoint"
+    )
+    parser.add_argument(
+        "--init-window-from-mlp",
+        action="store_true",
+        help="Initialize a window actor to produce the same actions as the source MLP",
     )
     args = parser.parse_args(argv)
     if args.device == "cuda" and not torch.cuda.is_available():
@@ -103,9 +114,31 @@ def main(argv: list[str] | None = None) -> int:
         else flat_policy_config
     )
     initial_policy = None
+    if args.init_window_from_mlp and (
+        args.init_policy is None or policy_config.actor_history != "window"
+    ):
+        parser.error("--init-window-from-mlp requires --init-policy and a window actor")
     if args.init_policy is not None:
         initial_policy, initial_control = load_policy(args.init_policy)
+        if policy_config.actor_history == "window":
+            window_widths = (
+                initial_policy.config.hidden_sizes
+                if args.init_window_from_mlp
+                else initial_policy.config.window_hidden_sizes
+            )
+            policy_config = replace(policy_config, window_hidden_sizes=window_widths)
+            flat_policy_config = replace(flat_policy_config, window_hidden_sizes=window_widths)
         compatible = (policy_config, flat_policy_config)
+        if args.init_window_from_mlp:
+            compatible = tuple(
+                replace(
+                    config,
+                    actor_history="none",
+                    history_size=0,
+                    window_hidden_sizes=initial_policy.config.window_hidden_sizes,
+                )
+                for config in compatible
+            )
         if initial_policy.config not in compatible or initial_control != control:
             parser.error(
                 "The initial checkpoint must match the training policy and control settings"
@@ -129,7 +162,15 @@ def main(argv: list[str] | None = None) -> int:
         else:
             policy = ActorCritic(policy_config).to(env.device)
             if initial_policy is not None:
-                policy.actor.load_state_dict(initial_policy.actor.state_dict())
+                if args.init_window_from_mlp:
+                    initialize_window_from_mlp(policy.actor, initial_policy.actor)
+                else:
+                    policy.actor.load_state_dict(initial_policy.actor.state_dict())
+                if (
+                    args.init_window_from_mlp
+                    and initial_policy.config.critic_obs_size == policy_config.critic_obs_size
+                ):
+                    policy.critic.load_state_dict(initial_policy.critic.state_dict())
                 with torch.no_grad():
                     policy.log_std.copy_(initial_policy.log_std)
         learner = PPO(policy, ppo_config)
@@ -149,6 +190,8 @@ def main(argv: list[str] | None = None) -> int:
         }
         if args.init_policy is not None:
             config["initial_checkpoint"] = args.init_policy.name
+            if args.init_window_from_mlp:
+                config["init_window_from_mlp"] = True
         if env.terrain is not None:
             config["terrain"] = asdict(terrain) | {
                 "kind_order": KINDS,

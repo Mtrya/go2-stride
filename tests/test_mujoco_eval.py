@@ -1,5 +1,6 @@
 import csv
 import json
+import xml.etree.ElementTree as ET
 from dataclasses import asdict
 
 import numpy as np
@@ -9,6 +10,7 @@ import torch
 from go2_stride.assets import default_go2_scene_path
 from go2_stride.interface import ControlConfig
 from go2_stride.mujoco.eval import CommandSegment, LateralPush, evaluate_policy_in_mujoco, main
+from go2_stride.mujoco.terrain import generate_terrain
 from go2_stride.rl.policy import ActorCritic, save_policy
 
 
@@ -61,6 +63,7 @@ def test_checkpoint_evaluation_records_commands_and_tracking_metrics(tmp_path) -
     with trajectory.open(newline="") as stream:
         rows = list(csv.DictReader(stream))
     assert result["finite"] and not result["fell"]
+    assert "obstacle_clearance" not in result
     assert result["completed_steps"] == result["total_steps"] == len(rows) == 5
     assert result["survival_time_s"] == pytest.approx(0.1)
     assert [float(row["sim_time_s"]) for row in rows] == pytest.approx(np.arange(1, 6) * 0.02)
@@ -73,6 +76,57 @@ def test_checkpoint_evaluation_records_commands_and_tracking_metrics(tmp_path) -
         assert result[f"{velocity}_rmse_{unit}"] == pytest.approx(
             np.linalg.norm(errors) / np.sqrt(len(rows))
         )
+
+
+def test_obstacle_clearance_uses_scene_geometry_without_foot_csv(tmp_path) -> None:
+    checkpoint = tmp_path / "go2.pt"
+    metrics = tmp_path / "metrics.json"
+    scene = generate_terrain(
+        tmp_path / "obstacles", "obstacles", parameter_overrides={"obstacle_count": 1}
+    )
+    schedule = tmp_path / "commands.json"
+    schedule.write_text(json.dumps([asdict(CommandSegment(0.02, 0, 0, 0))]))
+    save_policy(checkpoint, _standing_policy(), ControlConfig())
+    arguments = [
+        str(checkpoint),
+        "--terrain-dir",
+        str(scene.parent),
+        "--schedule",
+        str(schedule),
+        "--metrics-out",
+        str(metrics),
+    ]
+    course = ET.parse(scene)
+    obstacle = course.find(".//geom[@name='stride_obstacle_0']")
+    assert obstacle is not None
+    half_length = float(obstacle.attrib["size"].split()[0])
+    center_x, center_y, center_z = map(float, obstacle.attrib["pos"].split())
+    assert main(arguments) == 0
+    result = json.loads(metrics.read_text())
+    assert not result["route_completed"]
+    assert result["obstacle_clearance"]["last_obstacle_far_x_m"] == pytest.approx(
+        center_x + half_length
+    )
+    assert result["obstacle_clearance"]["first_all_feet_clear_s"] is None
+
+    # The rear foot centers start near x = -0.195 m. Keep the obstacle out of contact in Y.
+    # An edge at -0.2 m is behind the centers but still ahead of the spheres' trailing edges.
+    obstacle.set("pos", f"{-0.2 - half_length} 0.7 {center_z}")
+    course.write(scene, encoding="unicode")
+    assert main(arguments) == 0
+    result = json.loads(metrics.read_text())
+    assert result["obstacle_clearance"]["first_all_feet_clear_s"] is None
+
+    # Rotate the obstacle behind the standing robot while leaving the metadata unchanged.
+    half_width = float(obstacle.attrib["size"].split()[1])
+    obstacle.set("pos", f"-1 {center_y} {center_z}")
+    obstacle.set("quat", "0.7071067811865476 0 0 0.7071067811865476")
+    course.write(scene, encoding="unicode")
+    assert main(arguments) == 0
+    result = json.loads(metrics.read_text())
+    assert not result["route_completed"]
+    assert result["obstacle_clearance"]["last_obstacle_far_x_m"] == pytest.approx(-1 + half_width)
+    assert result["obstacle_clearance"]["first_all_feet_clear_s"] == pytest.approx(0.02)
 
 
 def test_evaluation_rejects_control_period_mismatch() -> None:

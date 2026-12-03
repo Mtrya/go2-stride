@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from math import isfinite
 from pathlib import Path
 
+import mujoco
 import numpy as np
 
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig
@@ -79,6 +80,12 @@ class FootSample:
 
 
 @dataclass(frozen=True)
+class ObstacleClearance:
+    last_obstacle_far_x_m: float
+    first_all_feet_clear_s: float | None
+
+
+@dataclass(frozen=True)
 class LateralPush:
     start_s: float
     duration_s: float
@@ -124,6 +131,7 @@ def evaluate_policy_in_mujoco(
     video_out: Path | None = None,
     *,
     obstacle_contacts: list[ObstacleContact] | None = None,
+    obstacle_clearance: list[ObstacleClearance] | None = None,
     lateral_push: LateralPush | None = None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Run deterministic policy rollout in headless MuJoCo over ``schedule``."""
@@ -141,7 +149,9 @@ def evaluate_policy_in_mujoco(
 
     recording = FollowVideo(video_out, sim.model, control.period_s) if video_out else nullcontext()
     with recording as video:
-        result = _rollout(controller, commands, stop_on_fall, foot_samples, video, forces)
+        result = _rollout(
+            controller, commands, stop_on_fall, foot_samples, video, forces, obstacle_clearance
+        )
     if obstacle_contacts is not None and sim.first_obstacle_contact is not None:
         obstacle_contacts.append(sim.first_obstacle_contact)
     return result
@@ -154,12 +164,22 @@ def _rollout(
     foot_samples: list[FootSample] | None,
     video: FollowVideo | None,
     forces: np.ndarray | None,
+    obstacle_clearance: list[ObstacleClearance] | None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     sim = controller.sim
     telemetry = controller.telemetry
     foot_geoms = {}
-    if foot_samples is not None:
+    if foot_samples is not None or obstacle_clearance is not None:
         foot_geoms = {name: sim.model.geom(name).id for name in ("FL", "FR", "RL", "RR")}
+    far_edge_x_m = None
+    first_all_feet_clear_s = None
+    position_probe = None
+    if obstacle_clearance is not None:
+        far_edge_x_m = sim.last_obstacle_far_x_m()
+        foot_ids = list(foot_geoms.values())
+        if not np.all(sim.model.geom_type[foot_ids] == mujoco.mjtGeom.mjGEOM_SPHERE):
+            raise ValueError("Obstacle clearance requires spherical foot collision geometries")
+        foot_radii_m = sim.model.geom_size[foot_ids, 0]
     samples: list[TrajectorySample] = []
     first_fall_s = None
     finite = telemetry.is_finite
@@ -204,10 +224,26 @@ def _rollout(
         if video is not None:
             video.write(sim.data, final_pos)
         torso_contact = False
-        if first_fall_s is None or foot_samples is not None:
+        refreshed_positions = first_fall_s is None or foot_samples is not None
+        if refreshed_positions:
             torso_contact = sim.base_has_external_contact()
         if foot_samples is not None:
             foot_samples.extend(_foot_samples(sim, foot_geoms, telemetry.sim_time_s))
+        if far_edge_x_m is not None and first_all_feet_clear_s is None:
+            data = sim.data
+            if not refreshed_positions:
+                # A continued rollout skips torso contact checks after the first fall.
+                # Read the integrated pose without changing the simulation data.
+                if position_probe is None:
+                    position_probe = mujoco.MjData(sim.model)
+                position_probe.qpos[:] = data.qpos
+                position_probe.mocap_pos[:] = data.mocap_pos
+                position_probe.mocap_quat[:] = data.mocap_quat
+                mujoco.mj_kinematics(sim.model, position_probe)
+                data = position_probe
+            trailing_edges_x_m = data.geom_xpos[foot_ids, 0] - foot_radii_m
+            if np.all(trailing_edges_x_m > far_edge_x_m):
+                first_all_feet_clear_s = telemetry.sim_time_s
         if first_fall_s is None and (up > -0.5 or torso_contact):
             first_fall_s = telemetry.sim_time_s
             if stop_on_fall:
@@ -241,6 +277,8 @@ def _rollout(
         min_base_z_m=min_base_z_m,
         final_base_pos_m=tuple(float(x) for x in final_pos),
     )
+    if obstacle_clearance is not None and far_edge_x_m is not None:
+        obstacle_clearance.append(ObstacleClearance(far_edge_x_m, first_all_feet_clear_s))
     return summary, samples
 
 
@@ -272,6 +310,7 @@ def evaluate_checkpoint_in_mujoco(
     video_out: Path | None = None,
     *,
     obstacle_contacts: list[ObstacleContact] | None = None,
+    obstacle_clearance: list[ObstacleClearance] | None = None,
     lateral_push: LateralPush | None = None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Load a checkpoint from disk and evaluate it in headless MuJoCo."""
@@ -286,6 +325,7 @@ def evaluate_checkpoint_in_mujoco(
         video_out=video_out,
         lateral_push=lateral_push,
         obstacle_contacts=obstacle_contacts,
+        obstacle_clearance=obstacle_clearance,
     )
 
 
@@ -368,6 +408,7 @@ def main(argv: list[str] | None = None) -> int:
     feet = [] if args.foot_trajectory_out else None
     lateral_push = None if args.lateral_push is None else LateralPush(*args.lateral_push)
     obstacles = [] if args.track_obstacle_contact else None
+    clearance = [] if scenario is not None and scenario["terrain"] == "obstacles" else None
     summary, samples = evaluate_checkpoint_in_mujoco(
         checkpoint_path=args.checkpoint,
         schedule=schedule,
@@ -377,12 +418,15 @@ def main(argv: list[str] | None = None) -> int:
         video_out=args.video_out,
         lateral_push=lateral_push,
         obstacle_contacts=obstacles,
+        obstacle_clearance=clearance,
     )
     result = asdict(summary)
     if lateral_push is not None:
         result["lateral_push"] = asdict(lateral_push)
     if obstacles is not None:
         result["first_obstacle_contact"] = asdict(obstacles[0]) if obstacles else None
+    if clearance is not None:
+        result["obstacle_clearance"] = asdict(clearance[0])
     if scenario is not None:
         result["scenario"] = scenario
         result["route_completed"] = False

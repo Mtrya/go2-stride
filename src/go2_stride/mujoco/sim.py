@@ -145,6 +145,19 @@ class Go2MuJoCoSim:
         """Set the world +Y force at the base center of mass."""
         self.data.xfrc_applied[self._base_body_id, 1] = force_n
 
+    def last_obstacle_far_x_m(self) -> float:
+        """Return the largest world X extent of the generated obstacle boxes."""
+        edges = [
+            float(self.data.geom_xpos[geom_id, 0] + abs(world_x) @ self.model.geom_size[geom_id])
+            for geom_id, world_x in enumerate(self.data.geom_xmat[:, :3])
+            if self.model.geom_bodyid[geom_id] == 0
+            and self.model.geom_type[geom_id] == mujoco.mjtGeom.mjGEOM_BOX
+            and (self.model.geom(geom_id).name or "").startswith("stride_obstacle_")
+        ]
+        if not edges:
+            raise ValueError("Obstacle clearance requires at least one generated obstacle box")
+        return max(edges)
+
     def reset_to_standing(
         self,
         joint_targets_rad: Mapping[str, float] | None = None,

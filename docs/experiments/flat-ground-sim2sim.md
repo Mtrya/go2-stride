@@ -75,3 +75,43 @@ uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-e
 ```bash
 uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-envs 1024 --rollout-steps 24 --iterations 200 --config configs/flat-ground-mixed.toml --init-policy /tmp/go2-forward/policy-0200.pt --output /tmp/go2-mixed
 ```
+
+### 混合指令继续训练
+
+混合训练的指令范围为前向 −0.35 到 0.75 m/s、横向 ±0.25 m/s 和转向 ±0.65 rad/s。分别使用停步、0.45 m/s、0.65 m/s、左转组合 `(0.4, 0.2, 0.45)`、反向组合 `(−0.25, −0.15, −0.4)`、停步做固定回放。
+
+| MuJoCo 权重 | 前向 RMSE (m/s) | 横向 RMSE (m/s) | 转向 RMSE (rad/s) | 摔倒 |
+| --- | ---: | ---: | ---: | --- |
+| 混合训练第 100 次更新 | 0.290 | 0.119 | 0.208 | 否 |
+| 混合训练第 200 次更新 | 0.390 | 0.078 | 0.147 | 否 |
+
+第 200 次检查点在左转组合段后半段的实测中位数为 `(0.286, 0.079, 0.405)`，两个纯前向段都只有约 0.002 m/s。将同一权重和序列在 Genesis 回放，两个纯前向段仍约为 0.002 m/s，左转组合对应 `(0.286, 0.106, 0.469)`。这次组合训练改善了部分转向跟踪，原有直行步态在该序列中消失，两边的重复结果支持继续调整训练的指令分布。用相同初始权重做一组对照，三分之一的重采样保留前向 0.5 m/s，其余沿用混合分布。
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-envs 1024 --rollout-steps 24 --iterations 200 --config configs/flat-ground-mixed-with-anchor.toml --init-policy /tmp/go2-forward/policy-0200.pt --output /tmp/go2-anchor
+```
+
+### 保留前进样本后的平地基线
+
+三组训练均使用 Colab T4、种子 1 和 4,915,200 条转移。保留前进样本的训练使用 [04780e7](https://github.com/Mtrya/go2-stride/commit/04780e7886821da112781e7893e062c14e6a17e4)。同一 12.5 s 序列中，第 100 次检查点的逐轴 RMSE 为 0.160 m/s、0.110 m/s、0.175 rad/s，第 200 次为 0.149 m/s、0.090 m/s、0.126 rad/s。两次回放均走完整个序列。选第 200 次检查点作为首版平地基线。
+
+| 指令 | 第 100 次实测中位数 | 第 200 次实测中位数 |
+| --- | --- | --- |
+| (0, 0, 0) 起始 | (0.083, 0.006, −0.005) | (0.018, 0.029, −0.021) |
+| (0.45, 0, 0) | (0.397, −0.006, −0.027) | (0.449, 0.030, −0.017) |
+| (0.65, 0, 0) | (0.649, −0.048, −0.004) | (0.634, 0.009, 0.021) |
+| (0.4, 0.2, 0.45) | (0.313, 0.086, 0.222) | (0.411, 0.157, 0.368) |
+| (−0.25, −0.15, −0.4) | (0.031, −0.005, −0.140) | (−0.008, −0.009, −0.208) |
+| (0, 0, 0) 停步 | (0.041, −0.003, 0.062) | (−0.004, 0.022, −0.004) |
+
+每行取对应指令段后半段，单位依次为 m/s、m/s、rad/s。第 200 次检查点在两档直行时，仅由一对对角足支撑的采样占比为 37/63 和 50/63，前后足交替离地。在 0.45 m/s 段，前足腾空时离地高度的第 95 百分位为 69 和 75 mm，后足仅为 12 和 17 mm。反向和停步段的后足保持接触，前足仍反复抬落。停步段的机身速度接近零，录像仍可见前足小步调整。正向指令恢复了对角节律，后足离地不足、反向跟踪和停步时的落脚仍是后续改进项。
+
+建议将后续常规测试的固定指令范围设为前后 −0.25 到 0.65 m/s、横向 ±0.20 m/s、转向 ±0.45 rad/s。范围来自本轮验证输入，下一轮补齐独立横移、原地转向和反方向对照。每个运动段后半段，实测中位数与指令的逐轴偏差建议不超过 0.15 m/s、0.10 m/s、0.20 rad/s；停步段的平移速度范数中位数不超过 0.08 m/s，转向角速度绝对值中位数不超过 0.10 rad/s。另要求常规回放无摔倒，按地形要求完成路线，并用录像检查落脚。反向组合在这套建议判据下仍未通过前向和横向误差要求。持续大杆量沿用遥控接口上下限，以单独的极端序列记录。
+
+[平地步态与跟踪产物](https://github.com/Mtrya/go2-stride/releases/tag/flat-ground-walking) 包含权重、训练配置、逐轮日志、指令和速度、足端轨迹及跟随录像。解压 `flat-ground-walking.tar.gz` 后，在仓库根目录运行以下命令复放第 200 次检查点。
+
+```bash
+MUJOCO_GL=egl uv run --locked go2-mujoco-eval retain-forward/policy-0200.pt --schedule retain-forward/commands.json --metrics-out /tmp/go2-flat-walking.json --trajectory-out /tmp/go2-flat-walking.csv --foot-trajectory-out /tmp/go2-flat-feet.csv --video-out /tmp/go2-flat-walking.mp4
+```
+
+固定前向第 200 次检查点还分别跑了开发坡面、台阶和障碍序列。坡面跑到 `x=1.95 m` 时偏离路线后摔倒，台阶停在首级之前，障碍在 `x=0.68 m` 附近摔倒。平地直行时，右后足摆动期离地高度的第 95 百分位约为 25 mm，低于开发台阶的 45 mm 级高。越障课程可从更低的台阶检查前后足能否轮流跨上去，再提高级高。 [复杂地形训练 Issue #8](https://github.com/Mtrya/go2-stride/issues/8)

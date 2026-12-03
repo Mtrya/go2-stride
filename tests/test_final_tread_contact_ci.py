@@ -73,28 +73,28 @@ def test_replay_stair_last_tread_contacts(tmp_path, monkeypatch, capsys):
         simulators.append(sim)
         return sim
 
-    monkeypatch.setattr(evaluator, "Go2MuJoCoSim", tracked_sim)
     for name, route in (("balanced", False), ("pause", True)):
         metrics = out / f"{name}.json"
-        assert (
-            evaluator.main(
-                [
-                    str(FIXTURE / f"{name}-0150.pt"),
-                    "--terrain-dir",
-                    str(tmp_path / "stairs"),
-                    "--schedule",
-                    str(FIXTURE / "cross.json"),
-                    "--metrics-out",
-                    str(metrics),
-                    "--trajectory-out",
-                    str(out / f"{name}-velocity.csv"),
-                    "--foot-trajectory-out",
-                    str(out / f"{name}-feet.csv"),
-                    "--track-obstacle-contact",
-                ]
-            )
-            == 0
-        )
+        arguments = [
+            str(FIXTURE / f"{name}-0150.pt"),
+            "--terrain-dir",
+            str(tmp_path / "stairs"),
+            "--schedule",
+            str(FIXTURE / "cross.json"),
+            "--track-obstacle-contact",
+        ]
+        files = (metrics, out / f"{name}-velocity.csv", out / f"{name}-feet.csv")
+        outputs = [
+            option
+            for path, label in zip(files, ("metrics", "trajectory", "foot-trajectory"))
+            for option in (f"--{label}-out", str(path))
+        ]
+        assert evaluator.main(arguments + outputs) == 0
+        reference = [path.read_bytes() for path in files]
+        with monkeypatch.context() as patch:
+            patch.setattr(evaluator, "Go2MuJoCoSim", tracked_sim)
+            assert evaluator.main(arguments + outputs) == 0
+        assert [path.read_bytes() for path in files] == reference
         sim = simulators[-1]
         measure = json.loads(metrics.read_text())
         assert measure["route_completed"] is route and not measure["fell"]

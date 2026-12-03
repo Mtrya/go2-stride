@@ -15,7 +15,9 @@ from go2_stride.rl.policy import (
     ActorCritic,
     PolicyConfig,
     initialize_window_from_mlp,
+    initialize_window_with_forward_height,
     load_policy,
+    proprioceptive_window_config,
     save_policy,
 )
 from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer
@@ -56,10 +58,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--init-policy", type=Path, help="Initialize model weights from a checkpoint"
     )
-    parser.add_argument(
+    initializer = parser.add_mutually_exclusive_group()
+    initializer.add_argument(
         "--init-window-from-mlp",
         action="store_true",
         help="Initialize a window actor to produce the same actions as the source MLP",
+    )
+    initializer.add_argument(
+        "--init-forward-height",
+        action="store_true",
+        help="Add zero-initialized forward-height inputs to a proprioceptive window checkpoint",
     )
     args = parser.parse_args(argv)
     if args.device == "cuda" and not torch.cuda.is_available():
@@ -118,6 +126,12 @@ def main(argv: list[str] | None = None) -> int:
         args.init_policy is None or policy_config.actor_history != "window"
     ):
         parser.error("--init-window-from-mlp requires --init-policy and a window actor")
+    if args.init_forward_height and (
+        args.init_policy is None
+        or policy_config.actor_history != "window"
+        or not policy_config.forward_height_probes_m
+    ):
+        parser.error("--init-forward-height requires --init-policy and a window with height probes")
     if args.init_policy is not None:
         initial_policy, initial_control = load_policy(args.init_policy)
         if policy_config.actor_history == "window":
@@ -139,6 +153,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 for config in compatible
             )
+        if args.init_forward_height:
+            compatible = (proprioceptive_window_config(policy_config),)
         if initial_policy.config not in compatible or initial_control != control:
             parser.error(
                 "The initial checkpoint must match the training policy and control settings"
@@ -162,7 +178,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             policy = ActorCritic(policy_config).to(env.device)
             if initial_policy is not None:
-                if args.init_window_from_mlp:
+                if args.init_forward_height:
+                    initialize_window_with_forward_height(policy, initial_policy)
+                elif args.init_window_from_mlp:
                     initialize_window_from_mlp(policy.actor, initial_policy.actor)
                 else:
                     policy.actor.load_state_dict(initial_policy.actor.state_dict())
@@ -171,8 +189,9 @@ def main(argv: list[str] | None = None) -> int:
                     and initial_policy.config.critic_obs_size == policy_config.critic_obs_size
                 ):
                     policy.critic.load_state_dict(initial_policy.critic.state_dict())
-                with torch.no_grad():
-                    policy.log_std.copy_(initial_policy.log_std)
+                if not args.init_forward_height:
+                    with torch.no_grad():
+                        policy.log_std.copy_(initial_policy.log_std)
         learner = PPO(policy, ppo_config)
         rollout = RolloutBuffer(training.rollout_steps, env.num_envs, policy_config, env.device)
 
@@ -192,6 +211,8 @@ def main(argv: list[str] | None = None) -> int:
             config["initial_checkpoint"] = args.init_policy.name
             if args.init_window_from_mlp:
                 config["init_window_from_mlp"] = True
+            if args.init_forward_height:
+                config["init_forward_height"] = True
         if env.terrain is not None:
             config["terrain"] = asdict(terrain) | {
                 "kind_order": KINDS,

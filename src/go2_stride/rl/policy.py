@@ -22,12 +22,25 @@ class PolicyConfig:
     initial_std: float = 0.5
     actor_history: str = "none"
     history_size: int = 0
+    forward_height_probes_m: tuple[tuple[float, float], ...] = ()
 
     def __post_init__(self) -> None:
         if min(self.actor_obs_size, self.critic_obs_size, self.action_size, *self.hidden_sizes) < 1:
             raise ValueError("Network dimensions must be positive")
         if not isfinite(self.initial_std) or self.initial_std <= 0:
             raise ValueError("initial_std must be finite and positive")
+        probes = tuple(tuple(probe) for probe in self.forward_height_probes_m)
+        if probes:
+            if self.actor_obs_size != OBSERVATION_SIZE + len(probes):
+                raise ValueError("The actor input must have one height per forward probe")
+            if any(
+                len(probe) != 2 or not all(map(isfinite, probe)) or probe[0] <= 0
+                for probe in probes
+            ):
+                raise ValueError(
+                    "Height probes must have finite forward and left offsets with x > 0"
+                )
+        object.__setattr__(self, "forward_height_probes_m", probes)
         if type(self.history_size) is not int:
             raise ValueError("Actor history size must be an integer")
         if self.actor_history == "none" and self.history_size == 0:

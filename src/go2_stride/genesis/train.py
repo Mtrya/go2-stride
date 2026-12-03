@@ -81,15 +81,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     control = ControlConfig(**settings.get("control", {}))
     policy_settings = settings.get("policy", {})
-    if policy_settings.keys() - {"actor_history", "history_size"}:
-        parser.error("Only the actor history settings may be changed in [policy]")
+    if policy_settings.keys() - {"actor_history", "history_size", "forward_height_probes_m"}:
+        parser.error("[policy] accepts actor history and forward height probe settings")
     policy_overrides = {
         field: getattr(args, field)
         for field in ("actor_history", "history_size")
         if getattr(args, field) is not None
     }
+    actor_obs_size = OBSERVATION_SIZE + len(policy_settings.get("forward_height_probes_m", ()))
     flat_policy_config = PolicyConfig(
-        critic_obs_size=OBSERVATION_SIZE + 3, **(policy_settings | policy_overrides)
+        actor_obs_size=actor_obs_size,
+        critic_obs_size=actor_obs_size + 3,
+        **(policy_settings | policy_overrides),
     )
     policy_config = (
         replace(
@@ -113,7 +116,14 @@ def main(argv: list[str] | None = None) -> int:
     gs.init(backend=gs.cuda if args.device == "cuda" else gs.cpu, seed=training.seed)
     torch.manual_seed(training.seed)
     try:
-        env = Go2VelocityTracking(training.num_envs, control, environment, terrain, training.seed)
+        env = Go2VelocityTracking(
+            training.num_envs,
+            control,
+            environment,
+            terrain,
+            training.seed,
+            forward_height_probes_m=policy_config.forward_height_probes_m,
+        )
         if initial_policy is not None and initial_policy.config == policy_config:
             policy = initial_policy.to(env.device)
         else:

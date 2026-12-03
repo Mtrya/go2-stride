@@ -18,6 +18,7 @@ from go2_stride.interface import (
     observation_torch,
     world_to_base_torch,
 )
+from go2_stride.perception import heading_probe_positions_xy
 from go2_stride.robot import GO2_STANDING_BASE_POS_M, GO2_STANDING_BASE_QUAT_WXYZ
 
 
@@ -85,11 +86,16 @@ class Go2VelocityTracking:
         config: VelocityTrackingConfig,
         terrain_config: TerrainCurriculumConfig | None = None,
         terrain_seed: int = 1,
+        *,
+        forward_height_probes_m: tuple[tuple[float, float], ...] = (),
     ) -> None:
         self.config = config
         self.control = control
         self.num_envs = num_envs
         self.device = gs.device
+        self._forward_probes = (
+            self._tensor(forward_height_probes_m) if forward_height_probes_m else None
+        )
         self.max_episode_steps = round(config.episode_s / control.period_s)
         self.command_steps = round(config.command_hold_s / control.period_s)
         if self.max_episode_steps < 1 or self.command_steps < 1:
@@ -317,6 +323,16 @@ class Go2VelocityTracking:
             self.previous_action,
             self.control,
         )
+        if self._forward_probes is not None:
+            positions = heading_probe_positions_xy(
+                state.base_pos, state.base_quat, self._forward_probes
+            )
+            ground_height = (
+                self.terrain.height_at(positions)
+                if self.terrain is not None
+                else torch.zeros_like(positions[..., 0])
+            )
+            actor_obs = torch.cat((actor_obs, state.base_pos[:, 2:3] - ground_height), dim=-1)
         critic_inputs = (actor_obs, state.base_velocity)
         if self.terrain is not None:
             critic_inputs += (self.terrain.critic_heights(state.base_pos, state.base_quat),)

@@ -103,3 +103,14 @@ uv run --locked --extra genesis go2-genesis-train --device cuda --config configs
 ```
 
 The training log reports crossings and failures by terrain and level. See the [complex-terrain experiment record](docs/experiments/rough-terrain-curriculum.md) for the initial course schedule and CPU check.
+
+## Forward terrain height observations
+
+The forward-height experiment appends 12 ideal terrain readings to the 45 proprioceptive observations. Each probe specifies a forward and left offset in meters from the Go2 base. Both simulators rotate these offsets by the base heading and measure the vertical distance down from the base to the terrain. MuJoCo casts rays against the static collision geometry, so custom scenes need terrain collision groups separate from the robot and visual geometry. The checkpoint stores the probe positions and loads through the usual MuJoCo evaluator or live viewer. The standard proprioceptive configurations have an empty probe list.
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 4 --rollout-steps 8 --iterations 1 --config configs/rough-terrain-forward-height.toml --output /tmp/go2-forward-height-smoke
+uv run --locked go2-mujoco-eval /tmp/go2-forward-height-smoke/policy-0001.pt
+```
+
+The optional Genesis integration test compares readings on flat ground and at a stair approach with the same body roll and heading in both simulators. [MuJoCo ray casting API](https://mujoco.readthedocs.io/en/latest/APIreference/APIfunctions.html#mj-ray)

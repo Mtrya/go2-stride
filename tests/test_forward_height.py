@@ -1,0 +1,84 @@
+import math
+
+import numpy as np
+import pytest
+import torch
+
+from go2_stride.interface import OBSERVATION_SIZE, ControlConfig
+from go2_stride.mujoco.eval import CommandSegment, evaluate_checkpoint_in_mujoco
+from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
+from go2_stride.mujoco.sim import Go2MuJoCoSim
+from go2_stride.mujoco.terrain import KINDS, generate_terrain
+from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
+
+
+def test_forward_height_checkpoint_uses_the_same_observations_in_evaluation(tmp_path) -> None:
+    offsets = ((0.25, 0.0), (0.43, 0.0), (0.68, 0.0))
+    config = PolicyConfig(
+        actor_obs_size=OBSERVATION_SIZE + len(offsets), forward_height_probes_m=offsets
+    )
+    control = ControlConfig()
+    scene = generate_terrain(tmp_path / "stairs", "stairs")
+    sim = Go2MuJoCoSim(scene)
+    pose = sim.reset_to_standing(base_pos_m=(0.30, 0.0, 0.30))
+    sensor = MuJoCoHeightSensor(sim, offsets)
+    np.testing.assert_allclose(sensor.measure(pose), [0.30, 0.255, 0.21], atol=1e-6)
+
+    checkpoint = tmp_path / "forward-height.pt"
+    save_policy(checkpoint, ActorCritic(config), control)
+    loaded, _ = load_policy(checkpoint)
+    assert loaded.config.forward_height_probes_m == offsets
+    summary, _ = evaluate_checkpoint_in_mujoco(
+        checkpoint,
+        schedule=(CommandSegment(0.08, 0.15, 0.0, 0.0),),
+        scene_path=scene,
+    )
+    assert summary.finite and summary.completed_steps == 4
+
+
+def test_genesis_and_mujoco_agree_on_forward_probes_at_the_same_rolled_pose(tmp_path) -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    offsets = tuple((x, y) for x in (0.25, 0.55, 0.70) for y in (-0.18, 0.0, 0.18))
+    local_position = (0.30, 0.08, 0.31)
+    yaw_half, roll_half = 0.31, 0.12
+    cy, sy = math.cos(yaw_half), math.sin(yaw_half)
+    cr, sr = math.cos(roll_half), math.sin(roll_half)
+    quat = (cy * cr, cy * sr, sy * sr, sy * cr)
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        environment = Go2VelocityTracking(
+            len(KINDS),
+            ControlConfig(),
+            VelocityTrackingConfig(),
+            TerrainCurriculumConfig(),
+            forward_height_probes_m=offsets,
+        )
+        terrain = environment.terrain
+        qpos = environment.robot.get_qpos().clone()
+        base = environment.robot.get_link("base").joints[0].qs_idx_local
+        qpos[:, base] = torch.tensor((*local_position, *quat))
+        qpos[:, base[1]] += terrain.origin_y()
+        environment.robot.set_qpos(qpos, zero_velocity=True)
+        environment.state = environment._read_state()
+        actor_obs, _ = environment.observations()
+
+        stairs = next(course for course in terrain.courses if course["terrain"] == "stairs")
+        scenes = {
+            "flat": generate_terrain(tmp_path / "flat", "flat"),
+            "stairs": generate_terrain(
+                tmp_path / "stairs", "stairs", parameter_overrides=stairs["parameters"]
+            ),
+        }
+        for kind, scene in scenes.items():
+            sim = Go2MuJoCoSim(scene)
+            pose = sim.reset_to_standing(base_pos_m=local_position, base_quat_wxyz=quat)
+            values = MuJoCoHeightSensor(sim, offsets).measure(pose)
+            genesis_values = actor_obs[KINDS.index(kind), OBSERVATION_SIZE:].numpy()
+            np.testing.assert_allclose(values, genesis_values, atol=2e-6)
+            if kind == "stairs":
+                assert values.min() < values.max()
+    finally:
+        gs.destroy()

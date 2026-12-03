@@ -14,6 +14,7 @@ from go2_stride.interface import (
     observation_numpy,
     world_to_base_numpy,
 )
+from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
 from go2_stride.mujoco.sim import Go2MuJoCoSim, StepTelemetry
 from go2_stride.rl.policy import ActorCritic
 from go2_stride.robot import GO2_STANDING_BASE_POS_M
@@ -40,8 +41,9 @@ class MuJoCoPolicy:
     """Keep the actor state and previous action across accepted control ticks."""
 
     def __init__(self, sim: Go2MuJoCoSim, policy: ActorCritic, control: ControlConfig) -> None:
+        forward_probes = policy.config.forward_height_probes_m
         if (
-            policy.config.actor_obs_size != OBSERVATION_SIZE
+            policy.config.actor_obs_size != OBSERVATION_SIZE + len(forward_probes)
             or policy.config.action_size != ACTION_SIZE
         ):
             raise ValueError(
@@ -49,6 +51,7 @@ class MuJoCoPolicy:
             )
         self.sim = sim
         self.policy = policy
+        self._height_sensor = MuJoCoHeightSensor(sim, forward_probes) if forward_probes else None
         self.period_s = control.period_s
         self._control = control
         self._substeps = step_count(control.period_s, sim.dt_s)
@@ -87,6 +90,8 @@ class MuJoCoPolicy:
             self._previous_action,
             control,
         )
+        if self._height_sensor is not None:
+            observation = np.concatenate((observation, self._height_sensor.measure(state)))
         tensor = torch.as_tensor(
             observation,
             dtype=self._parameter.dtype,

@@ -1,6 +1,7 @@
 """Batched Go2 velocity tracking in Genesis World."""
 
 from dataclasses import dataclass
+from itertools import accumulate
 from math import isclose
 
 import genesis as gs
@@ -28,6 +29,7 @@ class VelocityTrackingConfig:
     command_hold_s: float = 2.0
     command_ranges: tuple[tuple[float, float], ...] | None = None
     mix_command_axes: bool = False
+    command_mode_weights: tuple[int, int, int, int, int] = (1, 1, 1, 1, 6)
     command_anchor: tuple[float, float, float] = (0.0, 0.0, 0.0)
     command_anchor_fraction: float = 0.0
     base_height_target_m: float = 0.25
@@ -46,6 +48,13 @@ class VelocityTrackingConfig:
     friction_ratio: tuple[float, float] = (0.75, 1.25)
 
     def __post_init__(self) -> None:
+        weights = self.command_mode_weights
+        if (
+            len(weights) != 5
+            or any(type(w) is not int or w < 0 for w in weights)
+            or not sum(weights)
+        ):
+            raise ValueError("Expected five nonnegative integer weights with a positive total")
         if not 0 <= self.command_anchor_fraction <= 1:
             raise ValueError("The anchor fraction must lie within [0, 1]")
         for value, limit in zip(self.command_anchor, COMMAND_LIMITS, strict=True):
@@ -185,6 +194,9 @@ class Go2VelocityTracking:
         self.initial_qpos = initial_qpos
         self.base_qpos_y = base_qpos[1]
         self.command_limits = self._tensor(COMMAND_LIMITS)
+        command_mode_totals = tuple(accumulate(config.command_mode_weights))
+        self._command_mode_total = command_mode_totals[-1]
+        self._command_mode_boundaries = torch.tensor(command_mode_totals[:-1], device=self.device)
         if config.command_ranges is not None:
             self.command_low, self.command_high = self._tensor(config.command_ranges).T
         if config.command_anchor_fraction:
@@ -292,8 +304,9 @@ class Go2VelocityTracking:
         else:
             commands = torch.lerp(self.command_low, self.command_high, unit)
         if self.config.command_ranges is None or self.config.mix_command_axes:
-            # Give single-axis and stop commands exposure alongside three-axis motion.
-            mode = torch.randint(0, 10, (self.num_envs, 1), device=self.device)
+            # Modes are forward-only, lateral-only, yaw-only, stop, and combined.
+            draw = torch.randint(self._command_mode_total, (self.num_envs, 1), device=self.device)
+            mode = torch.bucketize(draw, self._command_mode_boundaries, right=True)
             axis = torch.arange(3, device=self.device)
             commands = torch.where((mode == axis) | (mode >= 4), commands, 0)
         if self.config.command_anchor_fraction:

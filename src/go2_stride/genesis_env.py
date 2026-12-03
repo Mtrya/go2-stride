@@ -25,6 +25,7 @@ class FlatGroundConfig:
     episode_s: float = 12.0
     command_hold_s: float = 2.0
     command_ranges: tuple[tuple[float, float], ...] | None = None
+    mix_command_axes: bool = False
     base_height_target_m: float = 0.25
     tracking_linear: float = 1.5
     tracking_yaw: float = 0.8
@@ -241,12 +242,13 @@ class Go2FlatGround:
         unit = torch.rand_like(self.commands)
         if self.config.command_ranges is None:
             commands = (2 * unit - 1) * self.command_limits
+        else:
+            commands = torch.lerp(self.command_low, self.command_high, unit)
+        if self.config.command_ranges is None or self.config.mix_command_axes:
             # Give single-axis and stop commands exposure alongside three-axis motion.
             mode = torch.randint(0, 10, (self.num_envs, 1), device=self.device)
             axis = torch.arange(3, device=self.device)
             commands = torch.where((mode == axis) | (mode >= 4), commands, 0)
-        else:
-            commands = torch.lerp(self.command_low, self.command_high, unit)
         self.commands.copy_(torch.where(mask[:, None], commands, self.commands))
 
     def observations(self) -> tuple[torch.Tensor, torch.Tensor]:

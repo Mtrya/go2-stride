@@ -11,7 +11,7 @@ from time import monotonic
 import torch
 
 from go2_stride.interface import OBSERVATION_SIZE, ControlConfig
-from go2_stride.policy import ActorCritic, PolicyConfig, save_policy
+from go2_stride.policy import ActorCritic, PolicyConfig, load_policy, save_policy
 from go2_stride.ppo import PPO, PPOConfig, RolloutBuffer
 
 
@@ -41,6 +41,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--iterations", type=int, help="Override the number of PPO updates")
     parser.add_argument("--rollout-steps", type=int, help="Override the number of steps per update")
     parser.add_argument("--seed", type=int, help="Override the random seed")
+    parser.add_argument(
+        "--init-policy", type=Path, help="Initialize model weights from a checkpoint"
+    )
     args = parser.parse_args(argv)
     if args.device == "cuda" and not torch.cuda.is_available():
         parser.error("CUDA is unavailable. Use --device cpu for a small local smoke run.")
@@ -69,6 +72,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     control = ControlConfig(**settings.get("control", {}))
     policy_config = PolicyConfig(critic_obs_size=OBSERVATION_SIZE + 3)
+    initial_policy = None
+    if args.init_policy is not None:
+        initial_policy, initial_control = load_policy(args.init_policy)
+        if initial_policy.config != policy_config or initial_control != control:
+            parser.error(
+                "The initial checkpoint must match the training policy and control settings"
+            )
 
     if args.device == "cpu":
         torch.set_num_threads(min(4, torch.get_num_threads()))
@@ -76,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     torch.manual_seed(training.seed)
     try:
         env = Go2FlatGround(training.num_envs, control, flat_ground)
-        policy = ActorCritic(policy_config).to(env.device)
+        policy = (initial_policy or ActorCritic(policy_config)).to(env.device)
         learner = PPO(policy, ppo_config)
         rollout = RolloutBuffer(training.rollout_steps, env.num_envs, policy_config, env.device)
 
@@ -92,6 +102,8 @@ def main(argv: list[str] | None = None) -> int:
             "torch_version": torch.__version__,
             "device": torch.cuda.get_device_name() if args.device == "cuda" else "cpu",
         }
+        if args.init_policy is not None:
+            config["initial_checkpoint"] = args.init_policy.name
         (args.output / "config.json").write_text(json.dumps(config, indent=2) + "\n")
         start = monotonic()
         with (args.output / "training.jsonl").open("w", buffering=1) as log:

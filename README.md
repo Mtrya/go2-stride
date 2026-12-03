@@ -4,6 +4,14 @@ Unitree Go2 locomotion training in Genesis World and sim2sim verification in MuJ
 
 Run configurations, measurements, and results are in [docs/experiments](docs/experiments/). Source papers, method comparisons, and their implications for Go2 are in [docs/research](docs/research/README.md).
 
+## Try the Demo
+
+Run `uv run python tools/demo.py --list` from the repository root to see the available checkpoints. With GitHub CLI signed in to the repository, run `uv run python tools/demo.py --preset flat-walking` to fetch the preset and open the viewer. The default preset is `forward-stop`. Presets and generated scenes are reused from the Go2 Stride cache. For a local policy use `--checkpoint /path/to/policy.pt`. [GitHub CLI](https://cli.github.com/)
+
+Use Tab or gamepad Y to cycle through flat ground, ramp, stairs, and obstacles. Set the first scene with `--terrain`, or use `--split held-out` for an independent display scene. The terminal prints the current checkpoint source and controls. [Full control mapping](#live-driving-in-mujoco)
+
+Add `--session-dir runs/my-demo` to save the applied commands and measured velocities, the checkpoint, and scene settings. Replay a session into `runs/my-demo/replay` with `uv run python tools/demo.py --replay runs/my-demo`. Replay can run offline once the Menagerie assets are cached. Each episode produces an MP4, a velocity CSV, and an entry in `metrics.json`. On headless Linux set `MUJOCO_GL=egl`. Use `--no-video` for CSV and metrics alone.
+
 ## Environment Setup
 
 This repository uses [uv](https://docs.astral.sh/uv/) with Python 3.13.

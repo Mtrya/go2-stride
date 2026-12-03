@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import torch
 from torch.distributions import Normal, kl_divergence
 
-from go2_stride.policy import ActorCritic, PolicyConfig, squashed_entropy
+from go2_stride.rl.policy import ActorCritic, PolicyConfig, squashed_entropy
 
 
 @dataclass(frozen=True)

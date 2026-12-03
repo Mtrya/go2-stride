@@ -3,10 +3,10 @@ import pytest
 import torch
 
 from go2_stride.interface import ControlConfig
-from go2_stride.mujoco_policy import MuJoCoPolicy
-from go2_stride.mujoco_sim import Go2MuJoCoSim
-from go2_stride.policy import ActorCritic, PolicyConfig, load_policy, save_policy
-from go2_stride.ppo import PPO, PPOConfig, RolloutBuffer
+from go2_stride.mujoco.control import MuJoCoPolicy
+from go2_stride.mujoco.sim import Go2MuJoCoSim
+from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
+from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer
 
 
 @pytest.mark.parametrize(("history", "size"), [("window", 8), ("gru", 56)])

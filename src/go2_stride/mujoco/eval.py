@@ -13,10 +13,10 @@ from pathlib import Path
 import numpy as np
 
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig
-from go2_stride.mujoco_policy import MuJoCoPolicy, body_velocity, gravity_z, step_count
-from go2_stride.mujoco_sim import Go2MuJoCoSim
-from go2_stride.mujoco_video import FollowVideo
-from go2_stride.policy import ActorCritic, load_policy
+from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z, step_count
+from go2_stride.mujoco.sim import Go2MuJoCoSim, ObstacleContact
+from go2_stride.mujoco.video import FollowVideo
+from go2_stride.rl.policy import ActorCritic, load_policy
 
 
 @dataclass(frozen=True)
@@ -122,12 +122,14 @@ def evaluate_policy_in_mujoco(
     stop_on_fall: bool = True,
     foot_samples: list[FootSample] | None = None,
     video_out: Path | None = None,
+    *,
+    obstacle_contacts: list[ObstacleContact] | None = None,
     lateral_push: LateralPush | None = None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Run deterministic policy rollout in headless MuJoCo over ``schedule``."""
     if not schedule:
         raise ValueError("The evaluation schedule is empty")
-    sim = Go2MuJoCoSim(scene_path=scene_path)
+    sim = Go2MuJoCoSim(scene_path=scene_path, track_obstacle_contact=obstacle_contacts is not None)
     controller = MuJoCoPolicy(sim, policy, control)
     segment_steps = [step_count(segment.duration_s, control.period_s) for segment in schedule]
     commands = np.repeat(
@@ -139,7 +141,10 @@ def evaluate_policy_in_mujoco(
 
     recording = FollowVideo(video_out, sim.model, control.period_s) if video_out else nullcontext()
     with recording as video:
-        return _rollout(controller, commands, stop_on_fall, foot_samples, video, forces)
+        result = _rollout(controller, commands, stop_on_fall, foot_samples, video, forces)
+    if obstacle_contacts is not None and sim.first_obstacle_contact is not None:
+        obstacle_contacts.append(sim.first_obstacle_contact)
+    return result
 
 
 def _rollout(
@@ -265,6 +270,8 @@ def evaluate_checkpoint_in_mujoco(
     stop_on_fall: bool = True,
     foot_samples: list[FootSample] | None = None,
     video_out: Path | None = None,
+    *,
+    obstacle_contacts: list[ObstacleContact] | None = None,
     lateral_push: LateralPush | None = None,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Load a checkpoint from disk and evaluate it in headless MuJoCo."""
@@ -278,6 +285,7 @@ def evaluate_checkpoint_in_mujoco(
         foot_samples=foot_samples,
         video_out=video_out,
         lateral_push=lateral_push,
+        obstacle_contacts=obstacle_contacts,
     )
 
 
@@ -318,6 +326,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--foot-trajectory-out", type=Path, help="CSV of foot centers and contacts."
     )
+    parser.add_argument(
+        "--track-obstacle-contact",
+        action="store_true",
+        help="Report the first contact with a named piece of generated terrain.",
+    )
     parser.add_argument("--video-out", type=Path, help="Optional path to write an MP4 follow view.")
     parser.add_argument(
         "--lateral-push",
@@ -354,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
 
     feet = [] if args.foot_trajectory_out else None
     lateral_push = None if args.lateral_push is None else LateralPush(*args.lateral_push)
+    obstacles = [] if args.track_obstacle_contact else None
     summary, samples = evaluate_checkpoint_in_mujoco(
         checkpoint_path=args.checkpoint,
         schedule=schedule,
@@ -362,10 +376,13 @@ def main(argv: list[str] | None = None) -> int:
         foot_samples=feet,
         video_out=args.video_out,
         lateral_push=lateral_push,
+        obstacle_contacts=obstacles,
     )
     result = asdict(summary)
     if lateral_push is not None:
         result["lateral_push"] = asdict(lateral_push)
+    if obstacles is not None:
+        result["first_obstacle_contact"] = asdict(obstacles[0]) if obstacles else None
     if scenario is not None:
         result["scenario"] = scenario
         result["route_completed"] = False

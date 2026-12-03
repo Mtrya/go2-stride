@@ -41,10 +41,23 @@ class StepTelemetry:
     is_finite: bool
 
 
+@dataclass(frozen=True)
+class ObstacleContact:
+    """First contact of the Go2 with a named piece of generated terrain."""
+
+    sim_time_s: float
+    obstacle_geom: str
+    robot_body: str
+    robot_geom_id: int
+    robot_geom: str | None
+
+
 class Go2MuJoCoSim:
     """Headless MuJoCo wrapper for Unitree Go2 with name-based joint control."""
 
-    def __init__(self, scene_path: str | Path | None = None) -> None:
+    def __init__(
+        self, scene_path: str | Path | None = None, *, track_obstacle_contact: bool = False
+    ) -> None:
         self.scene_path = Path(scene_path) if scene_path is not None else default_go2_scene_path()
         self.model = mujoco.MjModel.from_xml_path(str(self.scene_path))
         self.data = mujoco.MjData(self.model)
@@ -61,6 +74,17 @@ class Go2MuJoCoSim:
         self._base_quaternion = slice(pos_start + 3, pos_start + 7)
         self._base_linear_velocity = slice(vel_start, vel_start + 3)
         self._base_angular_velocity = slice(vel_start + 3, vel_start + 6)
+
+        self.first_obstacle_contact: ObstacleContact | None = None
+        self._obstacle_geoms = {}
+        if track_obstacle_contact:
+            self._obstacle_geoms = {
+                geom_id: self.model.geom(geom_id).name
+                for geom_id in range(self.model.ngeom)
+                if self.model.geom_bodyid[geom_id] == 0
+                and (self.model.geom(geom_id).name or "").startswith("stride_")
+            }
+        self._contact_probe = mujoco.MjData(self.model) if self._obstacle_geoms else None
 
         self.joint_name_to_id: dict[str, int] = {}
         self.joint_name_to_qpos_adr: dict[str, int] = {}
@@ -138,7 +162,40 @@ class Go2MuJoCoSim:
         self.data.qvel[:] = 0.0
         self.data.ctrl[:] = 0.0
         mujoco.mj_forward(self.model, self.data)
+        self.first_obstacle_contact = None
+        if self._contact_probe is not None:
+            self._record_obstacle_contact(self.data)
         return self.read_telemetry()
+
+    def _record_obstacle_contact(self, data: mujoco.MjData) -> None:
+        for contact in data.contact:
+            obstacle_id, robot_id = map(int, contact.geom)
+            if contact.dist > 0 or min(obstacle_id, robot_id) < 0:
+                continue
+            if robot_id in self._obstacle_geoms:
+                obstacle_id, robot_id = robot_id, obstacle_id
+            obstacle_name = self._obstacle_geoms.get(obstacle_id)
+            robot_body = self.model.geom_bodyid[robot_id]
+            if obstacle_name is None or self.model.body_rootid[robot_body] != self._base_body_id:
+                continue
+            self.first_obstacle_contact = ObstacleContact(
+                sim_time_s=float(data.time),
+                obstacle_geom=obstacle_name,
+                robot_body=self.model.body(int(robot_body)).name,
+                robot_geom_id=robot_id,
+                robot_geom=self.model.geom(robot_id).name or None,
+            )
+            return
+
+    def _probe_obstacle_contact(self, probe: mujoco.MjData) -> None:
+        # Recompute contacts at the integrated pose without touching the controller's data.
+        probe.time = self.data.time
+        probe.qpos[:] = self.data.qpos
+        probe.mocap_pos[:] = self.data.mocap_pos
+        probe.mocap_quat[:] = self.data.mocap_quat
+        probe.eq_active[:] = self.data.eq_active
+        mujoco.mj_fwdPosition(self.model, probe)
+        self._record_obstacle_contact(probe)
 
     def base_has_external_contact(self) -> bool:
         """Check for contact between the torso and objects outside the robot."""
@@ -210,6 +267,8 @@ class Go2MuJoCoSim:
                 kd_nms_per_rad=kd_nms_per_rad,
             )
             mujoco.mj_step(self.model, self.data)
+            if self._contact_probe is not None and self.first_obstacle_contact is None:
+                self._probe_obstacle_contact(self._contact_probe)
         return self.read_telemetry()
 
     def is_state_finite(self) -> bool:

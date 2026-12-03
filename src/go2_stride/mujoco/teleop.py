@@ -12,9 +12,9 @@ import mujoco
 import numpy as np
 
 from go2_stride.interface import COMMAND_LIMITS
-from go2_stride.mujoco_policy import MuJoCoPolicy, body_velocity, gravity_z
-from go2_stride.mujoco_sim import Go2MuJoCoSim
-from go2_stride.policy import load_policy
+from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z
+from go2_stride.mujoco.sim import Go2MuJoCoSim
+from go2_stride.rl.policy import load_policy
 
 
 def gamepad_command(left_x: float, left_y: float, right_x: float) -> np.ndarray:

@@ -6,7 +6,7 @@ import mujoco
 import numpy as np
 import pytest
 
-from go2_stride.mujoco_sim import Go2MuJoCoSim, main
+from go2_stride.mujoco.sim import Go2MuJoCoSim, main
 from go2_stride.robot import (
     GO2_JOINT_NAMES,
     GO2_STANDING_BASE_POS_M,

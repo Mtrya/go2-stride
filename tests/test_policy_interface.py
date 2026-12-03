@@ -12,7 +12,7 @@ from go2_stride.interface import (
     world_to_base_numpy,
     world_to_base_torch,
 )
-from go2_stride.policy import ActorCritic, PolicyConfig, load_policy, save_policy
+from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
 
 
 def test_quaternion_rotation_matches_known_base_axes() -> None:

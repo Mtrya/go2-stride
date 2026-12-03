@@ -7,7 +7,7 @@ import genesis as gs
 import torch
 
 from go2_stride.interface import COMMAND_LIMITS
-from go2_stride.terrain import DEVELOPMENT, KINDS, terrain_course
+from go2_stride.mujoco.terrain import DEVELOPMENT, KINDS, terrain_course
 
 HEIGHT_PROBES_M = tuple((x, y) for x in (-0.25, 0.0, 0.25, 0.5) for y in (-0.18, 0.0, 0.18))
 

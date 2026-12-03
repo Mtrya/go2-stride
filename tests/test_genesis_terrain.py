@@ -4,13 +4,13 @@ import pytest
 import torch
 
 from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE, ControlConfig
-from go2_stride.terrain import KINDS, TERRAIN_SETS, generate_terrain
+from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, generate_terrain
 
 
 def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tmp_path) -> None:
     gs = pytest.importorskip("genesis")
-    from go2_stride.genesis_env import Go2VelocityTracking, VelocityTrackingConfig
-    from go2_stride.genesis_terrain import HEIGHT_PROBES_M, TerrainCurriculumConfig
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import HEIGHT_PROBES_M, TerrainCurriculumConfig
 
     gs.init(backend=gs.cpu, seed=1, logging_level="error")
     try:

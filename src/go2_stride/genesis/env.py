@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
-from go2_stride.genesis_terrain import TerrainCurriculum, TerrainCurriculumConfig
+from go2_stride.genesis.terrain import TerrainCurriculum, TerrainCurriculumConfig
 from go2_stride.interface import (
     ACTION_SIZE,
     COMMAND_LIMITS,

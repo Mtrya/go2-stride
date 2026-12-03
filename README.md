@@ -41,7 +41,7 @@ uv run go2-mujoco-eval policy.pt --metrics-out metrics.json --trajectory-out tra
 
 Pass `--scene` to use a different Go2 MJCF scene and `--schedule` to supply a JSON list of segments. Each segment has `duration_s`, `vx_m_s`, `vy_m_s`, and `wz_rad_s` fields. The three commands are in the body frame, with forward, left, and positive rotation about the body's +Z axis. Their symmetric limits are 1.0 m/s, 0.5 m/s, and 1.5 rad/s. Each segment duration must be a multiple of the checkpoint's control period. The evaluator records the commanded and measured velocities on each control step and reports per-axis RMSE and time to the first fall or end of the run. A torso contact with the terrain or a tilt beyond 60° counts as a fall. Use `--no-stop-on-fall` to record the rest of the run.
 
-Use `save_policy` from `go2_stride.policy` to write a checkpoint with its network dimensions and control settings. The shared observation functions in `go2_stride.interface` pack the command, body angular velocity, projected gravity, joint position offsets, joint velocities, and previous action in that order. Joint fields use `GO2_JOINT_NAMES`. Training can give the critic additional inputs through `PolicyConfig.critic_obs_size`. When recording an episode timeout in `RolloutBuffer`, evaluate the critic on the final observation before resetting the environment.
+Use `save_policy` from `go2_stride.rl.policy` to write a checkpoint with its network dimensions and control settings. The shared observation functions in `go2_stride.interface` pack the command, body angular velocity, projected gravity, joint position offsets, joint velocities, and previous action in that order. Joint fields use `GO2_JOINT_NAMES`. Training can give the critic additional inputs through `PolicyConfig.critic_obs_size`. When recording an episode timeout in `RolloutBuffer`, evaluate the critic on the final observation before resetting the environment.
 
 ### Terrain scenarios and foot trajectories
 
@@ -53,6 +53,8 @@ MUJOCO_GL=egl uv run go2-mujoco-eval /path/to/policy.pt --terrain-dir /tmp/go2-h
 ```
 
 The reported route is complete when the base reaches the forward finish position while staying inside the scene's lateral bounds. The result also records survival, falls, and tracking error. `--protocol extreme` holds a maximum forward command before applying full combined input. The foot CSV records each collision sphere's world position and contact with another object at the same control timestamps as the velocity CSV. Video export and its integration test use FFmpeg and an off-screen OpenGL context. On Ubuntu, install `ffmpeg libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0` for headless rendering.
+
+Add `--track-obstacle-contact` to include `first_obstacle_contact` in the JSON metrics. The evaluator checks the starting pose and each physics step (2 ms for the pinned Go2 scene) for zero or negative separation between the robot and a world geometry whose name starts with `stride_`. The record gives the simulation time, the terrain geometry, and the robot body and geometry. The value is `null` if the robot never touched a named piece of terrain. For a pre-contact comparison, use only foot CSV rows with timestamps strictly before the recorded time.
 
 ## Live driving in MuJoCo
 

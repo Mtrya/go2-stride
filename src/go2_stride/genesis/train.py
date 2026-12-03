@@ -11,8 +11,8 @@ from time import monotonic
 import torch
 
 from go2_stride.interface import OBSERVATION_SIZE, ControlConfig
-from go2_stride.policy import ActorCritic, PolicyConfig, load_policy, save_policy
-from go2_stride.ppo import PPO, PPOConfig, RolloutBuffer
+from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
+from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer
 
 
 @dataclass(frozen=True)
@@ -56,9 +56,9 @@ def main(argv: list[str] | None = None) -> int:
         if error.name != "genesis":
             raise
         parser.error("Install the Genesis extra with uv sync --extra genesis.")
-    from go2_stride.genesis_env import Go2VelocityTracking, VelocityTrackingConfig
-    from go2_stride.genesis_terrain import HEIGHT_PROBES_M, TerrainCurriculumConfig
-    from go2_stride.terrain import KINDS
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import HEIGHT_PROBES_M, TerrainCurriculumConfig
+    from go2_stride.mujoco.terrain import KINDS
 
     settings = {} if args.config is None else tomllib.loads(args.config.read_text())
     unknown = settings.keys() - {"training", "environment", "terrain", "control", "ppo"}

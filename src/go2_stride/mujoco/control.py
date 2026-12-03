@@ -14,8 +14,8 @@ from go2_stride.interface import (
     observation_numpy,
     world_to_base_numpy,
 )
-from go2_stride.mujoco_sim import Go2MuJoCoSim, StepTelemetry
-from go2_stride.policy import ActorCritic
+from go2_stride.mujoco.sim import Go2MuJoCoSim, StepTelemetry
+from go2_stride.rl.policy import ActorCritic
 from go2_stride.robot import GO2_STANDING_BASE_POS_M
 
 

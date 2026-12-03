@@ -7,9 +7,9 @@ import pytest
 import torch
 
 from go2_stride.assets import default_go2_scene_path
-from go2_stride.eval_mujoco import CommandSegment, evaluate_policy_in_mujoco, main
 from go2_stride.interface import ControlConfig
-from go2_stride.policy import ActorCritic, save_policy
+from go2_stride.mujoco.eval import CommandSegment, evaluate_policy_in_mujoco, main
+from go2_stride.rl.policy import ActorCritic, save_policy
 
 
 def _standing_policy() -> ActorCritic:

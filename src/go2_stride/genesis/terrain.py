@@ -128,11 +128,15 @@ class TerrainCurriculum:
     def origin_y(self) -> torch.Tensor:
         return self._origin_y[self.kind, self.level]
 
-    def height_at(self, positions_xy: torch.Tensor) -> torch.Tensor:
+    def height_at(
+        self, positions_xy: torch.Tensor, *, env_indices: torch.Tensor | None = None
+    ) -> torch.Tensor:
         """Return course surface heights for each environment's world-frame query points."""
         local_x = positions_xy[..., 0]
-        local_y = positions_xy[..., 1] - self.origin_y()[:, None]
-        surfaces = self._surfaces[self.kind, self.level]
+        kinds = self.kind if env_indices is None else self.kind[env_indices]
+        levels = self.level if env_indices is None else self.level[env_indices]
+        local_y = positions_xy[..., 1] - self._origin_y[kinds, levels, None]
+        surfaces = self._surfaces[kinds, levels]
         x, y, z, hx, hy, slope = surfaces.unbind(dim=-1)
         dx = local_x[..., None] - x[:, None]
         dy = local_y[..., None] - y[:, None]

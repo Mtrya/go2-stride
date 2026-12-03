@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from itertools import accumulate
-from math import isclose
+from math import isclose, isfinite
 
 import genesis as gs
 import mujoco
@@ -19,6 +19,7 @@ from go2_stride.interface import (
     observation_torch,
     world_to_base_torch,
 )
+from go2_stride.mujoco.terrain import KINDS
 from go2_stride.perception import heading_probe_positions_xy
 from go2_stride.robot import GO2_STANDING_BASE_POS_M, GO2_STANDING_BASE_QUAT_WXYZ
 
@@ -43,11 +44,14 @@ class VelocityTrackingConfig:
     action_rate: float = 0.012
     torque: float = 0.05
     foot_air_time: float = 0.4
+    stair_hind_clearance: float = 0.0
     diagonal_contact: float = 0.1
     fall: float = 2.0
     friction_ratio: tuple[float, float] = (0.75, 1.25)
 
     def __post_init__(self) -> None:
+        if not isfinite(self.stair_hind_clearance) or self.stair_hind_clearance < 0:
+            raise ValueError("Stair hind-foot clearance weight must be finite and nonnegative")
         weights = self.command_mode_weights
         if (
             len(weights) != 5
@@ -206,6 +210,18 @@ class Go2VelocityTracking:
         self.previous_action = torch.zeros(num_envs, ACTION_SIZE, device=self.device)
         self.air_time_s = torch.zeros(num_envs, len(self.feet), device=self.device)
         self.episode_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
+        self._stair_indices = None
+        if self.terrain is not None and config.stair_hind_clearance:
+            self._stair_indices = (self.terrain.kind == KINDS.index("stairs")).nonzero().flatten()
+            self._hind_spheres = tuple(
+                next(
+                    geom
+                    for geom in self.robot.links[link_index].geoms
+                    if geom.type == gs.GEOM_TYPE.SPHERE
+                )
+                for link_index in self.feet[2:]
+            )
+            self._hind_radii_m = self._tensor([sphere.data[0] for sphere in self._hind_spheres])
         all_envs = torch.ones(num_envs, dtype=torch.bool, device=self.device)
         self._reset(all_envs)
         self._sample_commands(all_envs)
@@ -351,7 +367,33 @@ class Go2VelocityTracking:
             critic_inputs += (self.terrain.critic_heights(state.base_pos, state.base_quat),)
         return actor_obs, torch.cat(critic_inputs, dim=-1)
 
+    def _hind_foot_centers(self) -> torch.Tensor:
+        centers = [sphere.get_pos(self._stair_indices) for sphere in self._hind_spheres]
+        return torch.stack(centers, dim=1)
+
+    def _hind_clearance_cost(
+        self, previous_feet: torch.Tensor, hind_support: torch.Tensor
+    ) -> torch.Tensor:
+        """Penalize inadequate terrain clearance while a rear foot swings forward."""
+        centers = self._hind_foot_centers()
+        xy_m = centers[..., :2]
+        ahead_xy_m = xy_m.clone()
+        ahead_xy_m[..., 0] += self._hind_radii_m
+        elevations = self.terrain.height_at(
+            torch.cat((xy_m, ahead_xy_m), dim=1), env_indices=self._stair_indices
+        )
+        under_m, ahead_m = elevations.chunk(2, dim=1)
+        forward_speed = (centers[..., 0] - previous_feet[..., 0]) / self.control.period_s
+        ball_bottom_m = centers[..., 2] - self._hind_radii_m
+        shortage = (ahead_m + 0.01 - ball_bottom_m).clamp_min(0.0)
+        active = (~hind_support) & (ahead_m - under_m > 1e-6)
+        active &= self.commands[self._stair_indices, :1] > 0
+        cost = shortage * forward_speed.clamp(0.0, 1.0)
+        return torch.where(active, cost, 0.0).sum(dim=1)
+
     def step(self, action: torch.Tensor) -> Transition:
+        measure_hind_clearance = self._stair_indices is not None and self._stair_indices.numel() > 0
+        previous_feet = self._hind_foot_centers() if measure_hind_clearance else None
         self.robot.control_dofs_position(joint_targets_torch(action, self.control), self.dofs)
         self.scene.step()
         self.state = self._read_state()
@@ -402,6 +444,11 @@ class Go2VelocityTracking:
             - config.torque * torque.square().sum(dim=-1)
             - config.fall * terminated
         )
+        if previous_feet is not None:
+            hind_support = contact[self._stair_indices, 2:]
+            reward[self._stair_indices] -= config.stair_hind_clearance * self._hind_clearance_cost(
+                previous_feet, hind_support
+            )
         self.previous_action = action.clone()
         _, next_critic_obs = self.observations()
         next_critic_obs = next_critic_obs.masked_fill(terminated[:, None], 0)

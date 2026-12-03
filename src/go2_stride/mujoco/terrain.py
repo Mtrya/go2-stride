@@ -11,8 +11,8 @@ from pathlib import Path
 import numpy as np
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
-from go2_stride.eval_mujoco import DEFAULT_EVAL_SCHEDULE, CommandSegment
 from go2_stride.interface import COMMAND_LIMITS
+from go2_stride.mujoco.eval import DEFAULT_EVAL_SCHEDULE, CommandSegment
 
 
 @dataclass(frozen=True)

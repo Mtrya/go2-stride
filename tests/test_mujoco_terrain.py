@@ -11,12 +11,12 @@ import numpy as np
 import pytest
 import torch
 
-from go2_stride.eval_mujoco import CommandSegment, main
 from go2_stride.interface import ControlConfig
-from go2_stride.mujoco_sim import Go2MuJoCoSim
-from go2_stride.policy import ActorCritic, save_policy
+from go2_stride.mujoco.eval import CommandSegment, main
+from go2_stride.mujoco.sim import Go2MuJoCoSim
+from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, generate_terrain
+from go2_stride.rl.policy import ActorCritic, save_policy
 from go2_stride.robot import GO2_STANDING_JOINT_POS_RAD
-from go2_stride.terrain import KINDS, TERRAIN_SETS, generate_terrain
 
 
 def _surface_height(sim: Go2MuJoCoSim, x: float, y: float = 0.0) -> float:
@@ -109,7 +109,7 @@ def test_generated_protocol_exports_video_and_foot_trace(tmp_path) -> None:
         [
             sys.executable,
             "-m",
-            "go2_stride.eval_mujoco",
+            "go2_stride.mujoco.eval",
             str(checkpoint),
             "--terrain-dir",
             str(directory),

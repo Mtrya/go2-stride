@@ -2,8 +2,8 @@ import mujoco
 import numpy as np
 import torch
 
-from go2_stride.policy import ActorCritic, PolicyConfig
-from go2_stride.ppo import PPO, PPOConfig, RolloutBuffer, generalized_advantage_estimate
+from go2_stride.rl.policy import ActorCritic, PolicyConfig
+from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer, generalized_advantage_estimate
 
 
 def test_gae_bootstraps_timeouts_but_stops_at_episode_boundaries() -> None:

@@ -13,10 +13,10 @@ from pathlib import Path
 import numpy as np
 
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig
-from go2_stride.mujoco_policy import MuJoCoPolicy, body_velocity, gravity_z, step_count
-from go2_stride.mujoco_sim import Go2MuJoCoSim, ObstacleContact
-from go2_stride.mujoco_video import FollowVideo
-from go2_stride.policy import ActorCritic, load_policy
+from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z, step_count
+from go2_stride.mujoco.sim import Go2MuJoCoSim, ObstacleContact
+from go2_stride.mujoco.video import FollowVideo
+from go2_stride.rl.policy import ActorCritic, load_policy
 
 
 @dataclass(frozen=True)

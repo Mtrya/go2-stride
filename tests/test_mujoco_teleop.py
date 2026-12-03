@@ -2,10 +2,10 @@ import numpy as np
 import torch
 
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig
-from go2_stride.mujoco_policy import MuJoCoPolicy
-from go2_stride.mujoco_sim import Go2MuJoCoSim
-from go2_stride.policy import ActorCritic, load_policy, save_policy
-from go2_stride.teleop_mujoco import gamepad_command
+from go2_stride.mujoco.control import MuJoCoPolicy
+from go2_stride.mujoco.sim import Go2MuJoCoSim
+from go2_stride.mujoco.teleop import gamepad_command
+from go2_stride.rl.policy import ActorCritic, load_policy, save_policy
 
 
 def test_gamepad_preserves_three_independent_axes_and_center() -> None:

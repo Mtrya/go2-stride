@@ -1,0 +1,17 @@
+default = "flat-walking"
+
+[presets.flat-walking]
+release_tag = "flat-ground-walking"
+asset = "flat-ground-walking.tar.gz"
+checkpoint = "retain-forward/policy-0200.pt"
+sha256 = "21bfb6907ee2648da1e648cba7e119a5ca0e667096d4ceea660f27dda5c13e69"
+terrain = "flat"
+description = "Development checkpoint for steady forward walking. Stop and other axes may drift."
+
+[presets.rough-pilot]
+release_tag = "rough-terrain-balanced-commands"
+asset = "rough-terrain-balanced-commands.tar.gz"
+checkpoint = "rough-terrain-balanced-commands/training/policy-0150.pt"
+sha256 = "905fb30e3d54d19b11977a431b18b70c7faaba803840145823c389e29e477f21"
+terrain = "ramp"
+description = "Development terrain pilot. Crossing depends on speed and scene. Try low forward input."

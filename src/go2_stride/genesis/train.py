@@ -5,6 +5,7 @@ import json
 import tomllib
 from dataclasses import asdict, dataclass, replace
 from importlib.metadata import version
+from math import isfinite
 from pathlib import Path
 from time import monotonic
 
@@ -276,6 +277,10 @@ def main(argv: list[str] | None = None) -> int:
                     transitions=iteration * count,
                     elapsed_s=monotonic() - start,
                 )
+                if environment.command_min_abs_vx_m_s:
+                    vx_magnitudes = rollout.actor_obs[..., 0].abs() * COMMAND_LIMITS[0]
+                    minimum = vx_magnitudes.masked_fill(vx_magnitudes == 0, torch.inf).amin().item()
+                    metrics["min_sampled_abs_vx_m_s"] = minimum if isfinite(minimum) else None
                 if env.terrain is not None:
                     metrics["terrain"] = env.terrain.metrics()
                 line = json.dumps(metrics, allow_nan=False)

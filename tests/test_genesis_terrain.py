@@ -177,3 +177,34 @@ def test_command_modes_resample_on_flat_without_changing_crossing_commands() -> 
         assert (flat[:, 1] == 0).any() and (flat[:, 1] > 0).any() and (flat[:, 1] < 0).any()
     finally:
         gs.destroy()
+
+
+def test_longitudinal_command_floor_preserves_stop_and_both_signs() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+
+    gs.init(backend=gs.cpu, seed=7, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            12,
+            ControlConfig(),
+            VelocityTrackingConfig(
+                command_ranges=((-0.5, 0.5), (0.0, 0.0), (0.0, 0.0)),
+                command_min_abs_vx_m_s=0.3,
+                mix_command_axes=True,
+                command_mode_weights=(3, 0, 0, 2, 0),
+            ),
+        )
+        commands = []
+        resample = torch.ones(env.num_envs, dtype=torch.bool)
+        for _ in range(12):
+            env._sample_commands(resample)
+            commands.append(env.commands.clone())
+        samples = torch.cat(commands)
+        vx_m_s = samples[:, 0]
+        motion = vx_m_s[vx_m_s != 0]
+        assert (vx_m_s == 0).any() and (motion > 0).any() and (motion < 0).any()
+        assert (motion.abs() >= 0.3).all() and (motion.abs() <= 0.5).all()
+        assert samples[:, 1:].count_nonzero() == 0
+    finally:
+        gs.destroy()

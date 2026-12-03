@@ -75,3 +75,21 @@ Generate each terrain directory with `go2-mujoco-terrain`. Omit both directories
 | Exit | Escape | Close the viewer |
 
 The three axes can be used simultaneously. Moving the gamepad sticks takes precedence over keyboard driving while the sticks are off center. Choose another controller slot with `--gamepad 2`.
+
+## Train on flat ground in Genesis
+
+Install the training extra and run the PPO baseline on a CUDA runtime such as Colab:
+
+```bash
+uv sync --locked --extra genesis
+uv run --locked --extra genesis go2-genesis-train --device cuda --output /tmp/go2-flat
+```
+
+Check the complete training and checkpoint path with two environments and one PPO update on CPU:
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 2 --rollout-steps 8 --iterations 1 --output /tmp/go2-smoke
+uv run --locked go2-mujoco-eval /tmp/go2-smoke/policy-0001.pt
+```
+
+Choose a new output directory for each run. The trainer records the effective settings and model comparison in `config.json`, training metrics in `training.jsonl`, and checkpoints as `policy-NNNN.pt`. An optional TOML file passed to `--config` can override the `[training]`, `[environment]`, `[control]`, and `[ppo]` settings.

@@ -1,0 +1,129 @@
+"""Shared proprioception and joint targets for Genesis and MuJoCo."""
+
+from dataclasses import dataclass
+from math import isfinite
+from typing import ClassVar
+
+import numpy as np
+import torch
+
+from go2_stride.robot import (
+    GO2_DEFAULT_KD_NMS_PER_RAD,
+    GO2_DEFAULT_KP_NM_PER_RAD,
+    GO2_JOINT_NAMES,
+    GO2_STANDING_JOINT_POS_RAD,
+)
+
+ACTION_SIZE = len(GO2_JOINT_NAMES)
+OBSERVATION_SIZE = 3 * 3 + 3 * ACTION_SIZE
+
+# Forward, left, and turn about base +Z. All three axes can be commanded together.
+COMMAND_LIMITS = (1.0, 0.5, 1.5)  # m/s, m/s, rad/s
+
+
+@dataclass(frozen=True)
+class ControlConfig:
+    nominal_joint_pos_rad: tuple[float, ...] = tuple(
+        GO2_STANDING_JOINT_POS_RAD[name] for name in GO2_JOINT_NAMES
+    )
+    action_scale_rad: float = 0.25
+    kp_nm_per_rad: float = GO2_DEFAULT_KP_NM_PER_RAD
+    kd_nms_per_rad: float = GO2_DEFAULT_KD_NMS_PER_RAD
+    period_s: float = 0.02
+    joint_names: ClassVar[tuple[str, ...]] = GO2_JOINT_NAMES
+
+    def __post_init__(self) -> None:
+        if len(self.nominal_joint_pos_rad) != ACTION_SIZE or not all(
+            map(isfinite, self.nominal_joint_pos_rad)
+        ):
+            raise ValueError(f"Expected {ACTION_SIZE} finite nominal joint angles")
+        for name in ("action_scale_rad", "period_s"):
+            value = getattr(self, name)
+            if not isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive")
+        for name in ("kp_nm_per_rad", "kd_nms_per_rad"):
+            value = getattr(self, name)
+            if not isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and nonnegative")
+
+
+def _world_to_base(quat_wxyz, vector_world, cross):
+    # For a unit quaternion, the inverse rotation uses the negated vector part.
+    imag = -quat_wxyz[..., 1:]
+    twice_cross = 2 * cross(imag, vector_world)
+    return vector_world + quat_wxyz[..., :1] * twice_cross + cross(imag, twice_cross)
+
+
+def world_to_base_numpy(quat_wxyz: np.ndarray, vector_world: np.ndarray) -> np.ndarray:
+    """Rotate a world vector into the base frame using a unit wxyz quaternion."""
+    return _world_to_base(quat_wxyz, vector_world, np.cross)
+
+
+def world_to_base_torch(quat_wxyz: torch.Tensor, vector_world: torch.Tensor) -> torch.Tensor:
+    """Rotate world vectors into base frames with broadcastable batch dimensions."""
+
+    def cross(left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
+        return torch.linalg.cross(*torch.broadcast_tensors(left, right), dim=-1)
+
+    return _world_to_base(quat_wxyz, vector_world, cross)
+
+
+def observation_numpy(
+    command: np.ndarray,
+    base_quat_wxyz: np.ndarray,
+    base_angular_vel_rad_s: np.ndarray,
+    joint_pos_rad: np.ndarray,
+    joint_vel_rad_s: np.ndarray,
+    previous_action: np.ndarray,
+    control: ControlConfig,
+) -> np.ndarray:
+    """Pack command, base gyro, projected gravity, joint offsets, velocities, and action."""
+    limits = np.asarray(COMMAND_LIMITS, dtype=command.dtype)
+    gravity = world_to_base_numpy(base_quat_wxyz, np.asarray((0, 0, -1), base_quat_wxyz.dtype))
+    nominal = np.asarray(control.nominal_joint_pos_rad, dtype=joint_pos_rad.dtype)
+    return np.concatenate(
+        (
+            np.clip(command, -limits, limits),
+            base_angular_vel_rad_s,
+            gravity,
+            joint_pos_rad - nominal,
+            joint_vel_rad_s,
+            previous_action,
+        ),
+        axis=-1,
+    )
+
+
+def observation_torch(
+    command: torch.Tensor,
+    base_quat_wxyz: torch.Tensor,
+    base_angular_vel_rad_s: torch.Tensor,
+    joint_pos_rad: torch.Tensor,
+    joint_vel_rad_s: torch.Tensor,
+    previous_action: torch.Tensor,
+    control: ControlConfig,
+) -> torch.Tensor:
+    """Pack the same fields as observation_numpy, on the training device."""
+    limits = command.new_tensor(COMMAND_LIMITS)
+    gravity = world_to_base_torch(base_quat_wxyz, base_quat_wxyz.new_tensor((0, 0, -1)))
+    return torch.cat(
+        (
+            command.clamp(-limits, limits),
+            base_angular_vel_rad_s,
+            gravity,
+            joint_pos_rad - joint_pos_rad.new_tensor(control.nominal_joint_pos_rad),
+            joint_vel_rad_s,
+            previous_action,
+        ),
+        dim=-1,
+    )
+
+
+def joint_targets_numpy(action: np.ndarray, control: ControlConfig) -> np.ndarray:
+    nominal = np.asarray(control.nominal_joint_pos_rad, dtype=action.dtype)
+    return nominal + control.action_scale_rad * np.clip(action, -1.0, 1.0)
+
+
+def joint_targets_torch(action: torch.Tensor, control: ControlConfig) -> torch.Tensor:
+    nominal = action.new_tensor(control.nominal_joint_pos_rad)
+    return nominal + control.action_scale_rad * action.clamp(-1.0, 1.0)

@@ -7,10 +7,12 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     "mujoco>=3.2.0",
     "numpy>=2.0.0",
+    "torch>=2.6.0",
 ]
 
 [project.scripts]
 go2-mujoco-smoke = "go2_stride.mujoco_sim:main"
+go2-mujoco-eval = "go2_stride.eval_mujoco:main"
 
 [dependency-groups]
 dev = [

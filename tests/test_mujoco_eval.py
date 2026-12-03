@@ -1,0 +1,95 @@
+import csv
+import json
+from dataclasses import asdict
+
+import numpy as np
+import pytest
+import torch
+
+from go2_stride.assets import default_go2_scene_path
+from go2_stride.eval_mujoco import CommandSegment, evaluate_policy_in_mujoco, main
+from go2_stride.interface import ControlConfig
+from go2_stride.policy import ActorCritic, save_policy
+
+
+def _standing_policy() -> ActorCritic:
+    policy = ActorCritic()
+    with torch.no_grad():
+        for parameter in policy.actor.parameters():
+            parameter.zero_()
+    return policy
+
+
+def test_checkpoint_evaluation_records_commands_and_tracking_metrics(tmp_path) -> None:
+    checkpoint = tmp_path / "go2.pt"
+    metrics = tmp_path / "run" / "metrics.json"
+    trajectory = tmp_path / "run" / "trajectory.csv"
+    schedule = tmp_path / "commands.json"
+    commands = (CommandSegment(0.06, 0, 0, 0), CommandSegment(0.04, 0.4, -0.25, 0.5))
+    schedule.write_text(json.dumps([asdict(command) for command in commands]))
+    save_policy(checkpoint, _standing_policy(), ControlConfig())
+
+    assert (
+        main(
+            [
+                str(checkpoint),
+                "--schedule",
+                str(schedule),
+                "--metrics-out",
+                str(metrics),
+                "--trajectory-out",
+                str(trajectory),
+            ]
+        )
+        == 0
+    )
+
+    result = json.loads(metrics.read_text())
+    with trajectory.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert result["finite"] and not result["fell"]
+    assert result["completed_steps"] == result["total_steps"] == len(rows) == 5
+    assert result["survival_time_s"] == pytest.approx(0.1)
+    assert [float(row["sim_time_s"]) for row in rows] == pytest.approx(np.arange(1, 6) * 0.02)
+    assert [float(row["cmd_vx_m_s"]) for row in rows] == [0, 0, 0, 0.4, 0.4]
+    assert [float(row["cmd_vy_m_s"]) for row in rows] == [0, 0, 0, -0.25, -0.25]
+    assert [float(row["cmd_wz_rad_s"]) for row in rows] == [0, 0, 0, 0.5, 0.5]
+    for axis in ("vx_m_s", "vy_m_s", "wz_rad_s"):
+        errors = [float(row[f"meas_{axis}"]) - float(row[f"cmd_{axis}"]) for row in rows]
+        velocity, unit = axis.split("_", 1)
+        assert result[f"{velocity}_rmse_{unit}"] == pytest.approx(
+            np.linalg.norm(errors) / np.sqrt(len(rows))
+        )
+
+
+def test_evaluation_rejects_control_period_mismatch() -> None:
+    with pytest.raises(ValueError, match="multiple"):
+        evaluate_policy_in_mujoco(_standing_policy(), ControlConfig(period_s=0.013))
+
+
+def test_evaluation_reports_first_torso_contact_on_raised_terrain(tmp_path) -> None:
+    # A raised block between the feet contacts the torso as the robot settles.
+    source = default_go2_scene_path().parent
+    (tmp_path / "go2.xml").symlink_to(source / "go2.xml")
+    (tmp_path / "assets").symlink_to(source / "assets", target_is_directory=True)
+    scene = tmp_path / "raised_floor.xml"
+    scene.write_text("""
+        <mujoco>
+          <include file="go2.xml"/>
+          <worldbody>
+            <geom type="plane" size="0 0 0.1"/>
+            <geom type="box" size="0.09 0.08 0.02" pos="0 0 0.205"/>
+          </worldbody>
+        </mujoco>
+    """)
+    command = (CommandSegment(0.5, 0, 0, 0),)
+    result, samples = evaluate_policy_in_mujoco(
+        _standing_policy(),
+        ControlConfig(),
+        command,
+        scene,
+    )
+    assert result.fell
+    assert result.finite
+    assert len(samples) == result.completed_steps < result.total_steps
+    assert result.survival_time_s == samples[-1].sim_time_s

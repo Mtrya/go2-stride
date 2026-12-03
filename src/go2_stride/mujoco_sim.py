@@ -33,6 +33,8 @@ class StepTelemetry:
     sim_time_s: float
     base_pos_m: np.ndarray
     base_quat_wxyz: np.ndarray
+    base_linear_vel_world_m_s: np.ndarray
+    base_angular_vel_rad_s: np.ndarray
     joint_pos_rad: dict[str, float]
     joint_vel_rad_s: dict[str, float]
     actuator_ctrl_nm: np.ndarray
@@ -46,6 +48,19 @@ class Go2MuJoCoSim:
         self.scene_path = Path(scene_path) if scene_path is not None else default_go2_scene_path()
         self.model = mujoco.MjModel.from_xml_path(str(self.scene_path))
         self.data = mujoco.MjData(self.model)
+
+        self._base_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "base")
+        if self._base_body_id < 0 or self.model.body_jntnum[self._base_body_id] != 1:
+            raise ValueError("Expected the Go2 base body to have one free joint")
+        base_joint = self.model.body_jntadr[self._base_body_id]
+        if self.model.jnt_type[base_joint] != mujoco.mjtJoint.mjJNT_FREE:
+            raise ValueError("Expected the Go2 base body to have one free joint")
+        pos_start = self.model.jnt_qposadr[base_joint]
+        vel_start = self.model.jnt_dofadr[base_joint]
+        self._base_position = slice(pos_start, pos_start + 3)
+        self._base_quaternion = slice(pos_start + 3, pos_start + 7)
+        self._base_linear_velocity = slice(vel_start, vel_start + 3)
+        self._base_angular_velocity = slice(vel_start + 3, vel_start + 6)
 
         self.joint_name_to_id: dict[str, int] = {}
         self.joint_name_to_qpos_adr: dict[str, int] = {}
@@ -113,13 +128,27 @@ class Go2MuJoCoSim:
         target_vec = self.map_joint_targets_to_actuators(targets)
 
         mujoco.mj_resetData(self.model, self.data)
-        self.data.qpos[0:3] = np.asarray(base_pos_m, dtype=np.float64)
-        self.data.qpos[3:7] = np.asarray(base_quat_wxyz, dtype=np.float64)
+        self.data.qpos[self._base_position] = base_pos_m
+        self.data.qpos[self._base_quaternion] = base_quat_wxyz
         self.data.qpos[self._actuator_qpos_adr] = target_vec
         self.data.qvel[:] = 0.0
         self.data.ctrl[:] = 0.0
         mujoco.mj_forward(self.model, self.data)
         return self.read_telemetry()
+
+    def base_has_external_contact(self) -> bool:
+        """Check for contact between the torso and objects outside the robot."""
+        # mj_step integrates qpos after computing contacts for the previous pose.
+        mujoco.mj_fwdPosition(self.model, self.data)
+        for contact in self.data.contact:
+            if contact.dist > 0 or min(contact.geom) < 0:
+                continue
+            first, second = self.model.geom_bodyid[contact.geom]
+            if second == self._base_body_id:
+                first, second = second, first
+            if first == self._base_body_id and self.model.body_rootid[second] != self._base_body_id:
+                return True
+        return False
 
     def map_joint_targets_to_actuators(
         self, joint_targets_rad: Mapping[str, float]
@@ -200,8 +229,10 @@ class Go2MuJoCoSim:
         }
         return StepTelemetry(
             sim_time_s=float(self.data.time),
-            base_pos_m=self.data.qpos[0:3].copy(),
-            base_quat_wxyz=self.data.qpos[3:7].copy(),
+            base_pos_m=self.data.qpos[self._base_position].copy(),
+            base_quat_wxyz=self.data.qpos[self._base_quaternion].copy(),
+            base_linear_vel_world_m_s=self.data.qvel[self._base_linear_velocity].copy(),
+            base_angular_vel_rad_s=self.data.qvel[self._base_angular_velocity].copy(),
             joint_pos_rad=joint_pos_rad,
             joint_vel_rad_s=joint_vel_rad_s,
             actuator_ctrl_nm=self.data.ctrl.copy(),

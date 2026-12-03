@@ -151,6 +151,22 @@ uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-e
 
 表中台阶和障碍均用同一 8 s 前进序列。权重、训练日志、开发地形参数、实际指令、汇总指标、逐步速度和足端轨迹均存入归档。两组各一次训练，平地比例与指令分布一并改变。结果支持在这组配方下观察到的权衡，无法分辨两项设置各自的作用。当前四个检查点均未通过开发验收，预留地形未用于比较。 [平衡采样试验归档](https://github.com/Mtrya/go2-stride/releases/tag/rough-terrain-balanced-commands)
 
+## 单独增加后退指令曝光
+
+在 [#48](https://github.com/Mtrya/go2-stride/issues/48) 中，用相同初始权重和训练源码延用平衡配方。在平地采样中用 −0.25 m/s 后退替换 30% 的原抽样，保持复杂地形的指令和奖励。与平衡组前 100 次更新相比，两组各收集 2,457,600 条转移。后退步数由 69,716 增至 414,721（2.8% 至 16.9%），单轴前进占比由 49.2% 降至 47.6%，零指令占比由 18.6% 降至 14.6%。
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-envs 1024 --rollout-steps 24 --iterations 100 --config configs/rough-terrain-backward-anchor.toml --init-policy retain-forward/policy-0200.pt --output /tmp/go2-rough-backward
+```
+
+| 第 100 次检查点的平地后退指令 | 平衡组实测前向中位数 | 增加后退曝光组实测前向中位数 |
+| --- | ---: | ---: |
+| −0.15 m/s | +0.252 m/s | +0.050 m/s |
+| −0.25 m/s | +0.204 m/s | −0.011 m/s |
+| −0.30 m/s | +0.188 m/s | −0.021 m/s |
+
+固定后退曝光压低了前漂。到第 100 次更新，相邻两档后退仍有明显误差，左移时仍向前 0.292 m/s。平地组合序列完整跑完，末段速度范数为 0.123 m/s，偏航速度绝对值为 0.075 rad/s。参考平衡组在相同指令序列末段之前摔倒。开发地形中，12 mm 台阶的四足清障时间为 3.72 s，全程无摔倒。常规 8° 坡面到达终点后摔倒，25 mm 台阶途中摔倒，45 mm 台阶和 30 mm 障碍均未完成。两组各用一个种子。这组短跑能表明前漂对采样的响应，尚无可用的后退步态。 [权重、训练步数和同更新数回放](https://github.com/Mtrya/go2-stride/releases/tag/rough-terrain-balanced-commands)
+
 ### 接触前对照
 
 用常速课程的第 50 次检查点，从同一站姿输入同一序列，只替换平地前方的几何。第一处台阶接触在 1.302 s，第一处障碍接触在 1.006 s，均由左前足触发。接触前分别有 65 和 50 个控制步，各自与平地回放的机身速度、机身位置和四足球心轨迹逐样本相同。这为接触前轨迹比较建立了本体策略对照。HIM 以本体历史估计环境扰动所产生的机器人响应，前视探索可在出现这类响应前比较足端变化。 [HIM，第 3 节](https://arxiv.org/html/2312.11460v3) · [探索 Issue #10](https://github.com/Mtrya/go2-stride/issues/10)

@@ -1,4 +1,4 @@
-"""Batched flat-ground Go2 velocity tracking in Genesis World."""
+"""Batched Go2 velocity tracking in Genesis World."""
 
 from dataclasses import dataclass
 from math import isclose
@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
+from go2_stride.genesis.terrain import TerrainCurriculum, TerrainCurriculumConfig
 from go2_stride.interface import (
     ACTION_SIZE,
     COMMAND_LIMITS,
@@ -21,7 +22,7 @@ from go2_stride.robot import GO2_STANDING_BASE_POS_M, GO2_STANDING_BASE_QUAT_WXY
 
 
 @dataclass(frozen=True)
-class FlatGroundConfig:
+class VelocityTrackingConfig:
     episode_s: float = 12.0
     command_hold_s: float = 2.0
     command_ranges: tuple[tuple[float, float], ...] | None = None
@@ -63,6 +64,7 @@ class Transition:
     terminated: torch.Tensor
     truncated: torch.Tensor
     tracking_error_sq: torch.Tensor
+    fell: torch.Tensor
 
 
 @dataclass(frozen=True)
@@ -75,8 +77,15 @@ class State:
     joint_vel: torch.Tensor
 
 
-class Go2FlatGround:
-    def __init__(self, num_envs: int, control: ControlConfig, config: FlatGroundConfig) -> None:
+class Go2VelocityTracking:
+    def __init__(
+        self,
+        num_envs: int,
+        control: ControlConfig,
+        config: VelocityTrackingConfig,
+        terrain_config: TerrainCurriculumConfig | None = None,
+        terrain_seed: int = 1,
+    ) -> None:
         self.config = config
         self.control = control
         self.num_envs = num_envs
@@ -85,6 +94,15 @@ class Go2FlatGround:
         self.command_steps = round(config.command_hold_s / control.period_s)
         if self.max_episode_steps < 1 or self.command_steps < 1:
             raise ValueError("Episode and command durations must span at least one control step")
+        pause_s = terrain_config.crossing_pause_s if terrain_config is not None else 0.0
+        self.crossing_pause_steps = round(pause_s / control.period_s)
+        if (
+            pause_s
+            and not 0 < self.crossing_pause_steps < self.max_episode_steps - self.command_steps
+        ):
+            raise ValueError(
+                "The crossing pause must span at least one step and allow time to resume"
+            )
 
         scene_file = default_go2_scene_path()
         model = mujoco.MjModel.from_xml_path(str(scene_file))
@@ -106,6 +124,11 @@ class Go2FlatGround:
             ),
         )
         self.scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=1.0))
+        self.terrain = (
+            TerrainCurriculum(self.scene, num_envs, terrain_config, terrain_seed)
+            if terrain_config is not None
+            else None
+        )
         self.robot = self.scene.add_entity(
             gs.morphs.MJCF(
                 file=str(scene_file.with_name("go2.xml")), align=False, visualization=False
@@ -146,13 +169,15 @@ class Go2FlatGround:
         self.robot.set_friction_ratio(friction.expand(-1, len(self.feet)).contiguous(), self.feet)
 
         initial_qpos = self.robot.get_qpos()[0].clone()
-        initial_qpos[base.joints[0].qs_idx_local] = self._tensor(
+        base_qpos = base.joints[0].qs_idx_local
+        initial_qpos[base_qpos] = self._tensor(
             (*GO2_STANDING_BASE_POS_M, *GO2_STANDING_BASE_QUAT_WXYZ)
         )
         initial_qpos[[joint.qs_idx_local[0] for joint in joints]] = self._tensor(
             control.nominal_joint_pos_rad
         )
         self.initial_qpos = initial_qpos
+        self.base_qpos_y = base_qpos[1]
         self.command_limits = self._tensor(COMMAND_LIMITS)
         if config.command_ranges is not None:
             self.command_low, self.command_high = self._tensor(config.command_ranges).T
@@ -195,7 +220,10 @@ class Go2FlatGround:
         genesis["mass_kg"] = self.robot.get_links_mass().sum().item()
         genesis["initial_joint_positions_rad"] = self.state.joint_pos[0].tolist()
         mujoco_model["initial_joint_positions_rad"] = list(self.control.nominal_joint_pos_rad)
-        genesis["initial_base_position_m"] = self.state.base_pos[0].tolist()
+        spawn_position = self.state.base_pos[0].clone()
+        if self.terrain is not None:
+            spawn_position[1] -= self.terrain.origin_y()[0]
+        genesis["initial_base_position_m"] = spawn_position.tolist()
         mujoco_model["initial_base_position_m"] = list(GO2_STANDING_BASE_POS_M)
 
         genesis_feet, mujoco_feet = {}, {}
@@ -242,7 +270,11 @@ class Go2FlatGround:
         )
 
     def _reset(self, done: torch.Tensor) -> None:
-        self.robot.set_qpos(self.initial_qpos, envs_idx=done, zero_velocity=True)
+        qpos = self.initial_qpos
+        if self.terrain is not None:
+            qpos = qpos.repeat(self.num_envs, 1)
+            qpos[:, self.base_qpos_y] += self.terrain.origin_y()
+        self.robot.set_qpos(qpos, envs_idx=done, zero_velocity=True)
         self.previous_action.masked_fill_(done[:, None], 0)
         self.air_time_s.masked_fill_(done[:, None], 0)
         self.episode_steps.masked_fill_(done, 0)
@@ -263,6 +295,15 @@ class Go2FlatGround:
             commands = torch.where(
                 anchor_sample < self.config.command_anchor_fraction, self.command_anchor, commands
             )
+        if self.terrain is not None:
+            crossing_command = self.terrain.command
+            if self.crossing_pause_steps:
+                paused = (self.episode_steps >= self.command_steps) & (
+                    self.episode_steps < self.command_steps + self.crossing_pause_steps
+                )
+                crossing_command = torch.where(paused[:, None], 0, crossing_command)
+                mask = mask | self.terrain.crossing
+            commands = torch.where(self.terrain.crossing[:, None], crossing_command, commands)
         self.commands.copy_(torch.where(mask[:, None], commands, self.commands))
 
     def observations(self) -> tuple[torch.Tensor, torch.Tensor]:
@@ -276,7 +317,10 @@ class Go2FlatGround:
             self.previous_action,
             self.control,
         )
-        return actor_obs, torch.cat((actor_obs, state.base_velocity), dim=-1)
+        critic_inputs = (actor_obs, state.base_velocity)
+        if self.terrain is not None:
+            critic_inputs += (self.terrain.critic_heights(state.base_pos, state.base_quat),)
+        return actor_obs, torch.cat(critic_inputs, dim=-1)
 
     def step(self, action: torch.Tensor) -> Transition:
         self.robot.control_dofs_position(joint_targets_torch(action, self.control), self.dofs)
@@ -304,8 +348,17 @@ class Go2FlatGround:
             dim=-1
         )
         numerical_error = self.scene.get_error_envs_mask()
-        terminated = (gravity[:, 2] > -0.5) | (force[:, self.base_idx, 2] > 1) | numerical_error
-        truncated = (self.episode_steps >= self.max_episode_steps) & ~terminated
+        fell = (gravity[:, 2] > -0.5) | (force[:, self.base_idx, 2] > 1)
+        terminated = fell | numerical_error
+        truncated = self.episode_steps >= self.max_episode_steps
+        base_height = state.base_pos[:, 2]
+        if self.terrain is not None:
+            crossed, outside = self.terrain.route_status(state.base_pos)
+            terminated = terminated | outside
+            truncated = truncated | crossed
+            base_height = base_height - self.terrain.height_at(state.base_pos[:, None, :2])[:, 0]
+            diagonal = diagonal & ~self.terrain.crossing
+        truncated = truncated & ~terminated
         reward = (
             config.tracking_linear * torch.exp(-tracking_error_sq[:, :2].sum(dim=-1) / 0.25)
             + config.tracking_yaw * torch.exp(-tracking_error_sq[:, 2] / 0.25)
@@ -313,7 +366,7 @@ class Go2FlatGround:
             + config.foot_air_time * touchdown.sum(dim=-1) * moving
             + config.diagonal_contact * diagonal * straight
             - config.upright * gravity[:, :2].square().sum(dim=-1)
-            - config.base_height * (state.base_pos[:, 2] - config.base_height_target_m).square()
+            - config.base_height * (base_height - config.base_height_target_m).square()
             - config.vertical_velocity * state.base_velocity[:, 2].square()
             - config.roll_pitch_rate * state.base_omega[:, :2].square().sum(dim=-1)
             - config.action_rate * (action - self.previous_action).square().sum(dim=-1)
@@ -325,6 +378,8 @@ class Go2FlatGround:
         next_critic_obs = next_critic_obs.masked_fill(terminated[:, None], 0)
 
         done = terminated | truncated
+        if self.terrain is not None:
+            self.terrain.advance(done, crossed & ~terminated)
         self._reset(done)
         self._sample_commands(done | (self.episode_steps % self.command_steps == 0))
         self.state = self._read_state()
@@ -334,4 +389,5 @@ class Go2FlatGround:
             terminated,
             truncated,
             tracking_error_sq.masked_fill(numerical_error[:, None], 0),
+            fell | numerical_error,
         )

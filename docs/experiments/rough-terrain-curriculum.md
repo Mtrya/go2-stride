@@ -94,7 +94,7 @@ uv run --locked --extra genesis go2-genesis-train --device cuda --seed 1 --num-e
 
 [T4 权重、两组回放、接触前数据与录像](https://github.com/Mtrya/go2-stride/releases/tag/rough-terrain-t4-pilot)
 
-解压 T4 归档后，用以下命令复放停步组第 200 次检查点在 30 mm 障碍上的机身越线与右后足滞留。
+解压 T4 归档后，用以下命令复放停步组第 200 次检查点在 30 mm 障碍上的机身越线与右后足滞留。使用障碍场景记录的种子 8589934602 和开发地形参数。
 
 ```bash
 run=/path/to/rough-terrain-t4-pilot
@@ -102,8 +102,16 @@ info="$run/mujoco/scenes/obstacles-1/terrain.json"
 scratch=$(mktemp -d)
 jq .parameters "$info" > "$scratch/course.json"
 uv run --locked go2-mujoco-terrain obstacles "$scratch/obstacles" --seed "$(jq -r .seed "$info")" --parameters "$scratch/course.json"
-MUJOCO_GL=egl uv run --locked go2-mujoco-eval "$run/training/pause/policy-0200.pt" --terrain-dir "$scratch/obstacles" --schedule "$run/mujoco/cross.json" --track-obstacle-contact --metrics-out "$scratch/mujoco.json" --trajectory-out "$scratch/velocity.csv" --foot-trajectory-out "$scratch/feet.csv" --video-out "$scratch/obstacles.mp4"
+for schedule in cross pause-crossing; do
+  uv run --locked go2-mujoco-eval "$run/training/pause/policy-0200.pt" \
+    --terrain-dir "$scratch/obstacles" --schedule "$run/mujoco/$schedule.json" \
+    --metrics-out "$scratch/$schedule-metrics.json" \
+    --trajectory-out "$scratch/$schedule-velocity.csv" \
+    --foot-trajectory-out "$scratch/$schedule-feet.csv"
+done
 ```
+
+使用 MuJoCo 4.1.0 和 PyTorch 2.15.0 在 Ubuntu CI 独立复跑了两段。两组分别跑完 400 和 480 个控制步，机身仍在 3.94 s 和 4.40 s 越线，均无摔倒。新增指标从碰撞几何得出末块后缘 2.10592048 m，两组的 `first_all_feet_clear_s` 均为 `null`。末帧右后足球心同原始轨迹在 1 mm 内一致。训练诊断可分别看机身进度与完整清障。 [T4 Insight #34](https://github.com/Mtrya/go2-stride/issues/34) · [回放 CI](https://github.com/Mtrya/go2-stride/actions/runs/47094838073)
 
 ### 接触前对照
 

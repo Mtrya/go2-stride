@@ -26,6 +26,8 @@ class FlatGroundConfig:
     command_hold_s: float = 2.0
     command_ranges: tuple[tuple[float, float], ...] | None = None
     mix_command_axes: bool = False
+    command_anchor: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    command_anchor_fraction: float = 0.0
     base_height_target_m: float = 0.25
     tracking_linear: float = 1.5
     tracking_yaw: float = 0.8
@@ -42,6 +44,11 @@ class FlatGroundConfig:
     friction_ratio: tuple[float, float] = (0.75, 1.25)
 
     def __post_init__(self) -> None:
+        if not 0 <= self.command_anchor_fraction <= 1:
+            raise ValueError("The anchor fraction must lie within [0, 1]")
+        for value, limit in zip(self.command_anchor, COMMAND_LIMITS, strict=True):
+            if not -limit <= value <= limit:
+                raise ValueError(f"Anchor command {value} must lie within ±{limit}")
         if self.command_ranges is not None:
             for bounds, limit in zip(self.command_ranges, COMMAND_LIMITS, strict=True):
                 low, high = bounds
@@ -149,6 +156,8 @@ class Go2FlatGround:
         self.command_limits = self._tensor(COMMAND_LIMITS)
         if config.command_ranges is not None:
             self.command_low, self.command_high = self._tensor(config.command_ranges).T
+        if config.command_anchor_fraction:
+            self.command_anchor = self._tensor(config.command_anchor)
         self.down = self._tensor((0, 0, -1))
         self.commands = torch.zeros(num_envs, 3, device=self.device)
         self.previous_action = torch.zeros(num_envs, ACTION_SIZE, device=self.device)
@@ -249,6 +258,11 @@ class Go2FlatGround:
             mode = torch.randint(0, 10, (self.num_envs, 1), device=self.device)
             axis = torch.arange(3, device=self.device)
             commands = torch.where((mode == axis) | (mode >= 4), commands, 0)
+        if self.config.command_anchor_fraction:
+            anchor_sample = torch.rand((self.num_envs, 1), device=self.device)
+            commands = torch.where(
+                anchor_sample < self.config.command_anchor_fraction, self.command_anchor, commands
+            )
         self.commands.copy_(torch.where(mask[:, None], commands, self.commands))
 
     def observations(self) -> tuple[torch.Tensor, torch.Tensor]:

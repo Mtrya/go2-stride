@@ -53,6 +53,7 @@ class VelocityTrackingConfig:
     fall: float = 2.0
     friction_ratio: tuple[float, float] = (0.75, 1.25)
     foot_slip: float = 0.0
+    lateral_stance_penalty: float = 0.0
 
     def __post_init__(self) -> None:
         if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
@@ -64,6 +65,8 @@ class VelocityTrackingConfig:
             raise ValueError("Stair hind-foot clearance weight must be finite and nonnegative")
         if not isfinite(self.foot_slip) or self.foot_slip < 0:
             raise ValueError("Foot slip weight must be finite and nonnegative")
+        if not isfinite(self.lateral_stance_penalty) or self.lateral_stance_penalty < 0:
+            raise ValueError("Lateral stance penalty must be finite and nonnegative")
         weights = self.command_mode_weights
         if (
             len(weights) != 5
@@ -237,6 +240,9 @@ class Go2VelocityTracking:
         self.commands = torch.zeros(num_envs, 3, device=self.device)
         self.previous_action = torch.zeros(num_envs, ACTION_SIZE, device=self.device)
         self.air_time_s = torch.zeros(num_envs, len(self.feet), device=self.device)
+        self._lateral_stance_time_s = None
+        if config.lateral_stance_penalty:
+            self._lateral_stance_time_s = torch.zeros_like(self.air_time_s)
         self.episode_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
         self._stair_indices = None
         if self.terrain is not None and config.stair_hind_clearance:
@@ -347,6 +353,8 @@ class Go2VelocityTracking:
         self.robot.set_qpos(qpos, envs_idx=done, zero_velocity=True)
         self.previous_action.masked_fill_(done[:, None], 0)
         self.air_time_s.masked_fill_(done[:, None], 0)
+        if self._lateral_stance_time_s is not None:
+            self._lateral_stance_time_s.masked_fill_(done[:, None], 0)
         if self.config.foot_slip:
             self._previous_foot_support.masked_fill_(done[:, None], False)
         self.episode_steps.masked_fill_(done, 0)
@@ -517,6 +525,14 @@ class Go2VelocityTracking:
             supported = contact & self._previous_foot_support
             reward -= config.foot_slip * torch.where(supported, slip_speed_sq, 0.0).sum(dim=1)
             self._previous_foot_support.copy_(contact)
+        if self._lateral_stance_time_s is not None:
+            lateral = self.commands[:, 1] != 0
+            if self.terrain is not None:
+                lateral = lateral & ~self.terrain.crossing
+            support = contact & lateral[:, None]
+            self._lateral_stance_time_s.add_(self.control.period_s).masked_fill_(~support, 0)
+            overlong_stance_s = (self._lateral_stance_time_s - 0.35).clamp(0, 0.5)
+            reward -= config.lateral_stance_penalty * overlong_stance_s.sum(dim=1)
         self.previous_action = action.clone()
         _, next_critic_obs = self.observations()
         next_critic_obs = next_critic_obs.masked_fill(terminated[:, None], 0)

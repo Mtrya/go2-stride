@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import tomllib
 from dataclasses import asdict, dataclass, replace
 from importlib.metadata import version
 from math import isfinite
@@ -11,10 +10,14 @@ from time import monotonic
 
 import torch
 
-from go2_stride.interface import OBSERVATION_SIZE, ControlConfig
+from go2_stride.genesis.continuation import (
+    ALLOWED_POLICY_SETTINGS,
+    CONFIG_SECTIONS,
+    build_model_settings,
+    read_settings,
+)
 from go2_stride.rl.policy import (
     ActorCritic,
-    PolicyConfig,
     initialize_window_from_mlp,
     initialize_window_with_forward_height,
     load_policy,
@@ -100,8 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     from go2_stride.genesis.terrain import HEIGHT_PROBES_M, TerrainCurriculumConfig
     from go2_stride.mujoco.terrain import KINDS
 
-    settings = {} if args.config is None else tomllib.loads(args.config.read_text())
-    unknown = settings.keys() - {"training", "environment", "terrain", "control", "policy", "ppo"}
+    settings = {} if args.config is None else read_settings(args.config)
+    unknown = settings.keys() - CONFIG_SECTIONS
     if unknown:
         parser.error(f"Unknown config sections: {', '.join(sorted(unknown))}")
     overrides = {
@@ -115,38 +118,18 @@ def main(argv: list[str] | None = None) -> int:
     ppo_config = replace(
         PPOConfig(minibatch_size=2048, entropy_coef=0.004), **settings.get("ppo", {})
     )
-    control = ControlConfig(**settings.get("control", {}))
     policy_settings = settings.get("policy", {})
-    allowed_policy_settings = {
-        "actor_history",
-        "history_size",
-        "forward_height_probes_m",
-        "forward_height_contrast_scale",
-        "hidden_sizes",
-        "initial_std",
-        "normalize_observations",
-    }
-    if unknown_policy_settings := policy_settings.keys() - allowed_policy_settings:
+    if unknown_policy_settings := policy_settings.keys() - ALLOWED_POLICY_SETTINGS:
         parser.error(f"Unknown policy settings: {', '.join(sorted(unknown_policy_settings))}")
-    policy_overrides = {
-        field: getattr(args, field)
-        for field in ("actor_history", "history_size")
-        if getattr(args, field) is not None
-    }
-    actor_obs_size = OBSERVATION_SIZE + len(policy_settings.get("forward_height_probes_m", ()))
-    flat_policy_config = PolicyConfig(
-        actor_obs_size=actor_obs_size,
-        critic_obs_size=actor_obs_size + 3,
-        **(policy_settings | policy_overrides),
+    model_settings = build_model_settings(
+        settings,
+        terrain_probe_count=len(HEIGHT_PROBES_M) if terrain is not None else 0,
+        actor_history=args.actor_history,
+        history_size=args.history_size,
     )
-    policy_config = (
-        replace(
-            flat_policy_config,
-            critic_obs_size=flat_policy_config.critic_obs_size + len(HEIGHT_PROBES_M),
-        )
-        if terrain is not None
-        else flat_policy_config
-    )
+    control = model_settings.control
+    flat_policy_config = model_settings.flat_policy_config
+    policy_config = model_settings.policy_config
     initial_policy = None
     if args.init_window_from_mlp and (
         args.init_policy is None or policy_config.actor_history != "window"

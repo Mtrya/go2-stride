@@ -132,6 +132,8 @@ resuming training.
 
 For slopes, stairs and obstacles, add the `[terrain]` settings from `configs/rough-terrain-curriculum.toml` and start from a walking checkpoint. The command below loads the published flat-ground policy from the extracted [flat-ground release](https://github.com/Mtrya/go2-stride/releases/tag/flat-ground-walking).
 
+For a #126-series scaled checkpoint, `configs/rough-terrain-curriculum.toml` (and the other pre-scaling terrain configs) will not work: `go2-genesis-train --init-policy` requires the checkpoint's observation scales and actor settings to match the config exactly. Use `configs/rough-terrain-scaled-curriculum.toml`, which inherits them from the published scaled flat-ground weights while keeping the established terrain course. Verify any candidate first with `uv run --locked python tools/check_init_policy.py <config> <checkpoint.pt>`; see [tools/README.md](tools/README.md). The command distribution and reward settings for the next terrain training run are still a #26 decision.
+
 ```bash
 uv run --locked --extra genesis go2-genesis-train --device cuda --config configs/rough-terrain-curriculum.toml --init-policy /path/to/retain-forward/policy-0200.pt --output /tmp/go2-rough
 ```

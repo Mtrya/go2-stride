@@ -1,0 +1,135 @@
+"""Check a training config against an ``--init-policy`` checkpoint.
+
+The Genesis trainer requires a continuation checkpoint to use the same control
+settings and actor network as the run. Extracting that rule here lets a config
+be verified before a training budget is spent, and lets CI check the config
+without installing Genesis. ``go2_stride.genesis.train.main`` builds its model
+settings with :func:`build_model_settings`, so the preflight and the actual
+entry point cannot silently disagree.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+
+from go2_stride.interface import OBSERVATION_SIZE, ControlConfig
+from go2_stride.rl.policy import PolicyConfig, load_policy
+
+CONFIG_SECTIONS = frozenset(
+    {"training", "environment", "terrain", "control", "policy", "ppo"}
+)
+ALLOWED_POLICY_SETTINGS = frozenset(
+    {
+        "actor_history",
+        "history_size",
+        "forward_height_probes_m",
+        "forward_height_contrast_scale",
+        "hidden_sizes",
+        "initial_std",
+        "normalize_observations",
+    }
+)
+
+
+@dataclass(frozen=True)
+class ModelSettings:
+    """Control and policy dataclasses derived from one training config."""
+
+    control: ControlConfig
+    flat_policy_config: PolicyConfig
+    policy_config: PolicyConfig
+
+
+def read_settings(path: str | Path) -> dict:
+    """Parse a training TOML file; callers validate sections with CONFIG_SECTIONS."""
+    return tomllib.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def build_model_settings(
+    settings: dict,
+    *,
+    terrain_probe_count: int = 0,
+    actor_history: str | None = None,
+    history_size: int | None = None,
+) -> ModelSettings:
+    """Build the control and policy settings a Genesis run would use.
+
+    ``terrain_probe_count`` is the number of privileged critic height probes
+    added when the config has a ``[terrain]`` section. The trainer accepts a
+    checkpoint matching either the terrain critic config or the flat config;
+    a flat-ground checkpoint can only match the latter.
+    """
+    policy_settings = settings.get("policy", {})
+    unknown = policy_settings.keys() - ALLOWED_POLICY_SETTINGS
+    if unknown:
+        raise ValueError(f"Unknown policy settings: {', '.join(sorted(unknown))}")
+    overrides = {
+        field: value
+        for field, value in (
+            ("actor_history", actor_history),
+            ("history_size", history_size),
+        )
+        if value is not None
+    }
+    control = ControlConfig(**settings.get("control", {}))
+    actor_obs_size = OBSERVATION_SIZE + len(
+        policy_settings.get("forward_height_probes_m", ())
+    )
+    flat_policy_config = PolicyConfig(
+        actor_obs_size=actor_obs_size,
+        critic_obs_size=actor_obs_size + 3,
+        **(policy_settings | overrides),
+    )
+    policy_config = (
+        replace(
+            flat_policy_config,
+            critic_obs_size=flat_policy_config.critic_obs_size + terrain_probe_count,
+        )
+        if terrain_probe_count
+        else flat_policy_config
+    )
+    return ModelSettings(control, flat_policy_config, policy_config)
+
+
+def _differences(label: str, expected: object, actual: object) -> list[dict]:
+    """List differing dataclass fields as ``{field, checkpoint, config}``."""
+    expected_fields = asdict(expected)
+    actual_fields = asdict(actual)
+    return [
+        {"field": f"{label}.{key}", "checkpoint": expected_fields[key], "config": value}
+        for key, value in actual_fields.items()
+        if expected_fields.get(key) != value
+    ]
+
+
+def continuation_report(
+    config_path: str | Path, checkpoint_path: str | Path
+) -> dict:
+    """Report whether ``--init-policy`` would accept a checkpoint for a config.
+
+    This mirrors the compatibility rule in ``go2_stride.genesis.train.main``:
+    the checkpoint's policy config must be one of ``(policy_config,
+    flat_policy_config)`` and its control config must equal the run's control
+    config. A flat-ground checkpoint is compared against ``flat_policy_config``,
+    which the trainer also accepts when terrain adds privileged critic probes.
+    """
+    settings = read_settings(config_path)
+    if unknown := settings.keys() - CONFIG_SECTIONS:
+        raise ValueError(f"Unknown config sections: {', '.join(sorted(unknown))}")
+    model = build_model_settings(settings)
+    initial_policy, initial_control = load_policy(checkpoint_path)
+    mismatches = _differences("control", initial_control, model.control)
+    mismatches += _differences(
+        "policy", initial_policy.config, model.flat_policy_config
+    )
+    return {
+        "config": str(config_path),
+        "checkpoint": str(checkpoint_path),
+        "has_terrain": "terrain" in settings,
+        "compatible": not mismatches,
+        "mismatches": mismatches,
+        "control": asdict(model.control),
+        "policy": asdict(model.flat_policy_config),
+    }

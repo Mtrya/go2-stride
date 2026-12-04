@@ -6,13 +6,18 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import xml.etree.ElementTree as ET
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
+import torch
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
-from go2_stride.interface import ControlConfig
+from go2_stride.interface import COMMAND_LIMITS, ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity
+from go2_stride.mujoco.eval import evaluate_policy_in_mujoco
+from go2_stride.mujoco.eval import main as evaluate
 from go2_stride.mujoco.sim import Go2MuJoCoSim
 from go2_stride.rl.policy import ActorCritic, load_policy, save_policy
 
@@ -62,7 +67,8 @@ def test_demo_lists_and_loads_a_checked_release_member_offline(demo, monkeypatch
     assert isinstance(policy, ActorCritic)
 
 
-def test_demo_assembles_four_scenes_and_replays_local_commands(demo, monkeypatch, tmp_path):
+@pytest.mark.parametrize("video", [False, True], ids=["headless", "video"])
+def test_demo_assembles_four_scenes_and_replays_local_commands(demo, monkeypatch, tmp_path, video):
     cache_root = tmp_path / "cache"
     shutil.copytree(
         default_go2_scene_path().parent,
@@ -73,13 +79,16 @@ def test_demo_assembles_four_scenes_and_replays_local_commands(demo, monkeypatch
     save_policy(checkpoint, ActorCritic(), ControlConfig())
     session = tmp_path / "live"
     records = []
+    episodes = ((0, 0), (0, 1), (1, 0), (1, 0), (2, 0), (3, 0))
+    scene_dirs = []
 
     def run_local_controller(args):
         paths = [Path(args[i + 1]) for i, arg in enumerate(args) if arg == "--terrain-dir"]
+        scene_dirs.extend(paths)
         assert [p.name for p in paths] == ["ramp", "flat", "stairs", "obstacles"]
         models = [Go2MuJoCoSim(path / "scene.xml") for path in paths]
         policy, control = load_policy(args[0])
-        for scene_index, reset in ((0, 0), (0, 1), (1, 0)):
+        for scene_index, reset in episodes:
             player = MuJoCoPolicy(models[scene_index], policy, control)
             player.reset()
             for command in ([0.0, 0.0, 0.0], [0.3, 0.05, -0.1]):
@@ -105,9 +114,12 @@ def test_demo_assembles_four_scenes_and_replays_local_commands(demo, monkeypatch
         == 0
     )
 
+    env = os.environ.copy()
+    if video and sys.platform == "linux":
+        env.update(MUJOCO_GL="egl", LIBGL_ALWAYS_SOFTWARE="1")
     replay = subprocess.run(
-        [sys.executable, str(SCRIPT), "--replay", str(session)],
-        env=os.environ | {"MUJOCO_GL": "egl", "LIBGL_ALWAYS_SOFTWARE": "1"},
+        [sys.executable, str(SCRIPT), "--replay", str(session), *([] if video else ["--no-video"])],
+        env=env,
         check=False,
         capture_output=True,
         text=True,
@@ -115,11 +127,14 @@ def test_demo_assembles_four_scenes_and_replays_local_commands(demo, monkeypatch
     assert replay.returncode == 0, replay.stderr
     output = session / "replay"
     metrics = json.loads((output / "metrics.json").read_text())
-    assert [(run["scene_index"], run["reset"]) for run in metrics] == [(0, 0), (0, 1), (1, 0)]
+    assert [(run["scene_index"], run["reset"]) for run in metrics] == list(episodes)
     for index, run in enumerate(metrics):
         assert run["completed_steps"] == run["total_steps"] == 2
         assert run["finite"]
-        assert (output / run["video"]).stat().st_size > 0
+        if video:
+            assert (output / run["video"]).stat().st_size > 0
+        else:
+            assert run["video"] is None
         with (output / run["trajectory"]).open(newline="") as stream:
             rows = list(csv.DictReader(stream))
         for row, original in zip(rows, records[index * 2 : index * 2 + 2], strict=True):
@@ -127,3 +142,124 @@ def test_demo_assembles_four_scenes_and_replays_local_commands(demo, monkeypatch
             measured = [float(row[f"meas_{axis}"]) for axis in ("vx_m_s", "vy_m_s", "wz_rad_s")]
             assert command == original["command"]
             assert measured == pytest.approx(original["measured"], abs=1e-8)
+
+        with (output / run["foot_trajectory"]).open(newline="") as stream:
+            feet = list(csv.DictReader(stream))
+        assert len(feet) == 4 * len(rows)
+        for tick, row in enumerate(rows):
+            sampled_feet = feet[4 * tick : 4 * (tick + 1)]
+            assert [foot["foot"] for foot in sampled_feet] == ["FL", "FR", "RL", "RR"]
+            assert [foot["sim_time_s"] for foot in sampled_feet] == [row["sim_time_s"]] * 4
+
+        # Compare the complete exported evidence against the fixed evaluator,
+        # driven by this episode's original commands rather than a terrain preset.
+        fixed = tmp_path / f"fixed-{index}"
+        fixed.mkdir()
+        episode_rows = records[index * 2 : index * 2 + 2]
+        schedule = demo.command_schedule(episode_rows, ControlConfig().period_s)
+        commands = fixed / "commands.json"
+        commands.write_text(json.dumps([asdict(segment) for segment in schedule]))
+        assert (
+            evaluate(
+                [
+                    str(checkpoint),
+                    "--terrain-dir",
+                    str(scene_dirs[run["scene_index"]]),
+                    "--schedule",
+                    str(commands),
+                    "--no-stop-on-fall",
+                    "--metrics-out",
+                    str(fixed / "metrics.json"),
+                    "--trajectory-out",
+                    str(fixed / "velocity.csv"),
+                    "--foot-trajectory-out",
+                    str(fixed / "feet.csv"),
+                ]
+            )
+            == 0
+        )
+        fixed_metrics = json.loads((fixed / "metrics.json").read_text())
+        assert {key: run[key] for key in fixed_metrics} == fixed_metrics
+        assert run["scenario"]["terrain"] == scene_dirs[run["scene_index"]].name
+        assert run["scenario"]["protocol"] == "custom"
+        assert run["route_completed"] is False  # Free driving did not target the finish.
+        assert ("obstacle_clearance" in run) == (
+            run["scenario"]["terrain"] in ("stairs", "obstacles")
+        )
+        assert (output / run["trajectory"]).read_bytes() == (fixed / "velocity.csv").read_bytes()
+        assert (output / run["foot_trajectory"]).read_bytes() == (fixed / "feet.csv").read_bytes()
+
+
+def test_demo_replays_all_commands_after_a_fall_without_changing_the_motion(demo, tmp_path):
+    checkpoint = tmp_path / "policy.pt"
+    policy, control = ActorCritic(), ControlConfig()
+    with torch.no_grad():
+        for parameter in policy.actor.parameters():
+            parameter.zero_()
+    save_policy(checkpoint, policy, control)
+    recipe = demo.terrain_recipe("flat", "development")
+    cache = tmp_path / "cache"
+    scene_dir = demo.prepare_scene(cache, recipe)
+    scene_path = scene_dir / "scene.xml"
+    scene = ET.parse(scene_path)
+    # Force a reproducible torso contact between the feet as the robot settles.
+    ET.SubElement(
+        scene.getroot().find("worldbody"),
+        "geom",
+        type="box",
+        size="0.09 0.08 0.02",
+        pos="0 0 0.205",
+    )
+    scene.write(scene_path, encoding="unicode")
+    session = tmp_path / "session"
+    demo.record_session(session, checkpoint, "local fixture", [recipe])
+    player = MuJoCoPolicy(Go2MuJoCoSim(scene_path), policy, control)
+    player.reset()
+    rows = []
+    for command in [[0.0, 0.0, 0.0]] * 10 + [list(COMMAND_LIMITS)] * 15:
+        state = player.step(command)
+        rows.append(
+            {
+                "scene_index": 0,
+                "reset": 0,
+                "sim_time_s": state.sim_time_s,
+                "command": command,
+                "measured": body_velocity(state).tolist(),
+            }
+        )
+    (session / "trace.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    baseline, trajectory = evaluate_policy_in_mujoco(
+        policy,
+        control,
+        demo.command_schedule(rows, control.period_s),
+        scene_path,
+        stop_on_fall=False,
+    )
+
+    output = session / "replay"
+    demo.replay_session(session, output, cache, video=False)
+    result = json.loads((output / "metrics.json").read_text())[0]
+    assert {key: result[key] for key in asdict(baseline)} == json.loads(
+        json.dumps(asdict(baseline))
+    )
+    assert result["fell"] and result["finite"]
+    assert result["completed_steps"] == result["total_steps"] == len(rows)
+    assert result["survival_time_s"] < rows[-1]["sim_time_s"]
+    with (output / result["trajectory"]).open(newline="") as stream:
+        replayed = list(csv.DictReader(stream))
+    assert len(replayed) == len(rows)
+    for actual, original, reference in zip(replayed, rows, trajectory, strict=True):
+        assert {key: float(value) for key, value in actual.items()} == asdict(reference)
+        assert [float(actual[f"cmd_{axis}"]) for axis in ("vx_m_s", "vy_m_s", "wz_rad_s")] == (
+            original["command"]
+        )
+        assert [float(actual[f"meas_{axis}"]) for axis in ("vx_m_s", "vy_m_s", "wz_rad_s")] == (
+            original["measured"]
+        )
+    with (output / result["foot_trajectory"]).open(newline="") as stream:
+        feet = list(csv.DictReader(stream))
+    assert len(feet) == 4 * len(rows)
+    for tick, row in enumerate(replayed):
+        sampled_feet = feet[4 * tick : 4 * (tick + 1)]
+        assert [foot["foot"] for foot in sampled_feet] == ["FL", "FR", "RL", "RR"]
+        assert [foot["sim_time_s"] for foot in sampled_feet] == [row["sim_time_s"]] * 4

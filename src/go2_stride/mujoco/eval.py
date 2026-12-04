@@ -333,6 +333,22 @@ def save_trajectory_csv(path: str | Path, samples: list[TrajectorySample]) -> Pa
     return _save_csv(path, samples, TrajectorySample)
 
 
+def save_foot_trajectory_csv(path: str | Path, samples: list[FootSample]) -> Path:
+    return _save_csv(path, samples, FootSample)
+
+
+def route_completed(
+    samples: list[TrajectorySample], *, goal_x_m: float, half_width_m: float
+) -> bool:
+    """Report reaching the finish before leaving the route's lateral bounds."""
+    for sample in samples:
+        if abs(sample.base_y_m) > half_width_m:
+            return False
+        if sample.base_x_m >= goal_x_m:
+            return True
+    return False
+
+
 def _save_csv(path: str | Path, samples, sample_type) -> Path:
     out_path = Path(path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -431,13 +447,11 @@ def main(argv: list[str] | None = None) -> int:
         result["obstacle_clearance"] = asdict(clearance[0])
     if scenario is not None:
         result["scenario"] = scenario
-        result["route_completed"] = False
-        for sample in samples:
-            if abs(sample.base_y_m) > scenario["route_half_width_m"]:
-                break
-            if sample.base_x_m >= scenario["route_goal_x_m"]:
-                result["route_completed"] = True
-                break
+        result["route_completed"] = route_completed(
+            samples,
+            goal_x_m=scenario["route_goal_x_m"],
+            half_width_m=scenario["route_half_width_m"],
+        )
     metrics = json.dumps(result, indent=2, allow_nan=False)
     if args.metrics_out is not None:
         args.metrics_out.parent.mkdir(parents=True, exist_ok=True)
@@ -446,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
         save_trajectory_csv(args.trajectory_out, samples)
 
     if args.foot_trajectory_out is not None:
-        _save_csv(args.foot_trajectory_out, feet, FootSample)
+        save_foot_trajectory_csv(args.foot_trajectory_out, feet)
 
     print(metrics)
     return 0 if summary.finite else 1

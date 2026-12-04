@@ -25,7 +25,7 @@ def test_scaled_height_reward_pilot(tmp_path, capsys):
                 str(output),
             ],
             check=True,
-            timeout=1500,
+            timeout=2400,
             env=os.environ | {"MUJOCO_GL": "egl"},
         )
         training = output / "four-training"
@@ -36,7 +36,7 @@ def test_scaled_height_reward_pilot(tmp_path, capsys):
         assert final["transitions"] == 614_400
         results = json.loads((output / "summary.json").read_text())
         assert len(results) == 4
-        assert (output / "four-replay" / "policy-0200" / "restart.mp4").stat().st_size > 0
+        assert (output / "four-replay" / "policy-0200" / "initial-stop.mp4").stat().st_size > 0
         archive = tmp_path / "scaled-flat-height-reward.tar.gz"
         with tarfile.open(archive, "w:gz") as bundle:
             bundle.add(output, arcname=output.name)

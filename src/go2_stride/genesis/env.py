@@ -51,12 +51,15 @@ class VelocityTrackingConfig:
     diagonal_contact: float = 0.1
     fall: float = 2.0
     friction_ratio: tuple[float, float] = (0.75, 1.25)
+    foot_slip: float = 0.0
 
     def __post_init__(self) -> None:
         if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
             raise ValueError("Linear tracking squared-error scale must be finite and positive")
         if not isfinite(self.stair_hind_clearance) or self.stair_hind_clearance < 0:
             raise ValueError("Stair hind-foot clearance weight must be finite and nonnegative")
+        if not isfinite(self.foot_slip) or self.foot_slip < 0:
+            raise ValueError("Foot slip weight must be finite and nonnegative")
         weights = self.command_mode_weights
         if (
             len(weights) != 5
@@ -234,14 +237,12 @@ class Go2VelocityTracking:
         self._stair_indices = None
         if self.terrain is not None and config.stair_hind_clearance:
             self._stair_indices = (self.terrain.kind == KINDS.index("stairs")).nonzero().flatten()
-            self._hind_spheres = tuple(
-                next(
-                    geom
-                    for geom in self.robot.links[link_index].geoms
-                    if geom.type == gs.GEOM_TYPE.SPHERE
-                )
-                for link_index in self.feet[2:]
-            )
+        if config.foot_slip or self._stair_indices is not None:
+            self._foot_spheres = tuple(self._foot_sphere(link_index) for link_index in self.feet)
+        if config.foot_slip:
+            self._previous_foot_support = torch.zeros_like(self.air_time_s, dtype=torch.bool)
+        if self._stair_indices is not None:
+            self._hind_spheres = self._foot_spheres[2:]
             self._hind_radii_m = self._tensor([sphere.data[0] for sphere in self._hind_spheres])
         all_envs = torch.ones(num_envs, dtype=torch.bool, device=self.device)
         self._reset(all_envs)
@@ -284,8 +285,7 @@ class Go2VelocityTracking:
         genesis_feet, mujoco_feet = {}, {}
         for leg, link_idx in zip(("FL", "FR", "RL", "RR"), self.feet, strict=True):
             foot = model.geom(leg)
-            link = self.robot.links[link_idx]
-            sphere = next(geom for geom in link.geoms if geom.type == gs.GEOM_TYPE.SPHERE)
+            sphere = self._foot_sphere(link_idx)
             genesis_feet[leg] = {
                 "radius_m": float(sphere.data[0]),
                 "offset_m": sphere.init_pos.tolist(),
@@ -313,6 +313,11 @@ class Go2VelocityTracking:
     def _tensor(self, data) -> torch.Tensor:
         return torch.as_tensor(data, dtype=torch.float32, device=self.device)
 
+    def _foot_sphere(self, link_index: int):
+        return next(
+            geom for geom in self.robot.links[link_index].geoms if geom.type == gs.GEOM_TYPE.SPHERE
+        )
+
     def _read_state(self) -> State:
         quat = self.robot.get_quat()
         return State(
@@ -338,6 +343,8 @@ class Go2VelocityTracking:
         self.robot.set_qpos(qpos, envs_idx=done, zero_velocity=True)
         self.previous_action.masked_fill_(done[:, None], 0)
         self.air_time_s.masked_fill_(done[:, None], 0)
+        if self.config.foot_slip:
+            self._previous_foot_support.masked_fill_(done[:, None], False)
         self.episode_steps.masked_fill_(done, 0)
 
     def _sample_commands(self, mask: torch.Tensor) -> None:
@@ -428,14 +435,20 @@ class Go2VelocityTracking:
         return torch.where(active, cost, 0.0).sum(dim=1)
 
     def step(self, action: torch.Tensor) -> Transition:
+        config = self.config
         measure_hind_clearance = self._stair_indices is not None and self._stair_indices.numel() > 0
         previous_feet = self._hind_foot_centers() if measure_hind_clearance else None
+        previous_foot_xy = None
+        if config.foot_slip:
+            previous_foot_xy = torch.stack(
+                [sphere.get_pos()[..., :2] for sphere in self._foot_spheres], dim=1
+            )
         self.robot.control_dofs_position(joint_targets_torch(action, self.control), self.dofs)
         self.scene.step()
         self.state = self._read_state()
         self.episode_steps += 1
 
-        state, config = self.state, self.config
+        state = self.state
         gravity = world_to_base_torch(state.base_quat, self.down)
         force = self.robot.get_links_net_contact_force()
         contact = force[:, self.feet, 2] > 1.0
@@ -486,6 +499,14 @@ class Go2VelocityTracking:
             reward[self._stair_indices] -= config.stair_hind_clearance * self._hind_clearance_cost(
                 previous_feet, hind_support
             )
+        if previous_foot_xy is not None:
+            foot_xy = torch.stack(
+                [sphere.get_pos()[..., :2] for sphere in self._foot_spheres], dim=1
+            )
+            slip_speed_sq = ((foot_xy - previous_foot_xy) / self.control.period_s).square().sum(-1)
+            supported = contact & self._previous_foot_support
+            reward -= config.foot_slip * torch.where(supported, slip_speed_sq, 0.0).sum(dim=1)
+            self._previous_foot_support.copy_(contact)
         self.previous_action = action.clone()
         _, next_critic_obs = self.observations()
         next_critic_obs = next_critic_obs.masked_fill(terminated[:, None], 0)

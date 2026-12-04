@@ -1,5 +1,6 @@
 """Exercise real transition bookkeeping while holding physics deterministic."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -121,6 +122,34 @@ def _batch_task(*, terrain: bool):
             advance=advance,
         )
     return task
+
+
+def test_slip_cost_uses_consecutive_support_and_clears_on_reset():
+    control = _batch_task(terrain=False)
+    test = _batch_task(terrain=False)
+    test.config = replace(test.config, foot_slip=0.5)
+    test._previous_foot_support = torch.zeros(4, 4, dtype=torch.bool)
+    test._previous_foot_support[:, 0] = True
+    positions = torch.zeros(4, 4, 3)
+    test._foot_spheres = tuple(
+        SimpleNamespace(get_pos=lambda i=i: positions[:, i]) for i in range(4)
+    )
+
+    for task in (control, test):
+        force = task.robot.get_links_net_contact_force()
+        force[:, 1:3, 2] = 2.0
+    test.scene.step = lambda: positions.add_(0.02 * torch.tensor([1.0, 0.0, 0.0]))
+    action = torch.zeros(4, 12)
+    base = control.step(action)
+    trial = test.step(action)
+
+    torch.testing.assert_close(trial.reward, base.reward - 0.5)
+    assert test._previous_foot_support.tolist() == [
+        [True, True, False, False],
+        [True, True, False, False],
+        [False, False, False, False],
+        [False, False, False, False],
+    ]
 
 
 def _final_critic(task, action):

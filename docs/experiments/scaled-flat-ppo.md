@@ -127,7 +127,7 @@ python tools/run_scaled_flat_ppo.py C:\path\to\new-output
 
 复用上节 #142 的已发布基线，不重训基线。候选仍用干净的 `3be5669`、种子 1、随机初始化、1,024 × 24 × 200、同一 RTX 5060 Ti 和软件环境。唯一 TOML 及实际 `config.json` 差异为 `environment.command_hold_s: 12.0→2.0`；回合仍为 12 s，指令模式权重、零指令抽样概率、奖励、观测、网络、噪声和动作范围均保持原值。保留原 50／100／150／200 权重、六条开发回放及全部门槛。预先约定重点比较末权重 14 个零指令段、六条完整路线及运动是否退化，不按中途结果延长预算。没有使用 held-out 地形。
 
-训练入口复用原 `run_scaled_flat_ppo.py`，外部包装只替换模块的 `RECIPES["four"]` 路径，并检查原 `run_stage` 确实引用它。三轴配方、训练函数、评分和“末权重六条全过才启动三轴”的门控均未改动。仓库保存 [包装入口](assets/scaled-flat-switching/run.py) 和 [候选配方](assets/scaled-flat-switching/flat-ground-scaled-four-axis-switching.toml)。入口仅经 Ruff 格式整理，已检查 AST 与实际运行原件相同；配方与原件逐字节相同，原入口及其哈希另保留在 Release 中。在已配置 NVIDIA CUDA 的项目 Python 环境中，以新的干净 worktree 固定训练源码，再从包含本记录的工作副本执行：
+训练入口复用原 `run_scaled_flat_ppo.py`，外部包装只替换模块的 `RECIPES["four"]` 路径，并检查原 `run_stage` 确实引用它。三轴配方、训练函数、评分和“末权重六条全过才启动三轴”的门控均未改动。仓库保存 [包装入口](assets/scaled-flat-switching/run.py) 和 [候选配方](assets/scaled-flat-switching/flat-ground-scaled-four-axis-switching.toml)。入口仅经 Ruff 格式整理，已检查 AST 与实际运行原件相同；配方内容一致，实跑原件及其哈希另保留在 Release 中。在已配置 NVIDIA CUDA 的项目 Python 环境中，以新的干净 worktree 固定训练源码，再从包含本记录的工作副本执行：
 
 ```powershell
 git worktree add --detach ..\go2-switching-source 3be566998938fff09a2e5f9070292da09cf62b92

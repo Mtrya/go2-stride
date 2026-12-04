@@ -6,6 +6,8 @@ from math import isfinite
 import torch
 from torch.distributions import Normal, kl_divergence
 
+from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE
+from go2_stride.rl.lateral_mirror import reflect_joints, reflect_observations
 from go2_stride.rl.policy import ActorCritic, PolicyConfig, squashed_entropy
 
 
@@ -24,6 +26,7 @@ class PPOConfig:
     epochs: int = 4
     minibatch_size: int = 256
     actor_learning_rate_multiplier: float = 1.0
+    lateral_mirror_coef: float = 0.0
 
     def __post_init__(self) -> None:
         if self.epochs < 1 or self.minibatch_size < 1:
@@ -33,6 +36,8 @@ class PPOConfig:
         multiplier = self.actor_learning_rate_multiplier
         if not isfinite(multiplier) or multiplier <= 0:
             raise ValueError("Actor learning rate multiplier must be finite and positive")
+        if not isfinite(self.lateral_mirror_coef) or self.lateral_mirror_coef < 0:
+            raise ValueError("Lateral mirror coefficient must be finite and nonnegative")
         if not 0 <= self.gamma <= 1 or not 0 <= self.gae_lambda <= 1:
             raise ValueError("gamma and gae_lambda must be in [0, 1]")
         if not 0 < self.clip_ratio < 1 or not self.target_kl > 0 or not self.max_grad_norm > 0:
@@ -138,6 +143,12 @@ class RolloutBuffer:
 
 class PPO:
     def __init__(self, policy: ActorCritic, config: PPOConfig = PPOConfig()) -> None:
+        if config.lateral_mirror_coef and (
+            policy.config.actor_history != "none"
+            or policy.config.actor_obs_size != OBSERVATION_SIZE
+            or policy.config.action_size != ACTION_SIZE
+        ):
+            raise ValueError("Lateral mirror loss requires a stateless Go2 proprioceptive actor")
         self.policy = policy
         self.config = config
         groups = [{"params": policy.parameters()}]
@@ -213,6 +224,8 @@ class PPO:
             )
 
         totals = torch.zeros(3, device=actor_obs.device)
+        if config.lateral_mirror_coef:
+            mirror_totals = torch.zeros(2, device=actor_obs.device)
         sample_count = 0
         for _ in range(config.epochs):
             permutation = torch.randperm(batch_size, device=advantages.device)
@@ -229,6 +242,18 @@ class PPO:
                 value_loss = value_loss.mean()
                 entropy = squashed_entropy(distribution).mean()
                 loss = policy_loss + config.value_coef * value_loss - config.entropy_coef * entropy
+                if config.lateral_mirror_coef:
+                    observations = actor_obs[batch]
+                    vx, vy, yaw = observations[:, :3].unbind(-1)
+                    lateral = (vx == 0) & (vy != 0) & (yaw == 0)
+                    target = reflect_joints(distribution.loc.detach().tanh())
+                    reflected_actions = self.policy(reflect_observations(observations))
+                    errors = (reflected_actions - target).square().mean(dim=-1)
+                    error_sum = errors.masked_fill(~lateral, 0).sum()
+                    lateral_count = lateral.sum()
+                    mirror_mse = error_sum / lateral_count.clamp_min(1)
+                    loss = loss + config.lateral_mirror_coef * mirror_mse
+                    mirror_totals += torch.stack((error_sum.detach(), lateral_count))
 
                 self.optimizer.zero_grad(set_to_none=True)
                 loss.backward()
@@ -261,7 +286,7 @@ class PPO:
         # Sampling, value bootstraps and PPO ratios all use the same moments for a rollout.
         self.policy.update_observation_stats(rollout.actor_obs, rollout.critic_obs)
         policy_loss, value_loss, entropy = (totals / sample_count).tolist()
-        return {
+        metrics = {
             "policy_loss": policy_loss,
             "value_loss": value_loss,
             "entropy": entropy,
@@ -269,3 +294,7 @@ class PPO:
             "learning_rate": group["lr"],
             "actor_learning_rate": actor_learning_rate,
         }
+        if config.lateral_mirror_coef:
+            error_sum, lateral_count = mirror_totals.tolist()
+            metrics["lateral_mirror_mse"] = error_sum / max(lateral_count, 1)
+        return metrics

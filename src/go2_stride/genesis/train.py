@@ -12,6 +12,7 @@ from time import monotonic
 import torch
 
 from go2_stride.interface import OBSERVATION_SIZE, ControlConfig
+from go2_stride.rl.lateral_mirror import reflect_joints
 from go2_stride.rl.policy import (
     ActorCritic,
     PolicyConfig,
@@ -116,6 +117,10 @@ def main(argv: list[str] | None = None) -> int:
         PPOConfig(minibatch_size=2048, entropy_coef=0.004), **settings.get("ppo", {})
     )
     control = ControlConfig(**settings.get("control", {}))
+    if ppo_config.lateral_mirror_coef:
+        nominal = torch.tensor(control.nominal_joint_pos_rad, dtype=torch.float64)
+        if not torch.equal(nominal, reflect_joints(nominal)):
+            parser.error("Lateral mirror loss requires left/right symmetric nominal joint angles")
     policy_settings = settings.get("policy", {})
     allowed_policy_settings = {
         "actor_history",

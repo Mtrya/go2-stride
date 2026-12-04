@@ -1,5 +1,6 @@
 import csv
 import json
+import shutil
 import xml.etree.ElementTree as ET
 from dataclasses import asdict
 
@@ -9,7 +10,14 @@ import torch
 
 from go2_stride.assets import default_go2_scene_path
 from go2_stride.interface import ControlConfig
-from go2_stride.mujoco.eval import CommandSegment, LateralPush, evaluate_policy_in_mujoco, main
+from go2_stride.mujoco.eval import (
+    CommandSegment,
+    LateralPush,
+    TrajectorySample,
+    evaluate_policy_in_mujoco,
+    main,
+    route_completed,
+)
 from go2_stride.mujoco.terrain import generate_terrain
 from go2_stride.rl.policy import ActorCritic, save_policy
 
@@ -20,6 +28,38 @@ def _standing_policy() -> ActorCritic:
         for parameter in policy.actor.parameters():
             parameter.zero_()
     return policy
+
+
+@pytest.mark.parametrize(
+    ("positions", "completed"),
+    [
+        ([], False),
+        ([(0.99, 0)], False),
+        ([(1.0, 0.5)], True),
+        ([(1.0, -0.5)], True),
+        ([(1.0, 0.51)], False),
+        ([(0.5, -0.51), (1.1, 0)], False),
+        ([(1.0, 0), (1.1, 0.6)], True),
+    ],
+)
+def test_route_completion_uses_the_first_finish_or_lateral_exit(positions, completed):
+    samples = [
+        TrajectorySample(
+            sim_time_s=0.02 * (tick + 1),
+            cmd_vx_m_s=0,
+            cmd_vy_m_s=0,
+            cmd_wz_rad_s=0,
+            meas_vx_m_s=0,
+            meas_vy_m_s=0,
+            meas_wz_rad_s=0,
+            base_x_m=x,
+            base_y_m=y,
+            base_z_m=0.25,
+            proj_gravity_z=-1,
+        )
+        for tick, (x, y) in enumerate(positions)
+    ]
+    assert route_completed(samples, goal_x_m=1.0, half_width_m=0.5) is completed
 
 
 def test_lateral_push_changes_the_simulated_motion_only_after_its_start() -> None:
@@ -144,8 +184,8 @@ def test_evaluation_rejects_control_period_mismatch() -> None:
 def test_evaluation_reports_first_torso_contact_on_raised_terrain(tmp_path) -> None:
     # A raised block between the feet contacts the torso as the robot settles.
     source = default_go2_scene_path().parent
-    (tmp_path / "go2.xml").symlink_to(source / "go2.xml")
-    (tmp_path / "assets").symlink_to(source / "assets", target_is_directory=True)
+    shutil.copyfile(source / "go2.xml", tmp_path / "go2.xml")
+    shutil.copytree(source / "assets", tmp_path / "assets")
     scene = tmp_path / "raised_floor.xml"
     scene.write_text("""
         <mujoco>

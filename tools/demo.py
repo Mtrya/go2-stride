@@ -20,6 +20,8 @@ from go2_stride.mujoco import teleop
 from go2_stride.mujoco.eval import (
     CommandSegment,
     evaluate_policy_in_mujoco,
+    route_completed,
+    save_foot_trajectory_csv,
     save_trajectory_csv,
 )
 from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, generate_terrain
@@ -203,26 +205,47 @@ def replay_session(directory: Path, output: Path, cache: Path, video: bool) -> N
     for (scene_index, reset), rows in trace_episodes(directory / "trace.jsonl"):
         if not 0 <= scene_index < len(scenes):
             raise ValueError(f"Unknown scene index in session trace: {scene_index}")
-        scene = prepare_scene(cache, scenes[scene_index]) / "scene.xml"
+        scene_dir = prepare_scene(cache, scenes[scene_index])
+        scenario = json.loads((scene_dir / "terrain.json").read_text())
+        scenario["protocol"] = "custom"
         schedule = command_schedule(rows, control.period_s)
         if not results:
             output.mkdir(parents=True)
         name = f"{len(results) + 1:03d}-{scenes[scene_index]['terrain']}"
         video_path = output / f"{name}.mp4" if video else None
+        feet = []
+        clearance = [] if scenario["terrain"] in ("stairs", "obstacles") else None
         summary, trajectory = evaluate_policy_in_mujoco(
-            policy, control, schedule, scene, stop_on_fall=False, video_out=video_path
+            policy,
+            control,
+            schedule,
+            scene_dir / "scene.xml",
+            stop_on_fall=False,
+            foot_samples=feet,
+            video_out=video_path,
+            obstacle_clearance=clearance,
         )
         csv_path = output / f"{name}.csv"
         save_trajectory_csv(csv_path, trajectory)
-        results.append(
-            {
-                "scene_index": scene_index,
-                "reset": reset,
-                "trajectory": csv_path.name,
-                "video": video_path.name if video_path else None,
-                **asdict(summary),
-            }
-        )
+        foot_path = output / f"{name}-feet.csv"
+        save_foot_trajectory_csv(foot_path, feet)
+        result = {
+            "scene_index": scene_index,
+            "reset": reset,
+            "trajectory": csv_path.name,
+            "foot_trajectory": foot_path.name,
+            "video": video_path.name if video_path else None,
+            **asdict(summary),
+            "scenario": scenario,
+            "route_completed": route_completed(
+                trajectory,
+                goal_x_m=scenario["route_goal_x_m"],
+                half_width_m=scenario["route_half_width_m"],
+            ),
+        }
+        if clearance is not None:
+            result["obstacle_clearance"] = asdict(clearance[0])
+        results.append(result)
     if not results:
         raise ValueError("The session trace contains no control ticks")
     (output / "metrics.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")

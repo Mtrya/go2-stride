@@ -27,6 +27,23 @@ uv run --locked python tools/compare_pre_contact.py \
 
 The tool checks that times and commands agree through the control interval containing the first obstacle contact. The output gives each foot's world coordinates in both runs and the obstacle-minus-control difference at samples strictly before contact. If contact happened before the first foot sample, the CSV contains only its header. A run with no recorded obstacle contact reports a diagnostic. Matched initial states and evaluation settings are part of the experiment setup.
 
+## Preflight an `--init-policy` continuation
+
+`go2-genesis-train` rejects `--init-policy` unless the checkpoint's control and
+actor settings match the training config. Check before starting a GPU run; the
+tool needs neither Genesis nor a GPU and prints every differing field.
+
+```bash
+uv run --locked python tools/check_init_policy.py \
+    configs/rough-terrain-scaled-curriculum.toml /path/to/policy.pt
+```
+
+Exit status 0 means compatible, 1 means the trainer would reject the
+checkpoint. `configs/rough-terrain-scaled-curriculum.toml` carries the scaled
+flat-ground observations and network settings, so a #126-series checkpoint can
+be continued into the 9-level terrain curriculum. The instrumented regression is
+in `tests/test_scaled_terrain_continuation.py`.
+
 ## Diagnose single-axis tracking on flat ground
 
 ```bash

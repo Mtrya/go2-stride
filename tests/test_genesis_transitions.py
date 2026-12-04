@@ -1,0 +1,201 @@
+"""Exercise real transition bookkeeping while holding physics deterministic."""
+
+from types import SimpleNamespace
+
+import pytest
+import torch
+
+from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScales
+
+
+def _batch_task(*, terrain: bool):
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, State, VelocityTrackingConfig
+
+    task = Go2VelocityTracking.__new__(Go2VelocityTracking)
+    task.num_envs = 4
+    task.device = "cpu"
+    task.control = ControlConfig(
+        observation_scales=ObservationScales((2.0, 3.0, 0.25), 0.5, 1.3, 0.07, 2.5)
+    )
+    task.config = VelocityTrackingConfig(
+        command_ranges=((-0.8, 0.8), (-0.3, 0.3), (-1.2, 1.2)),
+        tracking_linear=1.0,
+        tracking_yaw=0.0,
+        upright=0.0,
+        base_height=0.0,
+        vertical_velocity=0.0,
+        roll_pitch_rate=0.0,
+        action_rate=0.0,
+        torque=0.0,
+        foot_air_time=0.0,
+        diagonal_contact=0.0,
+        fall=0.0,
+    )
+    task.max_episode_steps = 4
+    task.command_steps = 2
+    task.crossing_pause_steps = 0
+    task.episode_steps = torch.tensor([1, 0, 3, 3])
+    task.command_limits = torch.tensor(COMMAND_LIMITS)
+    task.command_low, task.command_high = torch.tensor(task.config.command_ranges).T
+    task.commands = torch.tensor(
+        [[-0.5, 0.2, 0.3], [0.4, -0.2, 0.3], [-0.4, 0.1, -0.3], [0.7, -0.4, 1.2]]
+    )
+    task.previous_action = torch.zeros(4, 12)
+    task.air_time_s = torch.zeros(4, 4)
+    task.down = torch.tensor([0.0, 0.0, -1.0])
+    task.feet = (1, 2, 3, 4)
+    task.base_idx = 0
+    task.dofs = tuple(range(12))
+    task.torque_limit = torch.ones(12)
+    task._stair_indices = None
+    task._forward_probes = torch.tensor([[0.25, 0.0]]) if terrain else None
+    task.base_qpos_xyz = (0, 1, 2)
+    task.initial_qpos = torch.tensor(
+        [0.0, 0.0, 0.27, 1.0, 0.0, 0.0, 0.0, *task.control.nominal_joint_pos_rad]
+    )
+
+    physical_state = State(
+        base_pos=torch.tensor(
+            [[0.05, 0.0, 0.31], [0.08, 0.0, 0.32], [1.5, 0.2, 0.33], [2.0, -0.1, 0.35]]
+        ),
+        base_quat=torch.tensor([[1.0, 0.0, 0.0, 0.0]]).repeat(4, 1),
+        base_velocity=torch.arange(12, dtype=torch.float32).reshape(4, 3) * 0.02,
+        base_omega=torch.arange(12, dtype=torch.float32).reshape(4, 3) * 0.03,
+        joint_pos=torch.tensor(task.control.nominal_joint_pos_rad).repeat(4, 1) + 0.02,
+        joint_vel=torch.arange(48, dtype=torch.float32).reshape(4, 12) * 0.01,
+    )
+
+    def read_state():
+        return State(**{name: value.clone() for name, value in vars(physical_state).items()})
+
+    def set_qpos(qpos, *, envs_idx, zero_velocity):
+        assert zero_velocity
+        values = qpos.expand(4, -1) if qpos.ndim == 1 else qpos
+        physical_state.base_pos[envs_idx] = values[envs_idx, :3]
+        physical_state.base_quat[envs_idx] = values[envs_idx, 3:7]
+        physical_state.joint_pos[envs_idx] = values[envs_idx, 7:]
+        for name in ("base_velocity", "base_omega", "joint_vel"):
+            getattr(physical_state, name)[envs_idx] = 0
+
+    contact_force = torch.zeros(4, 5, 3)
+    contact_force[3, task.base_idx, 2] = 2.0
+    task.robot = SimpleNamespace(
+        control_dofs_position=lambda *args: None,
+        get_links_net_contact_force=lambda: contact_force,
+        get_dofs_control_force=lambda *args: torch.zeros(4, 12),
+        set_qpos=set_qpos,
+    )
+    task.scene = SimpleNamespace(
+        step=lambda: None,
+        get_error_envs_mask=lambda: torch.zeros(4, dtype=torch.bool),
+    )
+    task._read_state = read_state
+    task.state = read_state()
+    task.terrain = None
+    if terrain:
+        # Curriculum changes on ended rows make reset and pre-reset privileged
+        # channels observably different without running a terrain simulator.
+        levels = torch.zeros(4)
+
+        def height_at(positions):
+            return (0.1 * levels[:, None]).expand(positions.shape[:-1])
+
+        def advance(done, success):
+            levels.add_(done)
+
+        task.terrain = SimpleNamespace(
+            crossing=torch.zeros(4, dtype=torch.bool),
+            crossing_commands=torch.tensor([[0.6, 0.0, 0.0]]).repeat(4, 1),
+            route_status=lambda positions: (
+                torch.zeros(4, dtype=torch.bool),
+                torch.zeros(4, dtype=torch.bool),
+            ),
+            height_at=height_at,
+            critic_heights=lambda positions, quat: (
+                positions[:, 2:3] - 0.1 * levels[:, None]
+            ).expand(-1, 12),
+            origin_y=lambda: 4 * levels,
+            platform_start_xz=None,
+            advance=advance,
+        )
+    return task
+
+
+def _final_critic(task, action):
+    previous_action = task.previous_action
+    task.previous_action = action
+    _, expected = task.observations()
+    task.previous_action = previous_action
+    return expected
+
+
+def _observe_sampling(task, monkeypatch):
+    requested_masks = []
+    sample_commands = task._sample_commands
+
+    def record(mask):
+        requested_masks.append(mask.clone())
+        sample_commands(mask)
+
+    monkeypatch.setattr(task, "_sample_commands", record)
+    torch.manual_seed(17)
+    expected_rng = torch.Generator().set_state(torch.get_rng_state())
+    torch.rand(task.commands.shape, generator=expected_rng)
+    return requested_masks, expected_rng
+
+
+@pytest.mark.parametrize("terrain", [False, True])
+def test_bootstrap_uses_next_command_but_keeps_ended_rows_pre_reset(monkeypatch, terrain):
+    task = _batch_task(terrain=terrain)
+    action = torch.linspace(-0.5, 0.5, 48).reshape(4, 12)
+    final_critic = _final_critic(task, action)
+    old_commands = task.commands.clone()
+    expected_reward = torch.exp(
+        -(task.state.base_velocity[:, :2] - old_commands[:, :2]).square().sum(-1) / 0.25
+    )
+    requested_masks, expected_rng = _observe_sampling(task, monkeypatch)
+
+    outcome = task.step(action)
+    _, actual_next_critic = task.observations()
+
+    assert outcome.terminated.tolist() == [False, False, False, True]
+    assert outcome.truncated.tolist() == [False, False, True, False]
+    assert not torch.equal(task.commands[0], old_commands[0])
+    torch.testing.assert_close(task.commands[1], old_commands[1])
+    # Continuing rows must bootstrap the exact next critic observation, including
+    # scaled commands, proprioception, previous actions, and privileged channels.
+    torch.testing.assert_close(outcome.next_critic_obs[:2], actual_next_critic[:2])
+    torch.testing.assert_close(outcome.next_critic_obs[2], final_critic[2])
+    assert not torch.equal(actual_next_critic[2], final_critic[2])
+    torch.testing.assert_close(outcome.next_critic_obs[3], torch.zeros_like(final_critic[3]))
+    torch.testing.assert_close(outcome.reward, expected_reward)
+    assert len(requested_masks) == 1
+    assert requested_masks[0].tolist() == [True, False, True, True]
+    assert torch.equal(torch.get_rng_state(), expected_rng.get_state())
+
+
+def test_crossing_pause_resamples_its_expanded_mask_without_changing_terminal_targets(monkeypatch):
+    task = _batch_task(terrain=True)
+    task.terrain.crossing.fill_(True)
+    task.crossing_pause_steps = 1
+    task.episode_steps[:] = torch.tensor([2, 1, 3, 3])
+    task.commands[:] = torch.tensor(
+        [[0.0, 0.0, 0.0], [0.6, 0.0, 0.0], [0.6, 0.0, 0.0], [0.6, 0.0, 0.0]]
+    )
+    action = torch.zeros(4, 12)
+    final_critic = _final_critic(task, action)
+    requested_masks, expected_rng = _observe_sampling(task, monkeypatch)
+
+    outcome = task.step(action)
+    _, actual_next_critic = task.observations()
+
+    # Row 0 exits its pause off the periodic resampling boundary. Row 1 enters
+    # the pause; ended rows reset before their new episode's command is sampled.
+    torch.testing.assert_close(task.commands[:, 0], torch.tensor([0.6, 0.0, 0.6, 0.6]))
+    torch.testing.assert_close(outcome.next_critic_obs[:2], actual_next_critic[:2])
+    torch.testing.assert_close(outcome.next_critic_obs[2], final_critic[2])
+    torch.testing.assert_close(outcome.next_critic_obs[3], torch.zeros_like(final_critic[3]))
+    assert len(requested_masks) == 1
+    assert requested_masks[0].tolist() == [False, True, True, True]
+    assert torch.equal(torch.get_rng_state(), expected_rng.get_state())

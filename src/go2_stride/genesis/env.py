@@ -491,6 +491,17 @@ class Go2VelocityTracking:
         self._reset(done)
         self._sample_commands(done | (self.episode_steps % self.command_steps == 0))
         self.state = self._read_state()
+        # Critic inputs start with the actor frame, whose first fields are the
+        # scaled commands. Only these fields change for continuing environments;
+        # ended rows keep their pre-reset timeout target or terminated zeros.
+        command_fields = slice(0, len(COMMAND_LIMITS))
+        next_commands = self.commands.clamp(-self.command_limits, self.command_limits)
+        next_commands = next_commands * self.commands.new_tensor(
+            self.control.observation_scales.command
+        )
+        next_critic_obs[:, command_fields] = torch.where(
+            done[:, None], next_critic_obs[:, command_fields], next_commands
+        )
         return Transition(
             torch.where(numerical_error, -config.fall, reward),
             next_critic_obs,

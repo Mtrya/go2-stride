@@ -20,7 +20,7 @@ from go2_stride.interface import (
     world_to_base_torch,
 )
 from go2_stride.mujoco.terrain import KINDS
-from go2_stride.perception import heading_probe_positions_xy
+from go2_stride.perception import heading_probe_positions_xy, scale_height_contrast
 from go2_stride.robot import GO2_STANDING_BASE_POS_M, GO2_STANDING_BASE_QUAT_WXYZ
 
 
@@ -120,6 +120,7 @@ class Go2VelocityTracking:
         terrain_seed: int = 1,
         *,
         forward_height_probes_m: tuple[tuple[float, float], ...] = (),
+        forward_height_contrast_scale: float = 1.0,
     ) -> None:
         self.config = config
         self.control = control
@@ -128,6 +129,7 @@ class Go2VelocityTracking:
         self._forward_probes = (
             self._tensor(forward_height_probes_m) if forward_height_probes_m else None
         )
+        self._forward_height_contrast_scale = forward_height_contrast_scale
         self.max_episode_steps = round(config.episode_s / control.period_s)
         self.command_steps = round(config.command_hold_s / control.period_s)
         if self.max_episode_steps < 1 or self.command_steps < 1:
@@ -392,7 +394,10 @@ class Go2VelocityTracking:
                 if self.terrain is not None
                 else torch.zeros_like(positions[..., 0])
             )
-            actor_obs = torch.cat((actor_obs, state.base_pos[:, 2:3] - ground_height), dim=-1)
+            height = scale_height_contrast(
+                state.base_pos[:, 2:3] - ground_height, self._forward_height_contrast_scale
+            )
+            actor_obs = torch.cat((actor_obs, height), dim=-1)
         critic_inputs = (actor_obs, state.base_velocity * self.control.observation_scales.lin_vel)
         if self.terrain is not None:
             critic_inputs += (self.terrain.critic_heights(state.base_pos, state.base_quat),)

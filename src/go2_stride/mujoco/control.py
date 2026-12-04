@@ -16,6 +16,7 @@ from go2_stride.interface import (
 )
 from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
 from go2_stride.mujoco.sim import Go2MuJoCoSim, StepTelemetry
+from go2_stride.perception import scale_height_contrast
 from go2_stride.rl.policy import ActorCritic
 from go2_stride.robot import GO2_STANDING_BASE_POS_M
 
@@ -91,7 +92,11 @@ class MuJoCoPolicy:
             control,
         )
         if self._height_sensor is not None:
-            observation = np.concatenate((observation, self._height_sensor.measure(state)))
+            heights = self._height_sensor.measure(state)
+            heights = scale_height_contrast(
+                heights, self.policy.config.forward_height_contrast_scale
+            )
+            observation = np.concatenate((observation, heights))
         tensor = torch.as_tensor(
             observation,
             dtype=self._parameter.dtype,

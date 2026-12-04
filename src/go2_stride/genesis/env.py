@@ -393,7 +393,7 @@ class Go2VelocityTracking:
                 else torch.zeros_like(positions[..., 0])
             )
             actor_obs = torch.cat((actor_obs, state.base_pos[:, 2:3] - ground_height), dim=-1)
-        critic_inputs = (actor_obs, state.base_velocity)
+        critic_inputs = (actor_obs, state.base_velocity * self.control.observation_scales.lin_vel)
         if self.terrain is not None:
             critic_inputs += (self.terrain.critic_heights(state.base_pos, state.base_quat),)
         return actor_obs, torch.cat(critic_inputs, dim=-1)

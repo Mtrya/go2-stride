@@ -11,7 +11,7 @@ from time import monotonic
 
 import torch
 
-from go2_stride.interface import COMMAND_LIMITS, OBSERVATION_SIZE, ControlConfig
+from go2_stride.interface import OBSERVATION_SIZE, ControlConfig
 from go2_stride.rl.policy import (
     ActorCritic,
     PolicyConfig,
@@ -24,9 +24,8 @@ from go2_stride.rl.policy import (
 from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer
 
 
-def _command_step_counts(actor_obs: torch.Tensor) -> dict[str, int]:
-    # The first observation fields hold the command applied at each collected step.
-    commands = actor_obs[..., : len(COMMAND_LIMITS)].flatten(0, 1)
+def _command_step_counts(commands: torch.Tensor) -> dict[str, int]:
+    commands = commands.flatten(0, 1)
     active_axes = (commands != 0).sum(dim=-1)
     single = active_axes[:, None] == 1
     counts = torch.cat(
@@ -118,8 +117,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     control = ControlConfig(**settings.get("control", {}))
     policy_settings = settings.get("policy", {})
-    if policy_settings.keys() - {"actor_history", "history_size", "forward_height_probes_m"}:
-        parser.error("[policy] accepts actor history and forward height probe settings")
+    allowed_policy_settings = {
+        "actor_history",
+        "history_size",
+        "forward_height_probes_m",
+        "hidden_sizes",
+        "initial_std",
+        "normalize_observations",
+    }
+    if unknown_policy_settings := policy_settings.keys() - allowed_policy_settings:
+        parser.error(f"Unknown policy settings: {', '.join(sorted(unknown_policy_settings))}")
     policy_overrides = {
         field: getattr(args, field)
         for field in ("actor_history", "history_size")
@@ -202,16 +209,25 @@ def main(argv: list[str] | None = None) -> int:
                     initialize_window_from_mlp(policy.actor, initial_policy.actor)
                 else:
                     policy.actor.load_state_dict(initial_policy.actor.state_dict())
+                if policy.actor_normalizer is not None and not args.init_forward_height:
+                    policy.actor_normalizer.load_state_dict(
+                        initial_policy.actor_normalizer.state_dict()
+                    )
                 if (
                     args.init_window_from_mlp
                     and initial_policy.config.critic_obs_size == policy_config.critic_obs_size
                 ):
                     policy.critic.load_state_dict(initial_policy.critic.state_dict())
+                    if policy.critic_normalizer is not None:
+                        policy.critic_normalizer.load_state_dict(
+                            initial_policy.critic_normalizer.state_dict()
+                        )
                 if not args.init_forward_height:
                     with torch.no_grad():
                         policy.log_std.copy_(initial_policy.log_std)
-        learner = PPO(policy, ppo_config)
+        learner = PPO(policy.train(), ppo_config)
         rollout = RolloutBuffer(training.rollout_steps, env.num_envs, policy_config, env.device)
+        sampled_commands = env.commands.new_empty((training.rollout_steps, *env.commands.shape))
 
         args.output.mkdir(parents=True, exist_ok=False)
         config = {
@@ -245,9 +261,10 @@ def main(argv: list[str] | None = None) -> int:
                 rollout.initial_actor_state = actor_state
                 errors = torch.zeros(3, device=env.device)
                 falls = torch.zeros((), device=env.device, dtype=torch.long)
-                for _ in range(training.rollout_steps):
+                for step in range(training.rollout_steps):
                     with torch.no_grad():
                         actor_obs, critic_obs = env.observations()
+                        sampled_commands[step].copy_(env.commands)
                         sample = learner.sample(actor_obs, critic_obs, actor_state)
                         outcome = env.step(sample.action)
                         next_values = policy.value(outcome.next_critic_obs)
@@ -273,12 +290,12 @@ def main(argv: list[str] | None = None) -> int:
                     mean_reward=rollout.rewards.mean().item(),
                     falls=falls.item(),
                     tracking_rmse=(errors / count).sqrt().tolist(),
-                    command_step_counts=_command_step_counts(rollout.actor_obs),
+                    command_step_counts=_command_step_counts(sampled_commands),
                     transitions=iteration * count,
                     elapsed_s=monotonic() - start,
                 )
                 if environment.command_min_abs_vx_m_s:
-                    vx_magnitudes = rollout.actor_obs[..., 0].abs()
+                    vx_magnitudes = sampled_commands[..., 0].abs()
                     minimum = vx_magnitudes.masked_fill(vx_magnitudes == 0, torch.inf).amin().item()
                     metrics["min_sampled_abs_vx_m_s"] = minimum if isfinite(minimum) else None
                 if env.terrain is not None:

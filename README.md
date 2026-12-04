@@ -106,7 +106,29 @@ uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 2 --ro
 uv run --locked go2-mujoco-eval /tmp/go2-smoke/policy-0001.pt
 ```
 
-Choose a new output directory for each run. The trainer records the effective settings and model comparison in `config.json`, training metrics in `training.jsonl`, and checkpoints as `policy-NNNN.pt`. An optional TOML file passed to `--config` can override the `[training]`, `[environment]`, `[control]`, and `[ppo]` settings.
+Choose a new output directory for each run. The trainer records the effective settings and model comparison in `config.json`, training metrics in `training.jsonl`, and checkpoints as `policy-NNNN.pt`. An optional TOML file passed to `--config` can override the `[training]`, `[environment]`, `[control]`, `[policy]`, and `[ppo]` settings.
+
+Set `[control.observation_scales]` to enable fixed scaling in Genesis and MuJoCo. The following
+multipliers follow the [Genesis Go2 training example](https://github.com/Genesis-Embodied-AI/genesis-world/blob/main/examples/locomotion/go2_train.py).
+
+```toml
+[control.observation_scales]
+command = [2.0, 2.0, 0.25]
+ang_vel = 0.25
+dof_pos = 1.0
+dof_vel = 0.05
+lin_vel = 2.0
+
+[policy]
+hidden_sizes = [256, 128, 64]
+normalize_observations = true
+```
+
+`lin_vel` applies to the critic's privileged base velocity. Optional running normalization keeps
+separate actor and critic statistics and updates them after each PPO rollout and optimization.
+MuJoCo uses the statistics saved in the checkpoint. Historical checkpoints load with identity
+scaling and running normalization disabled. Keep the checkpoint's observation settings when
+resuming training.
 
 For slopes, stairs and obstacles, add the `[terrain]` settings from `configs/rough-terrain-curriculum.toml` and start from a walking checkpoint. The command below loads the published flat-ground policy from the extracted [flat-ground release](https://github.com/Mtrya/go2-stride/releases/tag/flat-ground-walking).
 

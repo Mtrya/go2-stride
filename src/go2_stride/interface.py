@@ -1,6 +1,6 @@
 """Shared proprioception and joint targets for Genesis and MuJoCo."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import isfinite
 from typing import ClassVar
 
@@ -22,6 +22,24 @@ COMMAND_LIMITS = (1.0, 0.5, 1.5)  # m/s, m/s, rad/s
 
 
 @dataclass(frozen=True)
+class ObservationScales:
+    command: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    ang_vel: float = 1.0
+    dof_pos: float = 1.0
+    dof_vel: float = 1.0
+    lin_vel: float = 1.0
+
+    def __post_init__(self) -> None:
+        command = tuple(self.command)
+        if len(command) != len(COMMAND_LIMITS):
+            raise ValueError("Expected an observation scale for each command axis")
+        for scale in (*command, self.ang_vel, self.dof_pos, self.dof_vel, self.lin_vel):
+            if not isfinite(scale) or scale <= 0:
+                raise ValueError("Observation scales must be finite and positive")
+        object.__setattr__(self, "command", command)
+
+
+@dataclass(frozen=True)
 class ControlConfig:
     nominal_joint_pos_rad: tuple[float, ...] = tuple(
         GO2_STANDING_JOINT_POS_RAD[name] for name in GO2_JOINT_NAMES
@@ -30,9 +48,13 @@ class ControlConfig:
     kp_nm_per_rad: float = GO2_DEFAULT_KP_NM_PER_RAD
     kd_nms_per_rad: float = GO2_DEFAULT_KD_NMS_PER_RAD
     period_s: float = 0.02
+    observation_scales: ObservationScales = field(default_factory=ObservationScales)
     joint_names: ClassVar[tuple[str, ...]] = GO2_JOINT_NAMES
 
     def __post_init__(self) -> None:
+        if isinstance(self.observation_scales, dict):
+            scales = ObservationScales(**self.observation_scales)
+            object.__setattr__(self, "observation_scales", scales)
         if len(self.nominal_joint_pos_rad) != ACTION_SIZE or not all(
             map(isfinite, self.nominal_joint_pos_rad)
         ):
@@ -81,13 +103,14 @@ def observation_numpy(
     limits = np.asarray(COMMAND_LIMITS, dtype=command.dtype)
     gravity = world_to_base_numpy(base_quat_wxyz, np.asarray((0, 0, -1), base_quat_wxyz.dtype))
     nominal = np.asarray(control.nominal_joint_pos_rad, dtype=joint_pos_rad.dtype)
+    scales = control.observation_scales
     return np.concatenate(
         (
-            np.clip(command, -limits, limits),
-            base_angular_vel_rad_s,
+            np.clip(command, -limits, limits) * np.asarray(scales.command, dtype=command.dtype),
+            base_angular_vel_rad_s * scales.ang_vel,
             gravity,
-            joint_pos_rad - nominal,
-            joint_vel_rad_s,
+            (joint_pos_rad - nominal) * scales.dof_pos,
+            joint_vel_rad_s * scales.dof_vel,
             previous_action,
         ),
         axis=-1,
@@ -106,13 +129,15 @@ def observation_torch(
     """Pack the same fields as observation_numpy, on the training device."""
     limits = command.new_tensor(COMMAND_LIMITS)
     gravity = world_to_base_torch(base_quat_wxyz, base_quat_wxyz.new_tensor((0, 0, -1)))
+    scales = control.observation_scales
     return torch.cat(
         (
-            command.clamp(-limits, limits),
-            base_angular_vel_rad_s,
+            command.clamp(-limits, limits) * command.new_tensor(scales.command),
+            base_angular_vel_rad_s * scales.ang_vel,
             gravity,
-            joint_pos_rad - joint_pos_rad.new_tensor(control.nominal_joint_pos_rad),
-            joint_vel_rad_s,
+            (joint_pos_rad - joint_pos_rad.new_tensor(control.nominal_joint_pos_rad))
+            * scales.dof_pos,
+            joint_vel_rad_s * scales.dof_vel,
             previous_action,
         ),
         dim=-1,

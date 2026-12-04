@@ -1,4 +1,4 @@
-"""Run the optional Genesis terrain regressions on hosted Linux."""
+"""Run the optional Genesis training and terrain regressions on hosted Linux."""
 
 import subprocess
 
@@ -14,6 +14,7 @@ def test_optional_genesis_terrain_regressions():
             "pytest",
             "-q",
             "tests/test_genesis_terrain.py",
+            "tests/test_genesis_training.py",
         ],
         check=True,
         timeout=480,

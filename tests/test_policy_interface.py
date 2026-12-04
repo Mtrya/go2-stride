@@ -1,10 +1,12 @@
 import numpy as np
+import pytest
 import torch
 
 from go2_stride.interface import (
     ACTION_SIZE,
     OBSERVATION_SIZE,
     ControlConfig,
+    ObservationScales,
     joint_targets_numpy,
     joint_targets_torch,
     observation_numpy,
@@ -12,7 +14,7 @@ from go2_stride.interface import (
     world_to_base_numpy,
     world_to_base_torch,
 )
-from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
+from go2_stride.rl.policy import ActorCritic, PolicyConfig, RunningMeanStd, load_policy, save_policy
 
 
 def test_quaternion_rotation_matches_known_base_axes() -> None:
@@ -29,9 +31,13 @@ def test_quaternion_rotation_matches_known_base_axes() -> None:
     )
 
 
-def test_observation_and_action_match_between_training_and_evaluation() -> None:
+@pytest.mark.parametrize(
+    "scales",
+    (ObservationScales(), ObservationScales((2.0, 2.0, 0.25), 0.25, 0.8, 0.05, 2.0)),
+)
+def test_observation_and_action_match_between_training_and_evaluation(scales) -> None:
     rng = np.random.default_rng(17)
-    control = ControlConfig(action_scale_rad=0.4)
+    control = ControlConfig(action_scale_rad=0.4, observation_scales=scales)
     command = np.array([[2.0, -2.0, 3.0], [-0.3, 0.4, -0.75]], dtype=np.float32)
     rotor = rng.normal(size=(2, 4)).astype(np.float32)
     rotor /= np.linalg.norm(rotor, axis=-1, keepdims=True)
@@ -46,11 +52,13 @@ def test_observation_and_action_match_between_training_and_evaluation() -> None:
     assert observed.shape == (2, OBSERVATION_SIZE)
     assert trained.dtype == torch.float32
     np.testing.assert_allclose(trained.numpy(), observed, atol=1e-7)
-    np.testing.assert_allclose(observed[0, :3], (1.0, -0.5, 1.5))
-    np.testing.assert_array_equal(observed[:, 3:6], omega)
+    np.testing.assert_array_equal(
+        observed[0, :3], np.array((1.0, -0.5, 1.5), dtype=np.float32) * scales.command
+    )
+    np.testing.assert_array_equal(observed[:, 3:6], omega * scales.ang_vel)
     nominal = np.asarray(control.nominal_joint_pos_rad, dtype=joints.dtype)
-    np.testing.assert_array_equal(observed[:, 9:21], joints - nominal)
-    np.testing.assert_array_equal(observed[:, 21:33], speed)
+    np.testing.assert_array_equal(observed[:, 9:21], (joints - nominal) * scales.dof_pos)
+    np.testing.assert_array_equal(observed[:, 21:33], speed * scales.dof_vel)
     np.testing.assert_array_equal(observed[:, 33:], previous)
 
     action = np.linspace(-2, 2, ACTION_SIZE, dtype=np.float32)
@@ -77,3 +85,71 @@ def test_checkpoint_recreates_asymmetric_policy_and_control(tmp_path) -> None:
     assert recovered_control == control
     torch.testing.assert_close(loaded(actor_obs), policy(actor_obs))
     torch.testing.assert_close(loaded.value(critic_obs), policy.value(critic_obs))
+
+
+def test_running_mean_std_merges_batches_and_freezes_in_eval() -> None:
+    samples = torch.tensor([[2.0, 4.0], [4.0, 4.0], [-1.0, 4.0], [2.0, 4.0], [3.0, 4.0]])
+    stats = RunningMeanStd(2)
+    torch.testing.assert_close(stats(samples), samples)
+    stats.update(samples[:1])
+    stats.update(samples[1:])
+    assert stats.count.item() == len(samples)
+    torch.testing.assert_close(stats.mean, samples.mean(dim=0))
+    torch.testing.assert_close(stats.variance, samples.var(dim=0, correction=0))
+    expected = stats(samples)
+    stats.eval().update(samples + 10)
+    assert stats.count.item() == len(samples)
+    torch.testing.assert_close(stats(samples), expected)
+
+
+@pytest.mark.parametrize(("history", "width"), (("none", 0), ("window", 3), ("gru", 8)))
+def test_normalized_checkpoint_preserves_actor_state_and_critic(tmp_path, history, width) -> None:
+    control = ControlConfig(
+        observation_scales=ObservationScales((2.0, 2.0, 0.25), 0.25, 1.0, 0.05, 2.0)
+    )
+    policy = ActorCritic(
+        PolicyConfig(
+            actor_history=history,
+            history_size=width,
+            normalize_observations=True,
+            critic_obs_size=OBSERVATION_SIZE + 3,
+            hidden_sizes=[256, 128, 64],
+        )
+    )
+    frames = torch.randn(5, OBSERVATION_SIZE) + 0.25
+    critic = torch.randn(5, OBSERVATION_SIZE + 3) - 0.25
+    policy.update_observation_stats(frames, critic)
+    path = tmp_path / "normalized.pt"
+    save_policy(path, policy, control)
+    loaded, recovered = load_policy(path)
+    assert recovered == control
+    assert loaded.config.hidden_sizes == (256, 128, 64)
+    assert loaded.actor_normalizer.count.item() == 5
+    assert loaded.critic_normalizer.count.item() == 5
+    loaded.update_observation_stats(frames + 10, critic + 10)
+    assert loaded.actor_normalizer.count.item() == 5
+    assert loaded.critic_normalizer.count.item() == 5
+
+    state = policy.initial_actor_state()
+    loaded_state = loaded.initial_actor_state()
+    for frame in frames:
+        expected, state = policy.actor_step(frame, state)
+        actual, loaded_state = loaded.actor_step(frame, loaded_state)
+        torch.testing.assert_close(actual, expected)
+    torch.testing.assert_close(loaded.value(critic), policy.value(critic))
+
+
+def test_original_checkpoint_fields_default_to_identity_observations(tmp_path) -> None:
+    policy = ActorCritic()
+    path = tmp_path / "original.pt"
+    save_policy(path, policy, ControlConfig())
+    payload = torch.load(path, weights_only=True)
+    del payload["control_config"]["observation_scales"]
+    del payload["policy_config"]["normalize_observations"]
+    torch.save(payload, path)
+
+    loaded, control = load_policy(path)
+    assert control.observation_scales == ObservationScales()
+    assert loaded.actor_normalizer is None and loaded.critic_normalizer is None
+    sample = torch.linspace(-1, 1, OBSERVATION_SIZE)
+    torch.testing.assert_close(loaded(sample), policy(sample), rtol=0, atol=0)

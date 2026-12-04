@@ -1,6 +1,7 @@
 """Vectorized on-policy sampling and PPO updates for continuous actions."""
 
 from dataclasses import dataclass
+from math import isfinite
 
 import torch
 from torch.distributions import Normal, kl_divergence
@@ -16,6 +17,7 @@ class PPOConfig:
     value_coef: float = 0.5
     entropy_coef: float = 0.01
     learning_rate: float = 3e-4
+    actor_learning_rate_multiplier: float = 1.0
     min_learning_rate: float = 1e-5
     max_learning_rate: float = 1e-3
     target_kl: float = 0.01
@@ -28,6 +30,9 @@ class PPOConfig:
             raise ValueError("PPO epochs and minibatch_size must be positive")
         if not 0 < self.min_learning_rate <= self.learning_rate <= self.max_learning_rate:
             raise ValueError("Initial PPO learning rate must be within the configured bounds")
+        multiplier = self.actor_learning_rate_multiplier
+        if not isfinite(multiplier) or multiplier <= 0:
+            raise ValueError("Actor learning rate multiplier must be finite and positive")
         if not 0 <= self.gamma <= 1 or not 0 <= self.gae_lambda <= 1:
             raise ValueError("gamma and gae_lambda must be in [0, 1]")
         if not 0 < self.clip_ratio < 1 or not self.target_kl > 0 or not self.max_grad_norm > 0:
@@ -135,7 +140,16 @@ class PPO:
     def __init__(self, policy: ActorCritic, config: PPOConfig = PPOConfig()) -> None:
         self.policy = policy
         self.config = config
-        self.optimizer = torch.optim.Adam(policy.parameters(), lr=config.learning_rate)
+        groups = [{"params": policy.parameters()}]
+        if config.actor_learning_rate_multiplier != 1.0:
+            groups = [
+                {"params": [policy.log_std, *policy.critic.parameters()]},
+                {
+                    "params": policy.actor.parameters(),
+                    "lr": config.learning_rate * config.actor_learning_rate_multiplier,
+                },
+            ]
+        self.optimizer = torch.optim.Adam(groups, lr=config.learning_rate)
 
     @torch.no_grad()
     def sample(
@@ -240,6 +254,10 @@ class PPO:
         elif kl < config.target_kl / 2:
             group["lr"] = min(config.max_learning_rate, group["lr"] * 1.5)
 
+        actor_learning_rate = group["lr"] * config.actor_learning_rate_multiplier
+        for actor_group in self.optimizer.param_groups[1:]:
+            actor_group["lr"] = actor_learning_rate
+
         policy_loss, value_loss, entropy = (totals / sample_count).tolist()
         return {
             "policy_loss": policy_loss,
@@ -247,4 +265,5 @@ class PPO:
             "entropy": entropy,
             "kl": kl,
             "learning_rate": group["lr"],
+            "actor_learning_rate": actor_learning_rate,
         }

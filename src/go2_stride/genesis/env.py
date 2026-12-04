@@ -38,6 +38,7 @@ class VelocityTrackingConfig:
     base_height_target_m: float = 0.25
     tracking_linear: float = 1.5
     tracking_linear_error_scale: float = 0.25
+    stop_linear_error_scale: float | None = None
     tracking_yaw: float = 0.8
     directional_progress: float = 0.0
     upright: float = 0.7
@@ -56,6 +57,9 @@ class VelocityTrackingConfig:
     def __post_init__(self) -> None:
         if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
             raise ValueError("Linear tracking squared-error scale must be finite and positive")
+        stop_scale = self.stop_linear_error_scale
+        if stop_scale is not None and (not isfinite(stop_scale) or stop_scale <= 0):
+            raise ValueError("Stop linear tracking squared-error scale must be finite and positive")
         if not isfinite(self.stair_hind_clearance) or self.stair_hind_clearance < 0:
             raise ValueError("Stair hind-foot clearance weight must be finite and nonnegative")
         if not isfinite(self.foot_slip) or self.foot_slip < 0:
@@ -463,6 +467,12 @@ class Go2VelocityTracking:
         torque = self.robot.get_dofs_control_force(self.dofs) / self.torque_limit
         velocity = torch.cat((state.base_velocity[:, :2], state.base_omega[:, 2:3]), dim=-1)
         tracking_error_sq = (velocity - self.commands).square()
+        linear_error_scale = config.tracking_linear_error_scale
+        if config.stop_linear_error_scale is not None:
+            stopping = (self.commands == 0).all(dim=-1)
+            linear_error_scale = torch.where(
+                stopping, config.stop_linear_error_scale, linear_error_scale
+            )
         signed_velocity = velocity * self.commands.sign()
         progress = (torch.minimum(signed_velocity, self.commands.abs()) / self.command_limits).sum(
             dim=-1
@@ -481,7 +491,7 @@ class Go2VelocityTracking:
         truncated = truncated & ~terminated
         reward = (
             config.tracking_linear
-            * torch.exp(-tracking_error_sq[:, :2].sum(dim=-1) / config.tracking_linear_error_scale)
+            * torch.exp(-tracking_error_sq[:, :2].sum(dim=-1) / linear_error_scale)
             + config.tracking_yaw * torch.exp(-tracking_error_sq[:, 2] / 0.25)
             + config.directional_progress * progress
             + config.foot_air_time * touchdown.sum(dim=-1) * moving

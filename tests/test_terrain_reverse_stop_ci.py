@@ -13,7 +13,7 @@ FIXTURE = Path(__file__).with_name("terrain_reverse_stop_fixture")
 DIGESTS = {
     "source": "4f39d23f6623d0320534d8b25d4922759574e59b0a6a74246a0df398fb5e0412",
     "flat-three": "d62a8d56d26344c8f11c9621291900014fbabe104545fa46ca3e2d04f71caff9",
-    "full-0250": "2a49f1ea4604a5112df303b4e1d40ff06b08aed0fdb6cecbac5cfd7f6a0e349",
+    "full-0250": "2a49f1ea4604a5112df303b4e1d40ff06b08aed0fddb6cecbac5cfd7f6a0e349",
     "full-0500": "f4e6f80055cb42b25bea78d731c64be96da2b73c1cd6baed73d8deb79fd06bd9",
     "terrain": "e54532e91674cc9c54f4750a72f7711e2d1b1a7028fb14976d856a39e4512cbc",
     "flat-35": "a1e96a8b6b56549b9abc08e6dcc32e7ed382843a82622b3e087eabb893b8bd2e",
@@ -22,7 +22,8 @@ DIGESTS = {
 
 def test_terrain_reverse_stop(tmp_path, capsys):
     for label, digest in DIGESTS.items():
-        assert sha256((FIXTURE / f"{label}.pt").read_bytes()).hexdigest() == digest
+        actual = sha256((FIXTURE / f"{label}.pt").read_bytes()).hexdigest()
+        assert actual == digest, f"{label}.pt: expected SHA-256 {digest}, got {actual}"
     output = tmp_path / "terrain-reverse-stop"
     with capsys.disabled():
         subprocess.run(

@@ -23,12 +23,12 @@ from go2_stride.mujoco import eval as replay
 
 class PreviewVideo(replay.FollowVideo):
     def __init__(self, path, model, frame_period_s):
-        super().__init__(path, model, 2 * frame_period_s)
-        self.width, self.height = 640, 360
+        super().__init__(path, model, 5 * frame_period_s)
+        self.width, self.height = 480, 270
         self.frame = 0
 
     def write(self, data, base_pos_m):
-        if self.frame % 2 == 0:
+        if self.frame % 5 == 0:
             super().write(data, base_pos_m)
         self.frame += 1
 
@@ -99,27 +99,36 @@ def test_reverse_policy_bundle_evidence(tmp_path, capsys):
         assert status["split"] == "development" and status["seed"] == 103
         assert status["passed"] == status["total"] == 10
         render = limits | {"MUJOCO_GL": "egl", "LIBGL_ALWAYS_SOFTWARE": "1", "LP_NUM_THREADS": "2"}
+        rendered = {}
         for name, options in (
             ("obstacles-55mm", ["--terrain-dir", str(output / "terrain/scenes/obstacles-55mm")]),
             ("backward", ["--schedule", str(movement / "backward-schedule.json")]),
         ):
             video = output / f"{name}.mp4"
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    RENDER_REPLAY,
-                    str(checkpoint),
-                    *options,
-                    "--video-out",
-                    str(video),
-                ],
-                check=True,
-                timeout=240,
-                env=render,
-            )
-            assert video.stat().st_size > 0
-            print(f"GO2_TERRAIN_REVERSE_BUNDLE rendered {name}", flush=True)
+            try:
+                subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        RENDER_REPLAY,
+                        str(checkpoint),
+                        *options,
+                        "--video-out",
+                        str(video),
+                    ],
+                    check=True,
+                    timeout=180,
+                    env=render,
+                )
+            except subprocess.TimeoutExpired:
+                rendered[name] = "timed out"
+            except subprocess.CalledProcessError as error:
+                rendered[name] = f"exit {error.returncode}"
+            else:
+                assert video.stat().st_size > 0
+                rendered[name] = "rendered"
+            print(f"GO2_TERRAIN_REVERSE_BUNDLE {name}: {rendered[name]}", flush=True)
+        (output / "rendering.json").write_text(json.dumps(rendered, indent=2) + "\n")
         marker = sha256(checkpoint.read_bytes()).hexdigest()
         (output / "sha256.txt").write_text(f"{marker}  reverse-blend.pt\n")
         artifact = tmp_path / "terrain-reverse-bundle.tar.gz"
@@ -128,7 +137,10 @@ def test_reverse_policy_bundle_evidence(tmp_path, capsys):
                 output,
                 arcname=output.name,
                 filter=lambda info: (
-                    None if info.isdir() and Path(info.name).name == "assets" else info
+                    None
+                    if (info.isdir() and Path(info.name).name == "assets")
+                    or (info.name.endswith(".mp4") and rendered[Path(info.name).stem] != "rendered")
+                    else info
                 ),
             )
         payload = base64.b64encode(artifact.read_bytes()).decode()

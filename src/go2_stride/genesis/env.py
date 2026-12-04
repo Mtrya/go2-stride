@@ -39,6 +39,7 @@ class VelocityTrackingConfig:
     tracking_linear: float = 1.5
     tracking_linear_error_scale: float = 0.25
     stop_linear_error_scale: float | None = None
+    stop_joint_speed_cost: float = 0.0
     tracking_yaw: float = 0.8
     stop_yaw_error_scale: float | None = None
     directional_progress: float = 0.0
@@ -67,6 +68,8 @@ class VelocityTrackingConfig:
                 raise ValueError(
                     f"Stop {axis} tracking squared-error scale must be finite and positive"
                 )
+        if not isfinite(self.stop_joint_speed_cost) or self.stop_joint_speed_cost < 0:
+            raise ValueError("Stop joint speed cost must be finite and nonnegative")
         if not isfinite(self.stair_hind_clearance) or self.stair_hind_clearance < 0:
             raise ValueError("Stair hind-foot clearance weight must be finite and nonnegative")
         if not isfinite(self.foot_slip) or self.foot_slip < 0:
@@ -522,6 +525,10 @@ class Go2VelocityTracking:
             - config.torque * torque.square().sum(dim=-1)
             - config.fall * terminated
         )
+        if config.stop_joint_speed_cost:
+            stopping = (self.commands == 0).all(dim=-1)
+            joint_speed_sq = state.joint_vel.square().mean(dim=-1)
+            reward -= config.stop_joint_speed_cost * torch.where(stopping, joint_speed_sq, 0.0)
         if previous_feet is not None:
             hind_support = contact[self._stair_indices, 2:]
             reward[self._stair_indices] -= config.stair_hind_clearance * self._hind_clearance_cost(

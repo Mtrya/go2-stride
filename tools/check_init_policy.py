@@ -1,0 +1,40 @@
+"""Preflight a Genesis ``--init-policy`` continuation before starting a run.
+
+Run from the repository root:
+
+    uv run --locked python tools/check_init_policy.py \
+        configs/rough-terrain-scaled-curriculum.toml /path/to/policy.pt
+
+The command prints a JSON report of every control/policy field that differs
+from the checkpoint and exits with status 1 when the trainer would reject the
+checkpoint. It needs neither Genesis nor a GPU.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from go2_stride.genesis.continuation import continuation_report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("config", type=Path, help="Training TOML config")
+    parser.add_argument("checkpoint", type=Path, help="Policy checkpoint for --init-policy")
+    args = parser.parse_args(argv)
+    report = continuation_report(args.config, args.checkpoint)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    if not report["compatible"]:
+        print(
+            f"INCOMPATIBLE: {len(report['mismatches'])} field(s) differ; "
+            "go2-genesis-train would reject --init-policy.",
+            file=sys.stderr,
+        )
+    return 0 if report["compatible"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

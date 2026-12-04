@@ -41,7 +41,6 @@ class VelocityTrackingConfig:
     stop_linear_error_scale: float | None = None
     tracking_yaw: float = 0.8
     stop_yaw_error_scale: float | None = None
-    stop_yaw_rate_cost: float = 0.0
     directional_progress: float = 0.0
     upright: float = 0.7
     base_height: float = 3.0
@@ -68,8 +67,6 @@ class VelocityTrackingConfig:
                 raise ValueError(
                     f"Stop {axis} tracking squared-error scale must be finite and positive"
                 )
-        if not isfinite(self.stop_yaw_rate_cost) or self.stop_yaw_rate_cost < 0:
-            raise ValueError("Stop yaw rate cost must be finite and nonnegative")
         if not isfinite(self.stair_hind_clearance) or self.stair_hind_clearance < 0:
             raise ValueError("Stair hind-foot clearance weight must be finite and nonnegative")
         if not isfinite(self.foot_slip) or self.foot_slip < 0:
@@ -486,11 +483,7 @@ class Go2VelocityTracking:
         tracking_error_sq = (velocity - self.commands).square()
         linear_error_scale = config.tracking_linear_error_scale
         yaw_error_scale = 0.25
-        if (
-            config.stop_linear_error_scale is not None
-            or config.stop_yaw_error_scale is not None
-            or config.stop_yaw_rate_cost
-        ):
+        if config.stop_linear_error_scale is not None or config.stop_yaw_error_scale is not None:
             stopping = (self.commands == 0).all(dim=-1)
         if config.stop_linear_error_scale is not None:
             linear_error_scale = torch.where(
@@ -529,10 +522,6 @@ class Go2VelocityTracking:
             - config.torque * torque.square().sum(dim=-1)
             - config.fall * terminated
         )
-        if config.stop_yaw_rate_cost:
-            reward -= config.stop_yaw_rate_cost * torch.where(
-                stopping, tracking_error_sq[:, 2], 0.0
-            )
         if previous_feet is not None:
             hind_support = contact[self._stair_indices, 2:]
             reward[self._stair_indices] -= config.stair_hind_clearance * self._hind_clearance_cost(

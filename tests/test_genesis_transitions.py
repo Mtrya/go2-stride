@@ -192,6 +192,22 @@ def test_stop_yaw_scale_only_applies_when_all_command_axes_are_zero():
     torch.testing.assert_close(penalized.reward - baseline.reward, delta)
 
 
+def test_stop_yaw_rate_cost_penalizes_squared_yaw_only_during_zero_commands():
+    control = _batch_task(terrain=False)
+    trial = _batch_task(terrain=False)
+    trial.config = replace(trial.config, stop_yaw_rate_cost=2.0)
+    for task in (control, trial):
+        task.commands[:] = torch.tensor(
+            [[0.0, 0.0, 0.0], [0.0, 0.0, -0.4], [0.0, 0.25, 0.0], [0.0, 0.0, 0.0]]
+        )
+        task.robot.get_links_net_contact_force().zero_()
+    expected = -2.0 * trial.state.base_omega[:, 2].square()
+    expected[1:3] = 0
+    action = torch.zeros(4, 12)
+    baseline, penalized = control.step(action), trial.step(action)
+    torch.testing.assert_close(penalized.reward - baseline.reward, expected)
+
+
 def _final_critic(task, action):
     previous_action = task.previous_action
     task.previous_action = action

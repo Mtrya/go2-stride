@@ -258,6 +258,8 @@ class PPO:
         for actor_group in self.optimizer.param_groups[1:]:
             actor_group["lr"] = actor_learning_rate
 
+        # Sampling, value bootstraps and PPO ratios all use the same moments for a rollout.
+        self.policy.update_observation_stats(rollout.actor_obs, rollout.critic_obs)
         policy_loss, value_loss, entropy = (totals / sample_count).tolist()
         return {
             "policy_loss": policy_loss,

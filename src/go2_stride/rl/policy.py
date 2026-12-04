@@ -26,10 +26,17 @@ class PolicyConfig:
     history_size: int = 0
     forward_height_probes_m: tuple[tuple[float, float], ...] = ()
     window_hidden_sizes: tuple[int, ...] = (52, 96)
+    normalize_observations: bool = False
 
     def __post_init__(self) -> None:
-        if min(self.actor_obs_size, self.critic_obs_size, self.action_size, *self.hidden_sizes) < 1:
+        if min(self.actor_obs_size, self.critic_obs_size, self.action_size) < 1:
             raise ValueError("Network dimensions must be positive")
+        hidden_sizes = tuple(self.hidden_sizes)
+        if any(type(width) is not int or width < 1 for width in hidden_sizes):
+            raise ValueError("Hidden layer widths must be positive integers")
+        object.__setattr__(self, "hidden_sizes", hidden_sizes)
+        if type(self.normalize_observations) is not bool:
+            raise ValueError("normalize_observations must be a boolean")
         if not isfinite(self.initial_std) or self.initial_std <= 0:
             raise ValueError("initial_std must be finite and positive")
         probes = tuple(tuple(probe) for probe in self.forward_height_probes_m)
@@ -70,6 +77,36 @@ def _mlp(input_size: int, hidden_sizes: tuple[int, ...], output_size: int) -> nn
     return nn.Sequential(*layers)
 
 
+class RunningMeanStd(nn.Module):
+    """Merge per-feature moments from whole batches of collected observations."""
+
+    def __init__(self, width: int) -> None:
+        super().__init__()
+        self.register_buffer("mean", torch.zeros(width))
+        self.register_buffer("variance", torch.ones(width))
+        self.register_buffer("count", torch.zeros((), dtype=torch.long))
+
+    def forward(self, observations: torch.Tensor) -> torch.Tensor:
+        return (observations - self.mean) * self.variance.clamp_min(1e-4).rsqrt()
+
+    @torch.no_grad()
+    def update(self, observations: torch.Tensor) -> None:
+        if not self.training:
+            return
+        batch = observations.reshape(-1, self.mean.numel())
+        batch_count = batch.shape[0]
+        if not batch_count:
+            return
+        variance, mean = torch.var_mean(batch, dim=0, correction=0)
+        new_count = self.count + batch_count
+        fraction = batch_count / new_count.to(self.mean.dtype)
+        delta = mean - self.mean
+        self.variance.lerp_(variance, fraction)
+        self.variance.add_(delta.square() * fraction * (1 - fraction))
+        self.mean.add_(delta * fraction)
+        self.count.copy_(new_count)
+
+
 class WindowActor(nn.Module):
     def __init__(self, config: PolicyConfig) -> None:
         super().__init__()
@@ -81,10 +118,14 @@ class WindowActor(nn.Module):
         )
 
     def forward(
-        self, observation: torch.Tensor, state: torch.Tensor
+        self,
+        observation: torch.Tensor,
+        state: torch.Tensor,
+        normalizer: RunningMeanStd | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         window = torch.cat((state, observation.unsqueeze(-2)), dim=-2)
-        return self.network(window.flatten(-2)), window[..., 1:, :]
+        network_input = window if normalizer is None else normalizer(window)
+        return self.network(network_input.flatten(-2)), window[..., 1:, :]
 
 
 class RecurrentActor(nn.Module):
@@ -156,6 +197,21 @@ def initialize_window_with_forward_height(target: ActorCritic, source: ActorCrit
     target_critic.bias.copy_(source_critic.bias)
     target.critic[1:].load_state_dict(source.critic[1:].state_dict())
     target.log_std.copy_(source.log_std)
+    if config.normalize_observations:
+        actor_columns = slice(0, old_obs_size)
+        for target_stats, source_stats in (
+            (target.actor_normalizer, source.actor_normalizer),
+            (target.critic_normalizer, source.critic_normalizer),
+        ):
+            target_stats.count.copy_(source_stats.count)
+            target_stats.mean[actor_columns].copy_(source_stats.mean[actor_columns])
+            target_stats.variance[actor_columns].copy_(source_stats.variance[actor_columns])
+        target.critic_normalizer.mean[config.actor_obs_size :].copy_(
+            source.critic_normalizer.mean[old_obs_size:]
+        )
+        target.critic_normalizer.variance[config.actor_obs_size :].copy_(
+            source.critic_normalizer.variance[old_obs_size:]
+        )
 
 
 class ActorCritic(nn.Module):
@@ -172,6 +228,17 @@ class ActorCritic(nn.Module):
             self.actor = _mlp(config.actor_obs_size, config.hidden_sizes, config.action_size)
         self.critic = _mlp(config.critic_obs_size, config.hidden_sizes, 1)
         self.log_std = nn.Parameter(torch.full((config.action_size,), log(config.initial_std)))
+        self.actor_normalizer = (
+            RunningMeanStd(config.actor_obs_size) if config.normalize_observations else None
+        )
+        self.critic_normalizer = (
+            RunningMeanStd(config.critic_obs_size) if config.normalize_observations else None
+        )
+
+    def update_observation_stats(self, actor_obs: torch.Tensor, critic_obs: torch.Tensor) -> None:
+        if self.actor_normalizer is not None:
+            self.actor_normalizer.update(actor_obs)
+            self.critic_normalizer.update(critic_obs)
 
     def initial_actor_state(self, batch_shape: tuple[int, ...] = ()) -> torch.Tensor | None:
         if self.config.actor_history == "none":
@@ -188,10 +255,14 @@ class ActorCritic(nn.Module):
     def actor_step(
         self, actor_obs: torch.Tensor, state: torch.Tensor | None
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        if self.config.actor_history != "none" and state is None:
+            raise ValueError("Initialize the actor state before evaluating a history policy")
+        if self.config.actor_history == "window":
+            return self.actor(actor_obs, state, self.actor_normalizer)
+        if self.actor_normalizer is not None:
+            actor_obs = self.actor_normalizer(actor_obs)
         if self.config.actor_history == "none":
             return self.actor(actor_obs), None
-        if state is None:
-            raise ValueError("Initialize the actor state before evaluating a history policy")
         return self.actor(actor_obs, state)
 
     def _distribution(self, mean: torch.Tensor) -> Normal:
@@ -226,6 +297,8 @@ class ActorCritic(nn.Module):
         return mean.tanh()
 
     def value(self, critic_obs: torch.Tensor) -> torch.Tensor:
+        if self.critic_normalizer is not None:
+            critic_obs = self.critic_normalizer(critic_obs)
         return self.critic(critic_obs).squeeze(-1)
 
 

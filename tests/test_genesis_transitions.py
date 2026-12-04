@@ -44,6 +44,7 @@ def _batch_task(*, terrain: bool):
     )
     task.previous_action = torch.zeros(4, 12)
     task.air_time_s = torch.zeros(4, 4)
+    task._lateral_stance_time_s = None
     task.down = torch.tensor([0.0, 0.0, -1.0])
     task.feet = (1, 2, 3, 4)
     task.base_idx = 0
@@ -150,6 +151,27 @@ def test_slip_cost_uses_consecutive_support_and_clears_on_reset():
         [False, False, False, False],
         [False, False, False, False],
     ]
+
+
+def test_lateral_stance_cost_resets_when_support_or_lateral_command_ends():
+    control = _batch_task(terrain=False)
+    trial = _batch_task(terrain=False)
+    trial.config = replace(trial.config, lateral_stance_penalty=0.3)
+    trial._lateral_stance_time_s = torch.full((4, 4), 0.53)
+    for task in (control, trial):
+        task.commands[1] = torch.tensor([0.0, 0.0, 0.4])
+        task.robot.get_links_net_contact_force()[:, 1:3, 2] = 2.0
+    action = torch.zeros(4, 12)
+    baseline = control.step(action)
+    penalized = trial.step(action)
+
+    torch.testing.assert_close(
+        penalized.reward, baseline.reward - torch.tensor([0.12, 0, 0.12, 0.12])
+    )
+    torch.testing.assert_close(
+        trial._lateral_stance_time_s,
+        torch.tensor([[0.55, 0.55, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]),
+    )
 
 
 def _final_critic(task, action):

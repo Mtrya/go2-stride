@@ -96,3 +96,15 @@ uv run --locked python tools/score_lateral_push.py \
 ```
 
 The scorer compares aligned samples through the shorter run, verifies common commands, and reports any pre-push mismatch. The push window includes control samples whose preceding intervals contained the force. It measures the difference in measured body-frame `vy` and separately reports the peak difference in world-frame base Y position. Recovery starts at the first post-release sample where the absolute paired `vy` error is at most 0.10 m/s for 0.50 s of consecutive control intervals. Use `--speed-tolerance-m-s` and `--hold-s` to set these thresholds consistently across arms. Recovery time is measured from force release. It is `null` if the runs end or a fall interrupts the hold interval.
+
+## Evaluate a terrain-curriculum candidate on development scenes
+
+`tools/eval_terrain_candidate.py` generates the ten development scenes from the pinned model with the `development` split (seed 103) and replays one checkpoint on each. It writes metrics JSON, velocity and foot CSVs, a `summary.json` with route completion, falls, clearance time and three-axis RMSE, plus optional MP4 follow views. Scene dimensions match the nine-level Genesis curriculum; held-out dimensions and seed are deliberately excluded.
+
+```bash
+uv run --locked python tools/eval_terrain_candidate.py \
+    /path/policy-0200.pt /tmp/terrain-eval \
+    --videos flat ramp-8deg stairs-25mm obstacles-30mm
+```
+
+Use a fresh output directory for each run; the tool refuses to overwrite an existing one.

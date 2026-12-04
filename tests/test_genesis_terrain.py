@@ -190,7 +190,8 @@ def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tm
         torch.testing.assert_close(env.commands[terrain.crossing], torch.zeros(3, 3))
         env.episode_steps.fill_(env.command_steps + env.crossing_pause_steps - 1)
         env.step(torch.zeros(len(KINDS), ACTION_SIZE))
-        torch.testing.assert_close(env.commands[terrain.crossing], terrain.command.expand(3, -1))
+        expected = torch.tensor((0.50, 0.0, 0.0)).expand(3, -1)
+        torch.testing.assert_close(env.commands[terrain.crossing], expected)
     finally:
         gs.destroy()
 
@@ -206,15 +207,20 @@ def test_command_modes_resample_on_flat_without_changing_crossing_commands() -> 
             12,
             ControlConfig(),
             VelocityTrackingConfig(mix_command_axes=True, command_mode_weights=(0, 1, 0, 1, 0)),
-            TerrainCurriculumConfig(flat_envs_per_group=3),
+            TerrainCurriculumConfig(flat_envs_per_group=3, stair_crossing_speed_m_s=0.34),
         )
         terrain = env.terrain
         assert terrain.kind.bincount().tolist() == [6, 2, 2, 2]
         commands = []
         resample = torch.ones(env.num_envs, dtype=torch.bool)
+        stairs = terrain.kind == KINDS.index("stairs")
+        other_crossings = terrain.crossing & ~stairs
+        expected_stairs = torch.tensor((0.34, 0.0, 0.0)).expand(2, -1)
+        expected_other = torch.tensor((0.50, 0.0, 0.0)).expand(4, -1)
         for _ in range(12):
             env._sample_commands(resample)
-            torch.testing.assert_close(env.commands[terrain.crossing], terrain.command.expand(6, 3))
+            torch.testing.assert_close(env.commands[stairs], expected_stairs)
+            torch.testing.assert_close(env.commands[other_crossings], expected_other)
             commands.append(env.commands[~terrain.crossing])
         flat = torch.cat(commands)
         assert flat[:, (0, 2)].count_nonzero() == 0

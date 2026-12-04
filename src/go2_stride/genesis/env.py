@@ -356,7 +356,7 @@ class Go2VelocityTracking:
                 anchor_sample < self.config.command_anchor_fraction, self.command_anchor, commands
             )
         if self.terrain is not None:
-            crossing_command = self.terrain.command
+            crossing_command = self.terrain.crossing_commands
             if self.crossing_pause_steps:
                 paused = (self.episode_steps >= self.command_steps) & (
                     self.episode_steps < self.command_steps + self.crossing_pause_steps

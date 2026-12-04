@@ -122,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         "history_size",
         "forward_height_probes_m",
         "hidden_sizes",
+        "initial_std",
         "normalize_observations",
     }
     if unknown_policy_settings := policy_settings.keys() - allowed_policy_settings:

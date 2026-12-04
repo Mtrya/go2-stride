@@ -31,6 +31,7 @@ lin_vel = 2.0
 
 [policy]
 hidden_sizes = [256, 128, 64]
+initial_std = 0.8
 normalize_observations = true
 """
     )
@@ -44,6 +45,7 @@ normalize_observations = true
     policy, control = load_policy(checkpoint)
     assert control.observation_scales.command == (2.0, 2.0, 0.25)
     assert policy.config.hidden_sizes == (256, 128, 64)
+    assert policy.config.initial_std == 0.8
     assert policy.actor_normalizer.count.item() == 32
     assert policy.critic_normalizer.count.item() == 32
     assert replay([str(checkpoint)]) == 0

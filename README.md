@@ -90,6 +90,14 @@ Generate each terrain directory with `go2-mujoco-terrain`. Omit both directories
 
 The three axes can be used simultaneously. Moving the gamepad sticks takes precedence over keyboard driving while the sticks are off center. Choose another controller slot with `--gamepad 2`.
 
+To package an experimental reverse-action blend, use two stateless proprioceptive Go2 checkpoints with the same control settings. The resulting file contains both actors and can be opened directly by the evaluation command and the live viewer.
+
+```bash
+uv run --locked python -m go2_stride.mujoco.policy terrain.pt reverse.pt reverse-blend.pt
+uv run --locked go2-mujoco-eval reverse-blend.pt --trajectory-out replay.csv
+uv run --locked go2-mujoco-teleop reverse-blend.pt
+```
+
 ## Train on flat ground in Genesis
 
 Install the training extra and run the PPO baseline on a CUDA runtime such as Colab:

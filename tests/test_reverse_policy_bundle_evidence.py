@@ -1,0 +1,99 @@
+"""Capture the packaged candidate through the regular MuJoCo CLI."""
+
+import base64
+import json
+import os
+import subprocess
+import sys
+import tarfile
+from dataclasses import asdict
+from hashlib import sha256
+from pathlib import Path
+
+from go2_stride.mujoco.eval import CommandSegment
+
+FIXTURE = Path(__file__).with_name("reverse_policy_bundle_fixture")
+DIGESTS = {
+    "terrain.pt": "4f39d23f6623d0320534d8b25d4922759574e59b0a6a74246a0df398fb5e0412",
+    "reverse.pt": "7b12c87a471d511b3bdc0a388d254ae54aba779e9d5e5c5be78e13de1e54f592",
+}
+
+
+def test_reverse_policy_bundle_evidence(tmp_path, capsys):
+    for name, digest in DIGESTS.items():
+        actual = sha256((FIXTURE / name).read_bytes()).hexdigest()
+        assert actual == digest, f"{name}: expected SHA-256 {digest}, got {actual}"
+    output = tmp_path / "terrain-reverse-bundle"
+    output.mkdir()
+    checkpoint = output / "reverse-blend.pt"
+    with capsys.disabled():
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "go2_stride.mujoco.policy",
+                str(FIXTURE / "terrain.pt"),
+                str(FIXTURE / "reverse.pt"),
+                str(checkpoint),
+            ],
+            check=True,
+        )
+        terrain_command = [
+            sys.executable,
+            "tools/eval_terrain_candidate.py",
+            str(checkpoint),
+            str(output / "terrain"),
+            "--videos",
+            "obstacles-55mm",
+        ]
+        render = os.environ | {"MUJOCO_GL": "egl", "LIBGL_ALWAYS_SOFTWARE": "1"}
+        subprocess.run(terrain_command, check=True, timeout=260, env=render)
+        stop = CommandSegment(1.0, 0, 0, 0)
+        reverse = CommandSegment(6.0, -0.50, 0, 0)
+        routes = {
+            "backward": (stop, reverse, stop),
+            "backward-lower": (stop, CommandSegment(6.0, -0.30, 0, 0), stop),
+            "backward-after-forward": (stop, CommandSegment(6.0, 0.50, 0, 0), stop, reverse, stop),
+        }
+        movement = output / "extra"
+        movement.mkdir()
+        for name, schedule in routes.items():
+            script = movement / f"{name}-schedule.json"
+            script.write_text(json.dumps([asdict(phase) for phase in schedule], indent=2) + "\n")
+            command = [
+                sys.executable,
+                "-m",
+                "go2_stride.mujoco.eval",
+                str(checkpoint),
+                "--schedule",
+                str(script),
+                "--metrics-out",
+                str(movement / f"{name}.json"),
+                "--trajectory-out",
+                str(movement / f"{name}.csv"),
+                "--foot-trajectory-out",
+                str(movement / f"{name}-feet.csv"),
+            ]
+            if name == "backward":
+                command += ["--video-out", str(movement / "backward.mp4")]
+            subprocess.run(command, check=True, timeout=100, env=render)
+            print(f"GO2_TERRAIN_REVERSE_BUNDLE evaluated {name}", flush=True)
+        cutoff = output / "terrain" / "summary.json"
+        status = json.loads(cutoff.read_text())
+        assert status["split"] == "development" and status["seed"] == 103
+        assert status["passed"] == status["total"] == 10
+        marker = sha256(checkpoint.read_bytes()).hexdigest()
+        (output / "sha256.txt").write_text(f"{marker}  reverse-blend.pt\n")
+        artifact = tmp_path / "terrain-reverse-bundle.tar.gz"
+        with tarfile.open(artifact, "w:gz") as archive:
+            archive.add(
+                output,
+                arcname=output.name,
+                filter=lambda info: (
+                    None if info.isdir() and Path(info.name).name == "assets" else info
+                ),
+            )
+        payload = base64.b64encode(artifact.read_bytes()).decode()
+        for offset in range(0, len(payload), 8192):
+            print(f"GO2_HISTORY_CHUNK {offset} {payload[offset : offset + 8192]}")
+        print(f"GO2_HISTORY_COMPLETE {len(payload)}")

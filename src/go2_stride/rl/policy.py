@@ -316,28 +316,32 @@ def squashed_entropy(distribution: Normal) -> torch.Tensor:
     return (distribution.entropy() + log_jacobian).sum(dim=-1)
 
 
-def save_policy(path: str | Path, policy: ActorCritic, control: ControlConfig) -> None:
-    """Write weights and the settings needed to reconstruct deployment behavior."""
+def policy_checkpoint(policy: ActorCritic, control: ControlConfig) -> dict:
+    return {
+        "policy_config": asdict(policy.config),
+        "control_config": asdict(control),
+        "joint_names": control.joint_names,
+        "command_limits": COMMAND_LIMITS,
+        "state_dict": policy.state_dict(),
+    }
+
+
+def write_checkpoint(path: str | Path, payload: dict) -> None:
     path = Path(path)
     with NamedTemporaryFile(dir=path.parent, delete_on_close=False) as temporary:
-        torch.save(
-            {
-                "policy_config": asdict(policy.config),
-                "control_config": asdict(control),
-                "joint_names": control.joint_names,
-                "command_limits": COMMAND_LIMITS,
-                "state_dict": policy.state_dict(),
-            },
-            temporary,
-        )
+        torch.save(payload, temporary)
         temporary.close()
         Path(temporary.name).replace(path)
 
 
-def load_policy(
-    path: str | Path, device: str | torch.device = "cpu"
+def save_policy(path: str | Path, policy: ActorCritic, control: ControlConfig) -> None:
+    """Write weights and the settings needed to reconstruct deployment behavior."""
+    write_checkpoint(path, policy_checkpoint(policy, control))
+
+
+def policy_from_checkpoint(
+    payload: dict, device: str | torch.device = "cpu"
 ) -> tuple[ActorCritic, ControlConfig]:
-    payload = torch.load(path, map_location=device, weights_only=True)
     if payload["joint_names"] != ControlConfig.joint_names:
         raise ValueError("Policy checkpoint uses a different Go2 joint order")
     if payload["command_limits"] != COMMAND_LIMITS:
@@ -345,3 +349,12 @@ def load_policy(
     policy = ActorCritic(PolicyConfig(**payload["policy_config"])).to(device)
     policy.load_state_dict(payload["state_dict"])
     return policy.eval(), ControlConfig(**payload["control_config"])
+
+
+def load_policy(
+    path: str | Path, device: str | torch.device = "cpu"
+) -> tuple[ActorCritic, ControlConfig]:
+    payload = torch.load(path, map_location=device, weights_only=True)
+    if "mujoco_policy_format" in payload:
+        raise ValueError("A MuJoCo policy bundle cannot initialize a Genesis actor-critic")
+    return policy_from_checkpoint(payload, device)

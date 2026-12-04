@@ -155,3 +155,69 @@ uv run --locked python "$run/reproduction/analyze.py" "$run/rerun/evaluation" "$
 ```
 
 本轮复现了已发布固定权重的低台阶差异、滑窗拖足及 GRU 侧位移更小但持续恢复更慢的取舍，支持保留原探索候选判断。它增加的是独立运行环境的证据，仍只有一个训练种子；未检验第二个种子，也没有重验变速、停步、三轴输入或最终预留地形。因此主策略的结构选择仍需在具备这些控制能力的配方上验证，主交付继续由 #26／#27 跟进。
+
+## 第二训练种子：同配方复核台阶与抗扰差异
+
+[Issue #158](https://github.com/Mtrya/go2-stride/issues/158) 回答 [Issue #132](https://github.com/Mtrya/go2-stride/issues/132) 与 [探索 #9](https://github.com/Mtrya/go2-stride/issues/9) 明确留下的开放问题：[#28 的 GPU 对照](https://github.com/Mtrya/go2-stride/releases/tag/streaming-actor-gpu-comparison) 与 #132 的独立复跑都只包含训练种子 1，#132 复现的是同一份权重在另一环境下的行为，并未检验初始化是否改变结论。#9 要求在主策略按同配方选结构前，先用另一个种子复核台阶差异。本轮把训练种子换成 2，其余设置全部固定。
+
+### 问题与判据
+
+只把 `--seed 1` 改为 `--seed 2`，用同一评估脚本逐项判定（见 #158）：
+
+1. qualification 是否仍为无状态 MLP 4/4、8 帧滑窗 0/4（持续拖足）、GRU 4/4；
+2. **主要判据**：GRU 是否仍在 12／25 mm 台阶上比 MLP 多通过（路线完成、摔倒、完成步数）；
+3. ±25 N 横向推力下，GRU 的整段横向位移差峰值是否仍小于 MLP，而恢复时间是否仍不总优于 MLP；
+4. 三臂单步延迟的顺序是否保持（同一 CPU、同一控制周期）；
+5. 固定 +0.5 m/s 配方下的行走质量（速度 RMSE、摔倒）是否因种子出现实质变化。
+
+判据 2 决定「保留 GRU 作过低台阶探索候选」这一判断是否仍被支持。结论限定在单一固定前进指令配方、单一新增种子，不推断到全向主策略或主交付验收。
+
+### 运行配置
+
+- 源码固定为 [`9073414`](https://github.com/Mtrya/go2-stride/commit/90734140940acb61511d03b180e169c5a6e6c951)（`streaming-actor-gpu-comparison` 发布包的 `reproduction.tar.gz`），沿用 `forward.toml`、`evaluate.py`、`verify-results.py`、`report.py`、`schedules/` 与生成场景。不改配方、门槛、网络结构或评估判据，也不改仓库内 skill。
+- 训练环境：Windows 11、RTX 5060 Ti 8 GB、CUDA 13.2 / sm_120、Genesis 1.5.0、PyTorch `2.15.0+cu132`（[#140](https://github.com/Mtrya/go2-stride/issues/140) 留下的 `cuda-torch` 覆盖层）、MuJoCo 4.1.0。基线 seed 1 在 Colab Tesla T4 上完成；两者是同一 CUDA 运行时但不同 GPU，这是记录到的唯一环境差异，评估侧统一用项目 CPU torch、单线程。
+- 三臂各 1,024 环境 × 24 步 × 200 次更新 = 4,915,200 条转移，固定 +0.5 m/s 前进指令：
+
+```bash
+for spec in none:0 window:8 gru:56; do
+  mode="${spec%:*}"; size="${spec#*:}"
+  python -m go2_stride.genesis.train --device cuda --seed 2 \
+    --num-envs 1024 --rollout-steps 24 --config forward.toml \
+    --actor-history "$mode" --history-size "$size" \
+    --iterations 200 --output "training/$mode"
+done
+```
+
+- 每臂另做两次独立冒烟更新，`verify-results.py` 从 `training.jsonl`、`config.json`、足端 CSV 和速度 CSV 复算配置一致性、转移计数、原始轨迹 RMSE 与计时样本数；`report.py` 复算步态接触与分段速度读数。
+- seed 1／seed 2 的逐项对照由 `compare_streaming_seeds.py` 只读两份 `evaluation/summary.json` 生成 `seed-comparison.json`，`verdict_seed2.py` 再按上述五条判据输出「复现／不重现」的显式判定；两者不重跑训练或仿真。全部权重、日志、评估产物、对照 JSON 与脚本见本轮发布包，其 `manifest.json` 记录 SHA-256 与实际命令。
+
+### 结果
+
+三臂训练都完成 200 次更新、各做两次独立冒烟更新，`evaluate.py`、`verify-results.py`、`report.py` 与两份对照脚本全部跑完。`verify-results.py` 从 `training.jsonl`、`config.json` 和原始 CSV 复算配置一致性、转移计数、采样指令、足端帧数与三个轴的速度 RMSE，输出 `Matched configurations, sampled commands, rollout counts, and raw-trace RMSE verified`。seed 1／seed 2 的判定由 `compare_streaming_seeds.py` 只读两份 `evaluation/summary.json` 抽取字段、`verdict_seed2.py` 按五条判据给出显式结论，两者都不重跑训练或仿真。
+
+本轮 post 流程曾两次失效：第一次两个并发流程互相移走对方的评估输出目录，使 `evaluate.py` 读 `gru/qualification.json` 报 `FileNotFoundError`；第二次脚本在后台运行期间被并发写入，bash 读到未闭合引号（`unexpected EOF`）。两次污染产物都整体归档、未进入结论。最终在独占工作目录用互斥锁干净重跑一次，`POST_EXIT=0`，下表数据全部来自该次运行。
+
+| 判据 | seed 1 | seed 2 | 判定 |
+| --- | --- | --- | --- |
+| qualification 合格检查点（共 4） | MLP 4／滑窗 0／GRU 4 | MLP 3／滑窗 1／GRU 4 | 4／0／4 未严格复现 |
+| **GRU 相对 MLP 多通过的 12／25 mm 台阶条数** | **2** | **0** | **主要判据：优势不复现** |
+| ±25 N 下 GRU 峰值侧移小于 MLP | 是，0.049／0.046 vs 0.076／0.067 m | 是，0.055／0.039 vs 0.070／0.210 m | 复现 |
+| GRU 恢复时间不总优于 MLP | 是，0.08／0.14 vs 0.06／0.06 s | 否，0.10／0.08 vs 0.22／0.34 s | 不复现 |
+| 单步延迟顺序 none < window < gru | 49.9／73.1／87.4 µs | 64.8／84.5／99.8 µs | 顺序保持；CPU 主机不同，绝对值不可直接比 |
+| 固定前进行走质量 | 三臂跑满、无摔倒 | 三臂跑满 500 步、无摔倒 | 无实质变化 |
+
+**台阶**：seed 2 的 12 mm 台阶上 MLP 与 GRU 都跑满 8 s 并四足越过末级踏面（MLP 4.08 s、GRU 4.06 s）；25 mm 台阶上 MLP 停在 x≈0.89 m、GRU 在 1.80 s 摔倒，两者都未通过。seed 1 里 GRU 多通过的两条台阶，seed 2 一条变成共同通过、一条变成共同失败，且失败方式由「停在台阶上」变为摔倒。其余开发地形：8° 坡与 12 mm 障碍两臂都通过；45 mm 台阶两臂都未通过（GRU 在 1.78 s 摔倒）；30 mm 障碍 MLP 在 2.66 s 摔倒，GRU 跑满 8 s 但未到路线终点（x≈2.19 m）。
+
+**步态**：seed 2 的滑窗在第 150／200 次仍是左后足零次完整摆动、接触期足端水平滑速中位数约 0.50 m/s；但第 100 次四足各有至少两次摆动而通过判据。MLP 第 100 次也出现单足拖足（左后足仅 1 次完整摆动、滑速 0.31 m/s），这是 seed 2 新增的检查点失败。GRU 四个检查点全部合格。可见「4／0／4」不是稳定的种子无关结论，拖足在滑窗末段仍可复现。
+
+**抗扰与行走**：四组 ±25 N 回放都在施力前 150 帧与各自无扰轨迹的横向速度差为零、全程无摔倒。GRU 的整段横向位移差峰值仍更小，但 seed 2 的 MLP 恢复时间明显变长（0.22／0.34 s），使「GRU 恢复更慢」的取舍方向反转。固定 +0.5 m/s 的 default 回放三臂前向 RMSE 为 0.286（MLP）／0.313（滑窗）／0.294（GRU）m/s，与 seed 1 的 0.301／0.306／0.304 同量级；变速与停走序列同样跑满且无摔倒，单速配方下三组仍不响应停车。
+
+### 结论
+
+#9 与 #132 要求的「先用另一个训练种子复核台阶差异」得到的是**负结果**：seed 1 的 GRU 低台阶优势依赖训练种子，seed 2 里 GRU 相对 MLP 的额外通过条数由 2 降为 0，25 mm 台阶还出现 GRU 摔倒。因此「保留 GRU 作过低台阶的探索候选」只能作为单种子观察，不能作为更换主策略 Actor 结构的依据；抗扰峰值侧移更小这一项虽复现，恢复时间的取舍方向却反转，同样不支持把 GRU 判为整体更优。延迟顺序保持，但两次测量在不同 CPU 主机上完成，只有相对顺序可比较。
+
+本结论限定在单一固定 +0.5 m/s 前进指令配方、单一新增训练种子、同一套开发地形与评分门槛。它不否定 #28／#132 在原权重上的观测，也不推断到全向主策略或主交付验收。后续若要按 #9 的意图选结构，应在具备变速、停步与三轴指令能力的配方上用多个训练种子重新比较，并同时复核足端拖足与摔倒方式；主交付继续由 [#26](https://github.com/Mtrya/go2-stride/issues/26)／[#27](https://github.com/Mtrya/go2-stride/issues/27) 跟进。 [探索 #9](https://github.com/Mtrya/go2-stride/issues/9) · [Issue #158](https://github.com/Mtrya/go2-stride/issues/158) · [本轮发布](https://github.com/Mtrya/go2-stride/releases/tag/streaming-actor-second-seed)
+
+### 复跑与产物
+
+[`streaming-actor-second-seed`](https://github.com/Mtrya/go2-stride/releases/tag/streaming-actor-second-seed) 的 `results.tar.gz` 含三臂权重、`config.json`、`training.jsonl`、训练与评估日志、`evaluation/` 全量 CSV／JSON、smoke 产物、`verify.log`、`report.txt`、`verdict.txt`、`seed-comparison.json`、seed 1 评估摘要、复跑脚本与 `manifest.json`（216 个文件的 SHA-256 与实际命令）。`evaluation/scenes/*/assets/*.obj` 是 `evaluate.py` 通过 `generate_terrain` 可再生的地形网格，为避免体积未打包；从发布包取 `reproduction/` 中的脚本、`schedules/` 与 `forward.toml`，按上文运行配置段的命令即可复跑。

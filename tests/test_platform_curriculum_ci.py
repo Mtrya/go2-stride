@@ -15,6 +15,7 @@ def test_optional_genesis_terrain_regressions():
             "-q",
             "tests/test_genesis_terrain.py",
             "tests/test_genesis_training.py",
+            "tests/test_genesis_transitions.py",
         ],
         check=True,
         timeout=480,

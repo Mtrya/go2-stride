@@ -18,6 +18,24 @@ DIGESTS = {
     "reverse.pt": "7b12c87a471d511b3bdc0a388d254ae54aba779e9d5e5c5be78e13de1e54f592",
 }
 
+RENDER_REPLAY = """
+from go2_stride.mujoco import eval as replay
+
+class PreviewVideo(replay.FollowVideo):
+    def __init__(self, path, model, frame_period_s):
+        super().__init__(path, model, 2 * frame_period_s)
+        self.width, self.height = 640, 360
+        self.frame = 0
+
+    def write(self, data, base_pos_m):
+        if self.frame % 2 == 0:
+            super().write(data, base_pos_m)
+        self.frame += 1
+
+replay.FollowVideo = PreviewVideo
+raise SystemExit(replay.main())
+"""
+
 
 def test_reverse_policy_bundle_evidence(tmp_path, capsys):
     for name, digest in DIGESTS.items():
@@ -27,6 +45,7 @@ def test_reverse_policy_bundle_evidence(tmp_path, capsys):
     output.mkdir()
     checkpoint = output / "reverse-blend.pt"
     with capsys.disabled():
+        limits = os.environ | {"OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
         subprocess.run(
             [
                 sys.executable,
@@ -37,17 +56,16 @@ def test_reverse_policy_bundle_evidence(tmp_path, capsys):
                 str(checkpoint),
             ],
             check=True,
+            env=limits,
         )
         terrain_command = [
             sys.executable,
             "tools/eval_terrain_candidate.py",
             str(checkpoint),
             str(output / "terrain"),
-            "--videos",
-            "obstacles-55mm",
         ]
-        render = os.environ | {"MUJOCO_GL": "egl", "LIBGL_ALWAYS_SOFTWARE": "1"}
-        subprocess.run(terrain_command, check=True, timeout=260, env=render)
+        subprocess.run(terrain_command, check=True, timeout=120, env=limits)
+        print("GO2_TERRAIN_REVERSE_BUNDLE evaluated development terrains", flush=True)
         stop = CommandSegment(1.0, 0, 0, 0)
         reverse = CommandSegment(6.0, -0.50, 0, 0)
         routes = {
@@ -74,14 +92,34 @@ def test_reverse_policy_bundle_evidence(tmp_path, capsys):
                 "--foot-trajectory-out",
                 str(movement / f"{name}-feet.csv"),
             ]
-            if name == "backward":
-                command += ["--video-out", str(movement / "backward.mp4")]
-            subprocess.run(command, check=True, timeout=100, env=render)
+            subprocess.run(command, check=True, timeout=60, env=limits)
             print(f"GO2_TERRAIN_REVERSE_BUNDLE evaluated {name}", flush=True)
         cutoff = output / "terrain" / "summary.json"
         status = json.loads(cutoff.read_text())
         assert status["split"] == "development" and status["seed"] == 103
         assert status["passed"] == status["total"] == 10
+        render = limits | {"MUJOCO_GL": "egl", "LIBGL_ALWAYS_SOFTWARE": "1", "LP_NUM_THREADS": "2"}
+        for name, options in (
+            ("obstacles-55mm", ["--terrain-dir", str(output / "terrain/scenes/obstacles-55mm")]),
+            ("backward", ["--schedule", str(movement / "backward-schedule.json")]),
+        ):
+            video = output / f"{name}.mp4"
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    RENDER_REPLAY,
+                    str(checkpoint),
+                    *options,
+                    "--video-out",
+                    str(video),
+                ],
+                check=True,
+                timeout=240,
+                env=render,
+            )
+            assert video.stat().st_size > 0
+            print(f"GO2_TERRAIN_REVERSE_BUNDLE rendered {name}", flush=True)
         marker = sha256(checkpoint.read_bytes()).hexdigest()
         (output / "sha256.txt").write_text(f"{marker}  reverse-blend.pt\n")
         artifact = tmp_path / "terrain-reverse-bundle.tar.gz"

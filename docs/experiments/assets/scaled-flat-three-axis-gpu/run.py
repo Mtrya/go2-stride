@@ -50,8 +50,17 @@ EXPECTED_TRAINING = {
 }
 
 
-def sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def sha256(path: Path, *, text: bool = False) -> str:
+    """Hash bytes, optionally normalising CRLF line endings first.
+
+    Windows checkouts with core.autocrlf may turn the published LF recipe into
+    CRLF; the recipe hash must still match the #159 published file. Binary
+    checkpoints must never be normalised.
+    """
+    data = path.read_bytes()
+    if text:
+        data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha256(data).hexdigest()
 
 
 def git(repo: Path, *args: str) -> str:
@@ -97,7 +106,7 @@ def main() -> int:
     status = git(repo, "status", "--porcelain")
     if commit != SOURCE or status:
         raise RuntimeError(f"Unexpected training source {commit}, status={status!r}")
-    if sha256(recipe) != RECIPE_SHA256:
+    if sha256(recipe, text=True) != RECIPE_SHA256:
         raise RuntimeError("Recipe differs from the #159 published config")
     if sha256(reference) != REFERENCE_SHA256:
         raise RuntimeError("Reference checkpoint differs from #152 policy-0030.pt")
@@ -113,11 +122,12 @@ def main() -> int:
         "source_commit": commit,
         "source_status": status,
         "recipe": str(recipe),
-        "recipe_sha256": sha256(recipe),
+        "recipe_sha256_lf_normalised": sha256(recipe, text=True),
+        "recipe_bytes_sha256": sha256(recipe),
         "reference": str(reference),
         "reference_sha256": sha256(reference),
-        "launcher_sha256": sha256(launcher_path),
-        "run_py_sha256": sha256(Path(__file__)),
+        "launcher_sha256": sha256(launcher_path, text=True),
+        "run_py_sha256": sha256(Path(__file__), text=True),
         "expected_training": EXPECTED_TRAINING,
         "python": sys.version.split()[0],
         "torch": torch.__version__,

@@ -38,6 +38,8 @@ python docs/experiments/assets/scaled-flat-three-axis-gpu/audit.py /path/to/new-
 
 `run.py` 依次核对源码提交/干净状态、配方与参考权重哈希、`torch.cuda.is_available()`、配置里的训练预算，然后复跑四向参考、训练、对每个检查点做十路线评分；末权重可带 `--video` 导出 `restart.mp4`。`audit.py` 不复用评分器，从速度 CSV 的命令列重新切段、从足端 CSV 重算摆动，再与 `summary.json` 逐字段对照。
 
+**行尾注意**：#159 发布的配方是 LF，Windows 上 `core.autocrlf=true` 的 checkout 会把它变成 CRLF。`run.py` 对文本哈希做 CRLF→LF 归一化后再与 `RECIPE_SHA256` 比对，`provenance.json` 同时记录归一化值和原始字节值；二进制权重哈希不做归一化。Release 包里的文件保持 LF，与 `manifest.json` 的原始字节哈希一致。
+
 ## 结果
 
 训练退出 0，训练循环 251.17 s，300 行日志的全部数值字段有限，末次 `tracking_rmse = [0.0886, 0.0718, 0.2714]`，`command_step_counts` 覆盖八类指令（combined 8,461、backward 2,810、left 2,663、right 2,549、forward 2,318、turn_left 2,056、turn_right 1,997、stop 1,722），累计 7,372,800 转移。三个检查点全部写出，30 条十路线回放全部完成、无摔倒、数值有限。

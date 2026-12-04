@@ -9,13 +9,19 @@ from go2_stride.mujoco.eval import CommandSegment, evaluate_checkpoint_in_mujoco
 from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
 from go2_stride.mujoco.sim import Go2MuJoCoSim
 from go2_stride.mujoco.terrain import KINDS, generate_terrain
+from go2_stride.perception import scale_height_contrast
 from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
 
 
-def test_forward_height_checkpoint_uses_the_same_observations_in_evaluation(tmp_path) -> None:
+@pytest.mark.parametrize("scale", (1.0, 4.0))
+def test_forward_height_checkpoint_uses_the_same_observations_in_evaluation(
+    tmp_path, scale
+) -> None:
     offsets = ((0.25, 0.0), (0.43, 0.0), (0.68, 0.0))
     config = PolicyConfig(
-        actor_obs_size=OBSERVATION_SIZE + len(offsets), forward_height_probes_m=offsets
+        actor_obs_size=OBSERVATION_SIZE + len(offsets),
+        forward_height_probes_m=offsets,
+        forward_height_contrast_scale=scale,
     )
     control = ControlConfig()
     scene = generate_terrain(tmp_path / "stairs", "stairs")
@@ -28,6 +34,7 @@ def test_forward_height_checkpoint_uses_the_same_observations_in_evaluation(tmp_
     save_policy(checkpoint, ActorCritic(config), control)
     loaded, _ = load_policy(checkpoint)
     assert loaded.config.forward_height_probes_m == offsets
+    assert loaded.config.forward_height_contrast_scale == scale
     summary, _ = evaluate_checkpoint_in_mujoco(
         checkpoint,
         schedule=(CommandSegment(0.08, 0.15, 0.0, 0.0),),
@@ -36,7 +43,10 @@ def test_forward_height_checkpoint_uses_the_same_observations_in_evaluation(tmp_
     assert summary.finite and summary.completed_steps == 4
 
 
-def test_genesis_and_mujoco_agree_on_forward_probes_at_the_same_rolled_pose(tmp_path) -> None:
+@pytest.mark.parametrize("scale", (1.0, 4.0))
+def test_genesis_and_mujoco_agree_on_forward_probes_at_the_same_rolled_pose(
+    tmp_path, scale
+) -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
     from go2_stride.genesis.terrain import TerrainCurriculumConfig
@@ -55,6 +65,7 @@ def test_genesis_and_mujoco_agree_on_forward_probes_at_the_same_rolled_pose(tmp_
             VelocityTrackingConfig(),
             TerrainCurriculumConfig(),
             forward_height_probes_m=offsets,
+            forward_height_contrast_scale=scale,
         )
         terrain = environment.terrain
         qpos = environment.robot.get_qpos().clone()
@@ -76,8 +87,11 @@ def test_genesis_and_mujoco_agree_on_forward_probes_at_the_same_rolled_pose(tmp_
             sim = Go2MuJoCoSim(scene)
             pose = sim.reset_to_standing(base_pos_m=local_position, base_quat_wxyz=quat)
             values = MuJoCoHeightSensor(sim, offsets).measure(pose)
+            encoded = scale_height_contrast(values, scale)
             genesis_values = actor_obs[KINDS.index(kind), OBSERVATION_SIZE:].numpy()
-            np.testing.assert_allclose(values, genesis_values, atol=2e-6)
+            np.testing.assert_allclose(encoded, genesis_values, atol=2e-6)
+            np.testing.assert_allclose(encoded.mean(), values.mean(), atol=1e-9)
+            np.testing.assert_allclose(np.ptp(encoded), scale * np.ptp(values), atol=1e-9)
             if kind == "stairs":
                 assert values.min() < values.max()
     finally:

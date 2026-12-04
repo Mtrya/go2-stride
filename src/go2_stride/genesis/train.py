@@ -121,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         "actor_history",
         "history_size",
         "forward_height_probes_m",
+        "forward_height_contrast_scale",
         "hidden_sizes",
         "initial_std",
         "normalize_observations",
@@ -197,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
             terrain,
             training.seed,
             forward_height_probes_m=policy_config.forward_height_probes_m,
+            forward_height_contrast_scale=policy_config.forward_height_contrast_scale,
         )
         if initial_policy is not None and initial_policy.config == policy_config:
             policy = initial_policy.to(env.device)

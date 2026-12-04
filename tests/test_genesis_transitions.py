@@ -50,6 +50,7 @@ def _batch_task(*, terrain: bool):
     task.torque_limit = torch.ones(12)
     task._stair_indices = None
     task._forward_probes = torch.tensor([[0.25, 0.0]]) if terrain else None
+    task._forward_height_contrast_scale = 1.0
     task.base_qpos_xyz = (0, 1, 2)
     task.initial_qpos = torch.tensor(
         [0.0, 0.0, 0.27, 1.0, 0.0, 0.0, 0.0, *task.control.nominal_joint_pos_rad]

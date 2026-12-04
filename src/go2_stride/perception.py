@@ -3,6 +3,18 @@
 import torch
 
 
+def scale_height_contrast(heights, scale: float):
+    """Scale differences between probes while retaining their common height."""
+    if scale == 1.0:
+        return heights
+    reference = (
+        heights.mean(-1, True)
+        if isinstance(heights, torch.Tensor)
+        else heights.mean(axis=-1, keepdims=True)
+    )
+    return reference + (heights - reference) * scale
+
+
 def heading_probe_positions_xy(
     base_pos_m: torch.Tensor, quat_wxyz: torch.Tensor, offsets_xy_m: torch.Tensor
 ) -> torch.Tensor:

@@ -27,6 +27,7 @@ class PolicyConfig:
     forward_height_probes_m: tuple[tuple[float, float], ...] = ()
     window_hidden_sizes: tuple[int, ...] = (52, 96)
     normalize_observations: bool = False
+    forward_height_contrast_scale: float = 1.0
 
     def __post_init__(self) -> None:
         if min(self.actor_obs_size, self.critic_obs_size, self.action_size) < 1:
@@ -40,6 +41,11 @@ class PolicyConfig:
         if not isfinite(self.initial_std) or self.initial_std <= 0:
             raise ValueError("initial_std must be finite and positive")
         probes = tuple(tuple(probe) for probe in self.forward_height_probes_m)
+        scale = self.forward_height_contrast_scale
+        if not isfinite(scale) or scale <= 0:
+            raise ValueError("Forward height contrast scale must be finite and positive")
+        if scale != 1.0 and len(probes) < 2:
+            raise ValueError("Forward height contrast requires at least two probes")
         if probes:
             if self.actor_obs_size != OBSERVATION_SIZE + len(probes):
                 raise ValueError("The actor input must have one height per forward probe")
@@ -164,6 +170,7 @@ def proprioceptive_window_config(config: PolicyConfig) -> PolicyConfig:
         actor_obs_size=config.actor_obs_size - num_probes,
         critic_obs_size=config.critic_obs_size - num_probes,
         forward_height_probes_m=(),
+        forward_height_contrast_scale=1.0,
     )
 
 

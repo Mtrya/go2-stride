@@ -1,0 +1,39 @@
+[training]
+num_envs = 1024
+iterations = 300
+rollout_steps = 24
+checkpoint_every = 20
+seed = 1
+
+[environment]
+lateral_stance_penalty = 0.3
+foot_slip = 0.5
+stop_linear_error_scale = 0.025
+command_hold_s = 2.0
+command_ranges = [[-0.5, 0.5], [-0.25, 0.25], [-0.60, 0.60]]
+command_min_abs_vx_m_s = 0.25
+command_min_abs_vy_m_s = 0.12
+mix_command_axes = true
+command_mode_weights = [21, 21, 16, 8, 34]
+tracking_linear = 2.0
+tracking_linear_error_scale = 0.12
+tracking_yaw = 0.4
+directional_progress = 0.7
+
+[control]
+action_scale_rad = 0.5
+
+[control.observation_scales]
+command = [2.0, 2.0, 0.25]
+ang_vel = 0.25
+dof_pos = 1.0
+dof_vel = 0.05
+lin_vel = 2.0
+
+[policy]
+hidden_sizes = [256, 128, 64]
+initial_std = 0.8
+
+[ppo]
+learning_rate = 0.00005
+max_learning_rate = 0.00005

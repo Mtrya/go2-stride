@@ -17,13 +17,13 @@ class PPOConfig:
     value_coef: float = 0.5
     entropy_coef: float = 0.01
     learning_rate: float = 3e-4
-    actor_learning_rate_multiplier: float = 1.0
     min_learning_rate: float = 1e-5
     max_learning_rate: float = 1e-3
     target_kl: float = 0.01
     max_grad_norm: float = 1.0
     epochs: int = 4
     minibatch_size: int = 256
+    actor_learning_rate_multiplier: float = 1.0
 
     def __post_init__(self) -> None:
         if self.epochs < 1 or self.minibatch_size < 1:

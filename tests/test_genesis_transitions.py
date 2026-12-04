@@ -174,6 +174,24 @@ def test_lateral_stance_cost_resets_when_support_or_lateral_command_ends():
     )
 
 
+def test_stop_yaw_scale_only_applies_when_all_command_axes_are_zero():
+    control = _batch_task(terrain=False)
+    trial = _batch_task(terrain=False)
+    control.config = replace(control.config, tracking_yaw=0.4, stop_linear_error_scale=0.025)
+    trial.config = replace(control.config, stop_yaw_error_scale=0.025)
+    for task in (control, trial):
+        task.commands[0].zero_()
+        task.commands[1] = torch.tensor([0.0, 0.0, 0.4])
+        task.commands[2] = torch.tensor([0.5, 0.0, 0.0])
+    yaw_error_sq = trial.state.base_omega[0, 2].square()
+    expected = 0.4 * (torch.exp(-yaw_error_sq / 0.025) - torch.exp(-yaw_error_sq / 0.25))
+    action = torch.zeros(4, 12)
+    baseline, penalized = control.step(action), trial.step(action)
+    delta = torch.zeros(4)
+    delta[0] = expected
+    torch.testing.assert_close(penalized.reward - baseline.reward, delta)
+
+
 def _final_critic(task, action):
     previous_action = task.previous_action
     task.previous_action = action

@@ -40,6 +40,7 @@ class VelocityTrackingConfig:
     tracking_linear_error_scale: float = 0.25
     stop_linear_error_scale: float | None = None
     tracking_yaw: float = 0.8
+    stop_yaw_error_scale: float | None = None
     directional_progress: float = 0.0
     upright: float = 0.7
     base_height: float = 3.0
@@ -58,9 +59,14 @@ class VelocityTrackingConfig:
     def __post_init__(self) -> None:
         if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
             raise ValueError("Linear tracking squared-error scale must be finite and positive")
-        stop_scale = self.stop_linear_error_scale
-        if stop_scale is not None and (not isfinite(stop_scale) or stop_scale <= 0):
-            raise ValueError("Stop linear tracking squared-error scale must be finite and positive")
+        for axis, stop_scale in (
+            ("linear", self.stop_linear_error_scale),
+            ("yaw", self.stop_yaw_error_scale),
+        ):
+            if stop_scale is not None and (not isfinite(stop_scale) or stop_scale <= 0):
+                raise ValueError(
+                    f"Stop {axis} tracking squared-error scale must be finite and positive"
+                )
         if not isfinite(self.stair_hind_clearance) or self.stair_hind_clearance < 0:
             raise ValueError("Stair hind-foot clearance weight must be finite and nonnegative")
         if not isfinite(self.foot_slip) or self.foot_slip < 0:
@@ -476,11 +482,15 @@ class Go2VelocityTracking:
         velocity = torch.cat((state.base_velocity[:, :2], state.base_omega[:, 2:3]), dim=-1)
         tracking_error_sq = (velocity - self.commands).square()
         linear_error_scale = config.tracking_linear_error_scale
-        if config.stop_linear_error_scale is not None:
+        yaw_error_scale = 0.25
+        if config.stop_linear_error_scale is not None or config.stop_yaw_error_scale is not None:
             stopping = (self.commands == 0).all(dim=-1)
+        if config.stop_linear_error_scale is not None:
             linear_error_scale = torch.where(
                 stopping, config.stop_linear_error_scale, linear_error_scale
             )
+        if config.stop_yaw_error_scale is not None:
+            yaw_error_scale = torch.where(stopping, config.stop_yaw_error_scale, yaw_error_scale)
         signed_velocity = velocity * self.commands.sign()
         progress = (torch.minimum(signed_velocity, self.commands.abs()) / self.command_limits).sum(
             dim=-1
@@ -500,7 +510,7 @@ class Go2VelocityTracking:
         reward = (
             config.tracking_linear
             * torch.exp(-tracking_error_sq[:, :2].sum(dim=-1) / linear_error_scale)
-            + config.tracking_yaw * torch.exp(-tracking_error_sq[:, 2] / 0.25)
+            + config.tracking_yaw * torch.exp(-tracking_error_sq[:, 2] / yaw_error_scale)
             + config.directional_progress * progress
             + config.foot_air_time * touchdown.sum(dim=-1) * moving
             + config.diagonal_contact * diagonal * straight

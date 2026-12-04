@@ -1,5 +1,6 @@
 import mujoco
 import numpy as np
+import pytest
 import torch
 
 from go2_stride.rl.policy import ActorCritic, PolicyConfig
@@ -76,6 +77,44 @@ def test_ppo_learns_continuous_velocity_control_in_mujoco() -> None:
             _train_rotor()
     finally:
         torch.set_num_threads(previous_threads)
+
+
+def test_actor_rate_stays_scaled_after_adaptive_update() -> None:
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(7)
+        task = RotorTracking(4)
+        task.reset(np.linspace(-0.8, 0.8, 4))
+        shape = PolicyConfig(actor_obs_size=2, critic_obs_size=3, action_size=1, hidden_sizes=(8,))
+        policy = ActorCritic(shape)
+        config = PPOConfig(actor_learning_rate_multiplier=0.25, target_kl=1.0, minibatch_size=16)
+        learner = PPO(policy, config)
+        rollout = RolloutBuffer(4, 4, shape)
+        done = torch.zeros(4, dtype=torch.bool)
+        for _ in range(4):
+            actor_obs, critic_obs = task.observe()
+            sample = learner.sample(actor_obs, critic_obs)
+            reward = 1 - torch.from_numpy(task.advance(sample.action)).float().square()
+            with torch.no_grad():
+                _, next_critic_obs = task.observe()
+                next_value = policy.value(next_critic_obs)
+            rollout.add(actor_obs, critic_obs, sample, reward, next_value, done, done)
+
+        metrics = learner.update(rollout)
+        rate_by_parameter = {
+            id(parameter): group["lr"]
+            for group in learner.optimizer.param_groups
+            for parameter in group["params"]
+        }
+        assert metrics["learning_rate"] == pytest.approx(config.learning_rate * 1.5)
+        assert rate_by_parameter[id(policy.log_std)] == metrics["learning_rate"]
+        assert all(
+            rate_by_parameter[id(p)] == metrics["learning_rate"] for p in policy.critic.parameters()
+        )
+        assert metrics["actor_learning_rate"] == pytest.approx(metrics["learning_rate"] * 0.25)
+        assert all(
+            rate_by_parameter[id(p)] == metrics["actor_learning_rate"]
+            for p in policy.actor.parameters()
+        )
 
 
 def _train_rotor() -> None:

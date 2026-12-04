@@ -22,6 +22,7 @@ class TerrainCurriculumConfig:
     crossing_pause_s: float = 0.0
     flat_envs_per_group: int = 1
     stair_exit_clearance_m: float = 0.0
+    stair_crossing_speed_m_s: float | None = None
     stair_platform_start_fraction: float = 0.0
 
     def __post_init__(self) -> None:
@@ -42,6 +43,12 @@ class TerrainCurriculumConfig:
                 )
         if not 0 < self.crossing_speed_m_s <= COMMAND_LIMITS[0]:
             raise ValueError("The crossing speed must be positive and within the forward limit")
+        if self.stair_crossing_speed_m_s is not None and not (
+            0 < self.stair_crossing_speed_m_s <= COMMAND_LIMITS[0]
+        ):
+            raise ValueError(
+                "The stair crossing speed must be positive and within the forward limit"
+            )
         if not isfinite(self.crossing_pause_s) or self.crossing_pause_s < 0:
             raise ValueError("The crossing pause must be finite and nonnegative")
         if type(self.flat_envs_per_group) is not int or self.flat_envs_per_group < 1:
@@ -71,7 +78,10 @@ class TerrainCurriculum:
             self.level[self.platform_indices] = self.num_levels - 1
         self.platform_start_xz = None
         self._platform_results = torch.zeros(2, dtype=torch.long, device=gs.device)
-        self.command = torch.tensor((config.crossing_speed_m_s, 0, 0), device=gs.device)
+        self.crossing_commands = torch.zeros((num_envs, 3), device=gs.device)
+        self.crossing_commands[:, 0] = config.crossing_speed_m_s
+        if config.stair_crossing_speed_m_s is not None:
+            self.crossing_commands[self.kind == stairs, 0] = config.stair_crossing_speed_m_s
         self._probes = torch.tensor(HEIGHT_PROBES_M, device=gs.device)
         self._origin_y = torch.zeros((len(KINDS), self.num_levels), device=gs.device)
         self._finish_x = torch.zeros_like(self._origin_y)

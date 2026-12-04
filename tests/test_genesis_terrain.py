@@ -1,4 +1,6 @@
 import json
+import tomllib
+from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -188,7 +190,8 @@ def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tm
         torch.testing.assert_close(env.commands[terrain.crossing], torch.zeros(3, 3))
         env.episode_steps.fill_(env.command_steps + env.crossing_pause_steps - 1)
         env.step(torch.zeros(len(KINDS), ACTION_SIZE))
-        torch.testing.assert_close(env.commands[terrain.crossing], terrain.command.expand(3, -1))
+        expected = torch.tensor((0.50, 0.0, 0.0)).expand(3, -1)
+        torch.testing.assert_close(env.commands[terrain.crossing], expected)
     finally:
         gs.destroy()
 
@@ -204,15 +207,20 @@ def test_command_modes_resample_on_flat_without_changing_crossing_commands() -> 
             12,
             ControlConfig(),
             VelocityTrackingConfig(mix_command_axes=True, command_mode_weights=(0, 1, 0, 1, 0)),
-            TerrainCurriculumConfig(flat_envs_per_group=3),
+            TerrainCurriculumConfig(flat_envs_per_group=3, stair_crossing_speed_m_s=0.34),
         )
         terrain = env.terrain
         assert terrain.kind.bincount().tolist() == [6, 2, 2, 2]
         commands = []
         resample = torch.ones(env.num_envs, dtype=torch.bool)
+        stairs = terrain.kind == KINDS.index("stairs")
+        other_crossings = terrain.crossing & ~stairs
+        expected_stairs = torch.tensor((0.34, 0.0, 0.0)).expand(2, -1)
+        expected_other = torch.tensor((0.50, 0.0, 0.0)).expand(4, -1)
         for _ in range(12):
             env._sample_commands(resample)
-            torch.testing.assert_close(env.commands[terrain.crossing], terrain.command.expand(6, 3))
+            torch.testing.assert_close(env.commands[stairs], expected_stairs)
+            torch.testing.assert_close(env.commands[other_crossings], expected_other)
             commands.append(env.commands[~terrain.crossing])
         flat = torch.cat(commands)
         assert flat[:, (0, 2)].count_nonzero() == 0
@@ -248,5 +256,35 @@ def test_longitudinal_command_floor_preserves_stop_and_both_signs() -> None:
         assert (vx_m_s == 0).any() and (motion > 0).any() and (motion < 0).any()
         assert (motion.abs() >= 0.3).all() and (motion.abs() <= 0.5).all()
         assert samples[:, 1:].count_nonzero() == 0
+    finally:
+        gs.destroy()
+
+
+def test_symmetric_flat_config_sends_four_signed_commands_and_stop() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+
+    config_path = Path(__file__).resolve().parents[1] / "configs/flat-ground-symmetric-ppo.toml"
+    settings = tomllib.loads(config_path.read_text())
+    gs.init(backend=gs.cpu, seed=7, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            12,
+            ControlConfig(**settings["control"]),
+            VelocityTrackingConfig(**settings["environment"]),
+        )
+        resample = torch.ones(env.num_envs, dtype=torch.bool)
+        received = set()
+        for _ in range(12):
+            env._sample_commands(resample)
+            actor_obs, _ = env.observations()
+            received.update(map(tuple, actor_obs[:, :3].tolist()))
+        assert received == {
+            (-0.5, 0.0, 0.0),
+            (0.5, 0.0, 0.0),
+            (0.0, -0.25, 0.0),
+            (0.0, 0.25, 0.0),
+            (0.0, 0.0, 0.0),
+        }
     finally:
         gs.destroy()

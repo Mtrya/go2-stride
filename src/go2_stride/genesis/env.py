@@ -30,6 +30,7 @@ class VelocityTrackingConfig:
     command_hold_s: float = 2.0
     command_ranges: tuple[tuple[float, float], ...] | None = None
     command_min_abs_vx_m_s: float = 0.0
+    command_min_abs_vy_m_s: float = 0.0
     mix_command_axes: bool = False
     command_mode_weights: tuple[int, int, int, int, int] = (1, 1, 1, 1, 6)
     command_anchor: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -74,17 +75,19 @@ class VelocityTrackingConfig:
                 if not -limit <= low <= high <= limit:
                     raise ValueError(f"Command range {(low, high)} must lie within ±{limit}")
 
-        minimum = self.command_min_abs_vx_m_s
-        if not 0 <= minimum <= COMMAND_LIMITS[0]:
-            raise ValueError("Minimum longitudinal command magnitude must be within its limit")
-        if minimum:
+        floors = (self.command_min_abs_vx_m_s, self.command_min_abs_vy_m_s)
+        for axis, (name, minimum) in enumerate(
+            zip(("longitudinal", "lateral"), floors, strict=True)
+        ):
+            if not 0 <= minimum <= COMMAND_LIMITS[axis]:
+                raise ValueError(f"Minimum {name} command magnitude must be within its limit")
+            if not minimum:
+                continue
             if self.command_ranges is None:
-                raise ValueError("A minimum longitudinal command needs an explicit symmetric range")
-            low, high = self.command_ranges[0]
+                raise ValueError(f"A minimum {name} command needs an explicit symmetric range")
+            low, high = self.command_ranges[axis]
             if low != -high or high < minimum:
-                raise ValueError(
-                    "The longitudinal command range must be symmetric and span the minimum"
-                )
+                raise ValueError(f"The {name} command range must be symmetric and span the minimum")
 
 
 @dataclass(frozen=True)
@@ -341,11 +344,12 @@ class Go2VelocityTracking:
             commands = (2 * unit - 1) * self.command_limits
         else:
             commands = torch.lerp(self.command_low, self.command_high, unit)
-            minimum = self.config.command_min_abs_vx_m_s
-            if minimum:
-                signed_unit = 2 * unit[:, 0] - 1
-                commands[:, 0] = signed_unit * (self.command_high[0] - minimum)
-                commands[:, 0] += minimum * signed_unit.sign()
+            floors = (self.config.command_min_abs_vx_m_s, self.config.command_min_abs_vy_m_s)
+            for axis, minimum in enumerate(floors):
+                if minimum:
+                    signed_unit = 2 * unit[:, axis] - 1
+                    commands[:, axis] = signed_unit * (self.command_high[axis] - minimum)
+                    commands[:, axis] += torch.where(signed_unit < 0, -minimum, minimum)
         if self.config.command_ranges is None or self.config.mix_command_axes:
             # Modes are forward-only, lateral-only, yaw-only, stop, and combined.
             draw = torch.randint(self._command_mode_total, (self.num_envs, 1), device=self.device)
@@ -358,7 +362,7 @@ class Go2VelocityTracking:
                 anchor_sample < self.config.command_anchor_fraction, self.command_anchor, commands
             )
         if self.terrain is not None:
-            crossing_command = self.terrain.command
+            crossing_command = self.terrain.crossing_commands
             if self.crossing_pause_steps:
                 paused = (self.episode_steps >= self.command_steps) & (
                     self.episode_steps < self.command_steps + self.crossing_pause_steps

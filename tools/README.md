@@ -27,6 +27,25 @@ uv run --locked python tools/compare_pre_contact.py \
 
 The tool checks that times and commands agree through the control interval containing the first obstacle contact. The output gives each foot's world coordinates in both runs and the obstacle-minus-control difference at samples strictly before contact. If contact happened before the first foot sample, the CSV contains only its header. A run with no recorded obstacle contact reports a diagnostic. Matched initial states and evaluation settings are part of the experiment setup.
 
+## Replay the six flat routes with a video for each
+
+`tools/review_flat_gait.py` re-runs the gated flat-PPO six-route replay from a
+checkpoint and exports one side-view MP4 per route (the training launcher only
+exports `restart`). It uses the same schedules and segment scorer as
+`run_scaled_flat_ppo.py`, so its `summary.json` is directly comparable with a
+published experiment. Pass `--published-summary` to write `comparison.json`
+with per-route verdicts and the largest numeric deviations.
+
+```bash
+uv run --locked python tools/review_flat_gait.py \
+    --checkpoint /path/policy-0030.pt --output /tmp/go2-gait-review \
+    --published-summary /path/replay/slip-05-policy-0030/summary.json
+```
+
+The script needs FFmpeg for video encoding (and an OpenGL context). See
+[the independent gait review](../docs/experiments/scaled-flat-gait-review.md)
+for the frame-by-frame judgement and the accompanying foot-contact analysis.
+
 ## Preflight an `--init-policy` continuation
 
 `go2-genesis-train` rejects `--init-policy` unless the checkpoint's control and

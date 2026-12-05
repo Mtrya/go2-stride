@@ -66,6 +66,32 @@ done
 
 开场及前进偏航在训练模拟器已出现，固定站姿目标在两端都几乎无偏航。纯右转指令在 1.00 s 接入，下一采样时刻两端偏航速度均达到约 −0.57 rad/s。到 3.00 s，Genesis 仍为 −0.477 rad/s，MuJoCo 已降至 −0.030 rad/s。后续诊断可对齐接令后两秒的关节目标和触地状态，检查持续转动从何处开始丢失。各窗口中位数均由配对原始轨迹复算。 [双端复核结果](https://github.com/Mtrya/go2-stride/issues/275#issuecomment-7436930534)
 
+### 同布局的 55 mm 障碍双模拟器复跑
+
+[#279](https://github.com/Mtrya/go2-stride/issues/279) 在同一开发障碍布局（种子 103）比较第 900 次与第 1,000 次权重。基于 [a76d8b2](https://github.com/Mtrya/go2-stride/commit/a76d8b21455ad483f220328d7bbb1d22224b04f5)，在 Colab CPU 用 Python 3.13.18、Genesis 1.5.0 和 MuJoCo 4.1.0。两端核对障碍位置和尺寸、2.25 m 终点和 ±0.35 m 侧界，固定名义足端摩擦、初姿和 20 ms 控制步，用确定性推理。Genesis 沿用训练建场和关节 PD，回放保留课程过线或出界后的物理轨迹。两套指令分别是原常规序列和 0.50 m/s 前进、在 2.00–3.00 s 暂停的训练式序列。均使用 10.62 s 时窗。用清障和出侧界的先后顺序比较长回放。 [Dao 与 Fern 的配对状态比较](https://arxiv.org/html/2604.11090#S3)
+
+把[配对脚本与轨迹](https://github.com/Mtrya/go2-stride/releases/tag/paired-obstacle-replay)和[两份训练权重](https://github.com/Mtrya/go2-stride/releases/tag/joint-terrain-ppo-t4)分别解包。从仓库根目录运行。
+
+```bash
+uv run --locked --extra genesis python /path/to/paired_obstacle_replay.py \
+  /path/to/joint-training /path/to/new-output
+```
+
+两端初始 Actor 观测逐项相同。八条回放各跑满 531 步，均无跌倒。表中时刻单位为秒，依次是第一次出侧界、机身到达终点、四足清障，`—` 表示该事件未发生。通行要求机身到达终点及四足清障均发生在首次出侧界之前。
+
+| 权重 | 指令 | Genesis 出界／终点／清障 | MuJoCo 出界／终点／清障 |
+| --- | --- | --- | --- |
+| 900 | 常规 | 5.32／8.38／8.50 | **—／8.94／9.02** |
+| 900 | 训练式 | **7.92／5.48／5.72** | **—／5.62／5.84** |
+| 1000 | 常规 | —／9.34／— | 5.38／—／— |
+| 1000 | 训练式 | 5.52／5.48／5.70 | **—／5.64／5.74** |
+
+常规指令下，第 1,000 次权重在 Genesis 到达机身终点但未清障，在 MuJoCo 则先出界。训练式指令在 MuJoCo 恢复了第 1,000 次权重的通行。Genesis 在同一训练式指令下从第 900 次的侧界内通过退化为第 1,000 次的清障前出界。这次回退随指令和模拟器变化。 [八条原始回放及复算文件](https://github.com/Mtrya/go2-stride/releases/tag/paired-obstacle-replay)
+
+在 MuJoCo 对第 1,000 次权重分别只替换两套序列的巡航速度。常规序列从 0.34 提到 0.50 m/s 后，6.20 s 四足清障且全程留在侧界内，最大侧偏从 0.396 m 降到 0.159 m。训练式序列从 0.50 降到 0.34 m/s 后，7.12 s 先出侧界，8.90 s 才四足清障。该权重在两套时序下都呈现了 0.50 m/s 通过、0.34 m/s 失败。在同一 CPU 环境用前次单线程 MuJoCo CLI 复跑常规序列，两份权重的通过判定均复现。第 900 次清障时间本轮为 9.02 s，前次为 9.66 s。 [巡航速度对照、复跑指令及轨迹](https://github.com/Mtrya/go2-stride/releases/tag/paired-obstacle-replay)
+
+复跑速度对照时，向 `go2-mujoco-eval` 传入第 1,000 次权重，以 `--terrain-dir` 使用上一步生成的 `scene`，用 `--schedule` 读取归档中 `validation/regular-cruise-050-schedule.json` 或 `validation/training-pause-cruise-034-schedule.json`。两条对照与各自的基线保持同样的场景、时序和种子。
+
 ## 取舍
 
-这一配方在单种子、1,000 次更新内分别得到了较完整的平地走停能力和困难地形通过记录，十个检查点中仍缺同时满足两套判据的权重。保留第 800 次作为平地参照，第 900 次作为高台阶与高障碍参照。正式独立验收等待候选权重冻结。 [主策略工单](https://github.com/Mtrya/go2-stride/issues/275) · [独立验收](https://github.com/Mtrya/go2-stride/issues/27)
+这一配方在单种子、1,000 次更新内分别得到了较完整的平地走停能力和困难地形通过记录，十个检查点中仍缺同时满足两套判据的权重。保留第 800 次作为平地参照，第 900 次作为高台阶与高障碍参照。55 mm 复跑支持优先检验障碍训练中加入 0.34 m/s 暴露能否保住两档通行，同时保留平地走停与高台阶回归判据。正式独立验收等待候选权重冻结。 [主策略工单](https://github.com/Mtrya/go2-stride/issues/275) · [独立验收](https://github.com/Mtrya/go2-stride/issues/27)

@@ -375,3 +375,41 @@ PYTHONPATH="$PWD/tools" uv run --locked python /path/to/screen.py "$run/screens"
   "$run/left-supervision/policy-0050.pt" "$run/left-supervision/policy-0100.pt"
 python /path/to/audit_left_yaw.py "$PWD" "$archive"
 ```
+
+## 比较左转接令与持续阶段的参考状态
+
+[#299](https://github.com/Mtrya/go2-stride/issues/299) 比较两种固定参考覆盖范围。两组在 Colab T4 从同一第 900 次权重初始化，复用 #296 的成功参考轨迹，继续执行 Genesis PPO 采样。每个小批为左转接令、第二组左转、右转和 55 mm 障碍分别抽取 64 帧，每组有界均值动作均方误差的权重为 0.25。仅接令组的两组左转样本都来自接令后 0.5 s 的 25 帧，覆盖持续阶段的组将其中一组替换为随后 5.5 s 的 275 帧。右转、清障参考和各组抽样的随机种子一致。只有训练读取参考状态，普通 MuJoCo 入口直接执行同一个本体 Actor。 [训练代码](https://github.com/Mtrya/go2-stride/commit/96bc44518cbb76b2363feb9a2c78aad9f7cbbc2c) · [参考轨迹](https://github.com/Mtrya/go2-stride/releases/tag/left-yaw-supervision-t4)
+
+两组的首轮 Genesis 采样计数、奖励和摔倒记录一致。3 次更新后的两份权重分别完成 500 步数值有限的 MuJoCo 冒烟回放。正式训练沿用 1,024 个环境和 24 步展开，各完成 100 次更新和 2,457,600 条转移。复算使用同一套十条平地路线与十条开发地形，由原始速度和逐足轨迹重新计算各段通过情况。纯转仍要求速度误差达标且四足各完成至少两次摆动。
+
+| 权重 | 平地路线 | 平地停步 | 静止左／右转后半段（rad/s） | 左／右最少逐足完整摆动 | 开发地形 | 55 mm 四足清障 |
+| --- | ---: | ---: | --- | --- | ---: | --- |
+| 起始 900 | 5/10 | 22/22 | +0.016／−0.355 | 0／2 | 10/10 | 8.34 s，出界前 |
+| 仅接令 50 | 5/10 | 22/22 | +0.013／−0.358 | 0／1 | 10/10 | 8.06 s，未出界 |
+| 仅接令 100 | 6/10 | 22/22 | +0.438／−0.373 | 2／3 | 10/10 | 7.64 s，未出界 |
+| 覆盖持续阶段 50 | 5/10 | 22/22 | +0.409／−0.360 | 0／1 | 7/10 | 8.42 s，出界后 |
+| 覆盖持续阶段 100 | 6/10 | 22/22 | +0.416／−0.336 | 0／2 | 10/10 | 8.70 s，出界前 |
+
+覆盖持续阶段的第 100 次权重在固定左转参考的后半段达到 0.112 的动作 RMS 差，仅接令组为 0.720，起点为 0.716。覆盖持续阶段组在实际左转回放中仍有两足从未完成一次摆动。仅接令组第 100 次的实跑换脚次数为 2／28／31／2，右转为 3／9／14／3。它同时保住 45 mm 台阶、55 mm 障碍和 10/10 段开发地形停步，可用作下一轮训练起点。左右转向的逐足摆动次数仍不均衡，结论限于固定回放与本轮单一训练种子。
+
+这份权重剩余四条平地路线为左移、右移、后退组合和换向。失败段的三个速度分量均满足跟踪判据，且都无摔倒。左移和后退组合的左前足各零次完整摆动，右移右后足一次。换向中的两个横移段分别复现相同缺足。左移和后退组合的左前足在各自 6 s 内持续接地，支撑滑速中位数分别为 0.046 和 0.190 m/s。右移的右后足接地占 90.7%，最大连续支撑 0.52 s。下一步优先核对有四足摆动的同指令参考和进入状态，保留本轮已通过的停步、两向转向和复杂地形。 [参考复核 #300](https://github.com/Mtrya/go2-stride/issues/300)预留地形和实体手柄验收继续由 [#27](https://github.com/Mtrya/go2-stride/issues/27) 负责。 [权重、原始轨迹、复算脚本和录像](https://github.com/Mtrya/go2-stride/releases/tag/left-turn-reference-windows-t4)
+
+复跑时将本节的训练归档解包到 `archive`，将 #296 的参考动作归档解包并把 `references` 指向包含三份 NPZ 的目录。从第 900 次权重发布取 `policy-0900.pt`，按本节训练提交检出仓库。
+
+```bash
+archive=/path/to/extracted-comparison
+references=/path/to/reference-action-audit
+initial=/path/to/policy-0900.pt
+run=$(mktemp -d)
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 MUJOCO_GL=egl
+for arm in entry sustained; do
+  uv run --locked --extra genesis go2-genesis-train --device cuda \
+    --config "$archive/recipe.toml" --init-policy "$initial" \
+    --left-yaw-reference-dir "$references" --left-yaw-reference-window "$arm" \
+    --output "$run/$arm"
+done
+PYTHONPATH="$PWD/tools" uv run --locked python "$archive/screen.py" "$run/screens" \
+  "$initial" "$run/entry/policy-0050.pt" "$run/entry/policy-0100.pt" \
+  "$run/sustained/policy-0050.pt" "$run/sustained/policy-0100.pt"
+python /path/to/audit_left_yaw_windows.py "$PWD" "$archive"
+```

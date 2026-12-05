@@ -16,6 +16,7 @@ from go2_stride.genesis.continuation import (
     build_model_settings,
     read_settings,
 )
+from go2_stride.genesis.left_yaw_reference import left_yaw_references
 from go2_stride.genesis.left_yaw_supervision import LeftYawSupervision
 from go2_stride.interface import OBSERVATION_SIZE
 from go2_stride.rl.policy import (
@@ -91,6 +92,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Add zero-initialized forward-height inputs to a proprioceptive window checkpoint",
     )
+    parser.add_argument("--left-yaw-reference-dir", type=Path, help="Load the fixed Go2 references")
+    parser.add_argument(
+        "--left-yaw-reference-window",
+        choices=("entry", "sustained"),
+        help="Reference states for the second half of the fixed left-yaw samples",
+    )
     args = parser.parse_args(argv)
     if args.device == "cuda" and not torch.cuda.is_available():
         parser.error("CUDA is unavailable. Use --device cpu for a small local smoke run.")
@@ -134,6 +141,17 @@ def main(argv: list[str] | None = None) -> int:
     control = model_settings.control
     flat_policy_config = model_settings.flat_policy_config
     policy_config = model_settings.policy_config
+    if (args.left_yaw_reference_dir is None) != (args.left_yaw_reference_window is None):
+        parser.error("Specify both the left-yaw reference directory and its sampling window")
+    if args.left_yaw_reference_dir is not None and (
+        args.init_policy is None
+        or policy_config.actor_history != "none"
+        or policy_config.actor_obs_size != OBSERVATION_SIZE
+        or left_yaw_supervision_coef
+    ):
+        parser.error(
+            "Fixed left-yaw references require an MLP checkpoint and zero online supervision"
+        )
     if left_yaw_supervision_coef and (
         args.init_policy is None
         or policy_config.actor_history != "none"
@@ -220,7 +238,16 @@ def main(argv: list[str] | None = None) -> int:
                 if not args.init_forward_height:
                     with torch.no_grad():
                         policy.log_std.copy_(initial_policy.log_std)
-        learner = PPO(policy.train(), ppo_config)
+        replays = ()
+        reference_manifest = None
+        if args.left_yaw_reference_dir is not None:
+            replays, reference_manifest = left_yaw_references(
+                args.left_yaw_reference_dir,
+                policy,
+                args.left_yaw_reference_window == "sustained",
+                training.seed,
+            )
+        learner = PPO(policy.train(), ppo_config, replays)
         left_yaw_supervision = None
         if left_yaw_supervision_coef:
             left_yaw_supervision = LeftYawSupervision(policy, control, left_yaw_supervision_coef)
@@ -252,6 +279,8 @@ def main(argv: list[str] | None = None) -> int:
                 config["init_forward_height"] = True
         if "left_yaw_supervision_coef" in settings.get("ppo", {}):
             config["ppo"]["left_yaw_supervision_coef"] = left_yaw_supervision_coef
+        if reference_manifest is not None:
+            config["actor_reference"] = reference_manifest
         if env.terrain is not None:
             config["terrain"] = asdict(terrain) | {
                 "kind_order": KINDS,

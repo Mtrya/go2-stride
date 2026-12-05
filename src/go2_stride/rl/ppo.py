@@ -84,6 +84,25 @@ class ActorSupervision:
     weight: float
 
 
+@dataclass(frozen=True)
+class ActorReplay:
+    name: str
+    observations: torch.Tensor
+    actions: torch.Tensor
+    batch_size: int
+    weight: float
+    generator: torch.Generator
+
+    def mean_squared_error(self, policy: ActorCritic) -> torch.Tensor:
+        indices = torch.randint(
+            len(self.actions),
+            (self.batch_size,),
+            generator=self.generator,
+            device=self.actions.device,
+        )
+        return (policy(self.observations[indices]) - self.actions[indices]).square().mean()
+
+
 class RolloutBuffer:
     """Fixed-horizon storage, with one batch of parallel environments per step."""
 
@@ -144,9 +163,15 @@ class RolloutBuffer:
 
 
 class PPO:
-    def __init__(self, policy: ActorCritic, config: PPOConfig = PPOConfig()) -> None:
+    def __init__(
+        self,
+        policy: ActorCritic,
+        config: PPOConfig = PPOConfig(),
+        actor_replays: tuple[ActorReplay, ...] = (),
+    ) -> None:
         self.policy = policy
         self.config = config
+        self.actor_replays = actor_replays
         groups = [{"params": policy.parameters()}]
         if config.actor_learning_rate_multiplier != 1.0:
             groups = [
@@ -231,6 +256,8 @@ class PPO:
             )
 
         totals = torch.zeros(3, device=actor_obs.device)
+        replay_totals = actor_obs.new_zeros(len(self.actor_replays)) if self.actor_replays else None
+        replay_steps = 0
         sample_count = 0
         for _ in range(config.epochs):
             permutation = torch.randperm(batch_size, device=advantages.device)
@@ -255,6 +282,12 @@ class PPO:
                     batch_error = squared_error.masked_fill(~selected, 0).sum()
                     loss = loss + supervision.weight * batch_error / selected.sum().clamp_min(1)
                     supervised_error += batch_error.detach()
+                if replay_totals is not None:
+                    for index, replay in enumerate(self.actor_replays):
+                        error = replay.mean_squared_error(self.policy)
+                        loss = loss + replay.weight * error
+                        replay_totals[index] += error.detach()
+                    replay_steps += 1
 
                 self.optimizer.zero_grad(set_to_none=True)
                 loss.backward()
@@ -301,4 +334,9 @@ class PPO:
             metrics["actor_supervision_mse"] = supervised_error.item() / max(
                 1, supervised_samples * config.epochs
             )
+        if replay_totals is not None:
+            for replay, mse in zip(
+                self.actor_replays, (replay_totals / replay_steps).tolist(), strict=True
+            ):
+                metrics[f"{replay.name}_reference_mse"] = mse
         return metrics

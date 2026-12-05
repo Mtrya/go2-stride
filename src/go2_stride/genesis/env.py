@@ -55,6 +55,8 @@ class VelocityTrackingConfig:
     friction_ratio: tuple[float, float] = (0.75, 1.25)
     foot_slip: float = 0.0
     lateral_stance_penalty: float = 0.0
+    pure_yaw_stance_min_rad_s: float | None = None
+    penalize_pure_yaw_stance: bool = False
 
     def __post_init__(self) -> None:
         if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
@@ -73,6 +75,13 @@ class VelocityTrackingConfig:
             raise ValueError("Foot slip weight must be finite and nonnegative")
         if not isfinite(self.lateral_stance_penalty) or self.lateral_stance_penalty < 0:
             raise ValueError("Lateral stance penalty must be finite and nonnegative")
+        yaw_min = self.pure_yaw_stance_min_rad_s
+        if yaw_min is not None and not 0 < yaw_min <= COMMAND_LIMITS[2]:
+            raise ValueError("Pure-yaw stance threshold must be positive and within the yaw limit")
+        if self.penalize_pure_yaw_stance and (yaw_min is None or not self.lateral_stance_penalty):
+            raise ValueError(
+                "Pure-yaw stance cost needs a yaw threshold and a positive stance weight"
+            )
         weights = self.command_mode_weights
         if (
             len(weights) != 5
@@ -249,6 +258,12 @@ class Go2VelocityTracking:
         self._lateral_stance_time_s = None
         if config.lateral_stance_penalty:
             self._lateral_stance_time_s = torch.zeros_like(self.air_time_s)
+        if config.pure_yaw_stance_min_rad_s is not None:
+            self._pure_yaw_stance_time_s = torch.zeros_like(self.air_time_s)
+            self._pure_yaw_command_steps = torch.zeros(2, dtype=torch.long, device=self.device)
+            self._pure_yaw_overlong_steps = torch.zeros(
+                2, len(self.feet), dtype=torch.long, device=self.device
+            )
         self.episode_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
         self._stair_indices = None
         if self.terrain is not None and config.stair_hind_clearance:
@@ -361,6 +376,8 @@ class Go2VelocityTracking:
         self.air_time_s.masked_fill_(done[:, None], 0)
         if self._lateral_stance_time_s is not None:
             self._lateral_stance_time_s.masked_fill_(done[:, None], 0)
+        if self.config.pure_yaw_stance_min_rad_s is not None:
+            self._pure_yaw_stance_time_s.masked_fill_(done[:, None], 0)
         if self.config.foot_slip:
             self._previous_foot_support.masked_fill_(done[:, None], False)
         self.episode_steps.masked_fill_(done, 0)
@@ -452,6 +469,34 @@ class Go2VelocityTracking:
         cost = shortage * forward_speed.clamp(0.0, 1.0)
         return torch.where(active, cost, 0.0).sum(dim=1)
 
+    def _stance_overage(self, stance_time_s: torch.Tensor, support: torch.Tensor) -> torch.Tensor:
+        stance_time_s.add_(self.control.period_s).masked_fill_(~support, 0)
+        return (stance_time_s - 0.35).clamp(0, 0.5)
+
+    def _record_pure_yaw_stance(
+        self, contact: torch.Tensor, minimum_yaw_rad_s: float
+    ) -> torch.Tensor:
+        vx, vy, yaw = self.commands.unbind(dim=-1)
+        pure_yaw = (vx == 0) & (vy == 0) & (yaw.abs() >= minimum_yaw_rad_s)
+        if self.terrain is not None:
+            pure_yaw &= ~self.terrain.crossing
+        overlong_s = self._stance_overage(self._pure_yaw_stance_time_s, contact & pure_yaw[:, None])
+        direction = torch.stack((pure_yaw & (yaw > 0), pure_yaw & (yaw < 0)))
+        self._pure_yaw_command_steps.add_(direction.sum(dim=1))
+        self._pure_yaw_overlong_steps.add_((direction[:, :, None] & (overlong_s > 0)).sum(dim=1))
+        return overlong_s
+
+    def pure_yaw_stance_metrics(self) -> dict:
+        return {
+            direction: {"command_steps": commands, "overlong_support_steps": steps}
+            for direction, commands, steps in zip(
+                ("left", "right"),
+                self._pure_yaw_command_steps.tolist(),
+                self._pure_yaw_overlong_steps.tolist(),
+                strict=True,
+            )
+        }
+
     def step(self, action: torch.Tensor) -> Transition:
         config = self.config
         measure_hind_clearance = self._stair_indices is not None and self._stair_indices.numel() > 0
@@ -540,9 +585,12 @@ class Go2VelocityTracking:
             if self.terrain is not None:
                 lateral = lateral & ~self.terrain.crossing
             support = contact & lateral[:, None]
-            self._lateral_stance_time_s.add_(self.control.period_s).masked_fill_(~support, 0)
-            overlong_stance_s = (self._lateral_stance_time_s - 0.35).clamp(0, 0.5)
+            overlong_stance_s = self._stance_overage(self._lateral_stance_time_s, support)
             reward -= config.lateral_stance_penalty * overlong_stance_s.sum(dim=1)
+        if config.pure_yaw_stance_min_rad_s is not None:
+            overlong_s = self._record_pure_yaw_stance(contact, config.pure_yaw_stance_min_rad_s)
+            if config.penalize_pure_yaw_stance:
+                reward -= config.lateral_stance_penalty * overlong_s.sum(dim=1)
         self.previous_action = action.clone()
         _, next_critic_obs = self.observations()
         next_critic_obs = next_critic_obs.masked_fill(terminated[:, None], 0)

@@ -174,6 +174,50 @@ def test_lateral_stance_cost_resets_when_support_or_lateral_command_ends():
     )
 
 
+@pytest.mark.parametrize(
+    ("other_commands", "crossing"),
+    [(((0.0, 0.0, 0.4), (0.2, 0.0, -0.4)), True), (((0.0, 0.0, 0.29), (0.0, 0.0, 0.0)), False)],
+)
+def test_pure_yaw_stance_cost_only_changes_eligible_turns(other_commands, crossing):
+    control = _batch_task(terrain=True)
+    trial = _batch_task(terrain=True)
+    for task, enabled in ((control, False), (trial, True)):
+        task.config = replace(
+            task.config,
+            lateral_stance_penalty=0.3,
+            pure_yaw_stance_min_rad_s=0.3,
+            penalize_pure_yaw_stance=enabled,
+        )
+        task._lateral_stance_time_s = torch.full((4, 4), 0.53)
+        task._pure_yaw_stance_time_s = torch.full((4, 4), 0.53)
+        task._pure_yaw_command_steps = torch.zeros(2, dtype=torch.long)
+        task._pure_yaw_overlong_steps = torch.zeros(2, 4, dtype=torch.long)
+        task.commands[:] = torch.tensor([(0.0, 0.0, 0.4), (0.0, 0.0, -0.3), *other_commands])
+        task.terrain.crossing[2] = crossing
+        task.robot.get_links_net_contact_force()[:, (2, 3), 2] = 2.0
+    action = torch.zeros(4, 12)
+    baseline = control.step(action)
+    penalized = trial.step(action)
+
+    torch.testing.assert_close(
+        penalized.reward, baseline.reward - torch.tensor([0.12, 0.12, 0.0, 0.0])
+    )
+    torch.testing.assert_close(trial._lateral_stance_time_s, torch.zeros(4, 4))
+    torch.testing.assert_close(
+        trial._pure_yaw_stance_time_s,
+        torch.tensor([[0, 0.55, 0.55, 0], [0, 0.55, 0.55, 0], [0, 0, 0, 0], [0, 0, 0, 0]]),
+    )
+    expected = {"command_steps": 1, "overlong_support_steps": [0, 1, 1, 0]}
+    assert (
+        control.pure_yaw_stance_metrics()
+        == trial.pure_yaw_stance_metrics()
+        == {
+            "left": expected,
+            "right": expected,
+        }
+    )
+
+
 def test_stop_yaw_scale_only_applies_when_all_command_axes_are_zero():
     control = _batch_task(terrain=False)
     trial = _batch_task(terrain=False)

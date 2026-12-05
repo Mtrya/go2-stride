@@ -289,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
                     metrics["pure_yaw_stance"] = env.pure_yaw_stance_metrics()
                     # The Gaussian's standard deviation is shared across rollout states.
                     metrics["mean_raw_action_std"] = rollout.stds[0, 0].mean().item()
+                if environment.turn_entry_flat_envs:
+                    metrics["turn_entry"] = env.turn_entry.metrics()
                 line = json.dumps(metrics, allow_nan=False)
                 log.write(line + "\n")
                 if iteration == 1 or iteration % 10 == 0 or iteration == training.iterations:

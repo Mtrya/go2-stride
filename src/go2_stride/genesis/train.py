@@ -29,6 +29,7 @@ from go2_stride.rl.policy import (
     save_policy,
 )
 from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer
+from go2_stride.rl.symmetry import Go2SagittalReflection
 
 
 def _command_step_counts(commands: torch.Tensor) -> dict[str, int]:
@@ -132,6 +133,9 @@ def main(argv: list[str] | None = None) -> int:
     environment = VelocityTrackingConfig(**settings.get("environment", {}))
     terrain = TerrainCurriculumConfig(**settings["terrain"]) if "terrain" in settings else None
     ppo_settings = dict(settings.get("ppo", {}))
+    sagittal_augmentation = ppo_settings.pop("sagittal_augmentation", False)
+    if type(sagittal_augmentation) is not bool:
+        parser.error("sagittal_augmentation must be a boolean")
     left_yaw_supervision_coef = ppo_settings.pop("left_yaw_supervision_coef", 0.0)
     if not isfinite(left_yaw_supervision_coef) or left_yaw_supervision_coef < 0:
         parser.error("left_yaw_supervision_coef must be finite and nonnegative")
@@ -164,6 +168,13 @@ def main(argv: list[str] | None = None) -> int:
         or policy_config.actor_obs_size != OBSERVATION_SIZE
     ):
         parser.error("Left-yaw supervision requires a proprioceptive MLP checkpoint")
+    if sagittal_augmentation and (
+        policy_config.actor_history != "none"
+        or policy_config.actor_obs_size != OBSERVATION_SIZE
+        or left_yaw_supervision_coef
+        or fixed_reference_requested
+    ):
+        parser.error("Sagittal augmentation requires a proprioceptive MLP without actor references")
     initial_policy = None
     if args.init_window_from_mlp and (
         args.init_policy is None or policy_config.actor_history != "window"
@@ -257,7 +268,12 @@ def main(argv: list[str] | None = None) -> int:
             replays, reference_manifest = configured_actor_references(
                 args.actor_reference_recipe, policy, training.seed
             )
-        learner = PPO(policy.train(), ppo_config, replays)
+        reflection = None
+        if sagittal_augmentation:
+            reflection = Go2SagittalReflection(
+                control, policy.log_std, HEIGHT_PROBES_M if terrain is not None else ()
+            )
+        learner = PPO(policy.train(), ppo_config, replays, reflection=reflection)
         left_yaw_supervision = None
         if left_yaw_supervision_coef:
             left_yaw_supervision = LeftYawSupervision(policy, control, left_yaw_supervision_coef)
@@ -289,6 +305,8 @@ def main(argv: list[str] | None = None) -> int:
                 config["init_forward_height"] = True
         if "left_yaw_supervision_coef" in settings.get("ppo", {}):
             config["ppo"]["left_yaw_supervision_coef"] = left_yaw_supervision_coef
+        if sagittal_augmentation:
+            config["ppo"]["sagittal_augmentation"] = True
         if reference_manifest is not None:
             config["actor_reference"] = reference_manifest
         if env.terrain is not None:

@@ -6,7 +6,9 @@ from math import isfinite
 import torch
 from torch.distributions import Normal, kl_divergence
 
+from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE
 from go2_stride.rl.policy import ActorCritic, PolicyConfig, squashed_entropy
+from go2_stride.rl.symmetry import Go2SagittalReflection
 
 
 @dataclass(frozen=True)
@@ -168,10 +170,20 @@ class PPO:
         policy: ActorCritic,
         config: PPOConfig = PPOConfig(),
         actor_replays: tuple[ActorReplay, ...] = (),
+        *,
+        reflection: Go2SagittalReflection | None = None,
     ) -> None:
         self.policy = policy
         self.config = config
         self.actor_replays = actor_replays
+        self.reflection = reflection
+        if reflection is not None and (
+            policy.config.actor_history != "none"
+            or policy.config.actor_obs_size != OBSERVATION_SIZE
+            or policy.config.critic_obs_size != reflection.critic_size
+            or policy.config.action_size != ACTION_SIZE
+        ):
+            raise ValueError("Sagittal augmentation requires the Go2 proprioceptive MLP layout")
         groups = [{"params": policy.parameters()}]
         if config.actor_learning_rate_multiplier != 1.0:
             groups = [
@@ -230,6 +242,8 @@ class PPO:
         critic_obs = samples(rollout.critic_obs)
         raw_actions = samples(rollout.raw_actions)
         if supervision is not None:
+            if self.reflection is not None:
+                raise ValueError("Sagittal augmentation does not support online actor supervision")
             if (
                 supervision.actions.shape != rollout.raw_actions.shape
                 or supervision.selected.shape != rollout.rewards.shape
@@ -248,6 +262,16 @@ class PPO:
             else config.minibatch_size
         )
 
+        if self.reflection is not None:
+            actor_obs = torch.cat((actor_obs, self.reflection.actor(actor_obs)))
+            critic_obs = torch.cat((critic_obs, self.reflection.critic(critic_obs)))
+            raw_actions = torch.cat((raw_actions, self.reflection.joints(raw_actions)))
+            # The reflected behavior policy assigns the original likelihood and advantage
+            # to the reflected sample (Mittal et al., ICRA 2024, Eq. 6).
+            old_log_probs = old_log_probs.repeat(2)
+            advantages = advantages.repeat(2)
+            returns = returns.repeat(2)
+
         def distribution_for(indices: torch.Tensor | slice) -> Normal:
             if state is None:
                 return self.policy.distribution(actor_obs[indices])
@@ -262,6 +286,8 @@ class PPO:
         for _ in range(config.epochs):
             permutation = torch.randperm(batch_size, device=advantages.device)
             for indices in permutation.split(minibatch_size):
+                if self.reflection is not None:
+                    indices = torch.cat((indices, indices + batch_size))
                 batch = (slice(None), indices) if sequence_batch else indices
                 distribution = distribution_for(indices)
                 # The tanh Jacobian cancels in the ratio at a fixed sampled action.
@@ -303,7 +329,8 @@ class PPO:
             old_distribution = Normal(
                 samples(rollout.means), samples(rollout.stds), validate_args=False
             )
-            new_distribution = distribution_for(slice(None))
+            # Adapt the rate from the rollout policy's change on its sampled observations.
+            new_distribution = distribution_for(slice(0, batch_size))
             # A bijective tanh preserves the KL between the two action distributions.
             kl = kl_divergence(old_distribution, new_distribution).sum(dim=-1).mean().item()
 
@@ -318,7 +345,12 @@ class PPO:
             actor_group["lr"] = actor_learning_rate
 
         # Sampling, value bootstraps and PPO ratios all use the same moments for a rollout.
-        self.policy.update_observation_stats(rollout.actor_obs, rollout.critic_obs)
+        normalization_obs = (
+            (actor_obs, critic_obs)
+            if self.reflection is not None
+            else (rollout.actor_obs, rollout.critic_obs)
+        )
+        self.policy.update_observation_stats(*normalization_obs)
         policy_loss, value_loss, entropy = (totals / sample_count).tolist()
         metrics = {
             "policy_loss": policy_loss,
@@ -328,6 +360,8 @@ class PPO:
             "learning_rate": group["lr"],
             "actor_learning_rate": actor_learning_rate,
         }
+        if self.reflection is not None:
+            metrics["mirrored_samples_per_epoch"] = batch_size
         if supervision is not None:
             supervised_samples = target_selection.sum().item()
             metrics["actor_supervision_samples"] = supervised_samples

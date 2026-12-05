@@ -189,6 +189,33 @@ OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 uv run --locked --extra genesis python \
   "$archive/paired_turns.py" paired-replay out-yaw-stance/policy-0200.pt
 ```
 
+### 从不同支撑状态切入纯转向
+
+[#287](https://github.com/Mtrya/go2-stride/issues/287) 对比原第 900 次权重与固定速度对照第 200 次权重。两份权重各从 1 s 零指令后的姿态建立静止基线，再按 +0.50 m/s 做前进回放，在 4.00–4.60 s 期间取四种共同支撑状态。每个快照分成左右两条回放，施加 ±0.40 rad/s 持续 6 s，随后归零 1 s。所有回放走同一 MuJoCo 策略控制入口，控制周期为 20 ms。用 `mj_copyData` 复制快照中的积分和求解器状态，同时恢复上一动作与时间步。两份策略均为无循环状态 MLP。左右分支的首帧积分状态和上一动作逐项相同，Actor 观测仅偏航指令一项不同。 [MuJoCo 数据复制接口](https://mujoco.readthedocs.io/en/latest/APIreference/APIfunctions.html#mj-copydata) · [相位选取依据](https://github.com/Mtrya/go2-stride/issues/287#issuecomment-7439881235)
+
+按切入后 0–0.5 s 和 3–6 s 分开统计实测偏航中位数。后半窗同时检查原有的三轴速度误差阈值，整段要求每足至少两次完整摆动。完整摆动和连续支撑滑速沿用上一节的原始轨迹口径。
+
+20 条回放各完成 350 步，无跌倒，末段均停稳。两份权重各对右前／左后支撑相位重复一次右转，轨迹逐项相同。表中偏航单位为 rad/s，取切入后 3–6 s 的中位数。
+
+| 切入时支撑足 | 900 左转 | 900 右转 | 固定 200 左转 | 固定 200 右转 |
+| --- | ---: | ---: | ---: | ---: |
+| 静止预段 | +0.313 | −0.010 | +0.267 | −0.024 |
+| 右前、左后 | +0.068 | −0.008 | +0.254 | −0.017 |
+| 左前、右前、左后 | +0.303 | −0.006 | +0.254 | **−0.224** |
+| 仅右后 | +0.300 | −0.010 | +0.262 | −0.018 |
+| 左后、右后 | +0.309 | **−0.307** | +0.272 | −0.008 |
+
+八条前进切入的右转回放在首 0.5 s 均产生明显负偏航，实测中位数为 −0.309 至 −0.479 rad/s。后半窗仅两条持续右转达到速度误差阈值。第 900 次权重从左后、右后支撑切入时左后足连续支撑 6 s，其余三足完整摆动 28／4／26 次。固定 200 从左前、右前、左后支撑切入时四足只有 19／1／1／0 次完整摆动。其余前进切入的右转均降至偏航绝对值低于 0.02 rad/s。两份权重的持续右转出现在不同快照，说明切入时的整个运动状态会影响持续响应。所有分支均未同时满足速度跟踪和四足换脚要求。 [脚本、逐帧轨迹和复算](https://github.com/Mtrya/go2-stride/releases/tag/yaw-entry-state-replay)
+
+用 MuJoCo 4.1.0 在对应代码版本下复跑。两份权重分别来自原联合训练归档的 `joint-training/policy-0900.pt` 和纯转长支撑对照的 `existing/policy-0200.pt`。下列命令给两份权重使用可区分来源的文件名。
+
+```bash
+archive=/path/to/extracted-replay
+OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 uv run --locked python "$archive/replay_entry.py" \
+  entry-output /path/to/joint-0900.pt /path/to/fixed-0200.pt
+python /path/to/audit_entry.py entry-output
+```
+
 ## 取舍
 
-这一配方在单种子、1,000 次更新内分别得到了较完整的平地走停能力和困难地形通过记录，十个检查点中仍缺同时满足两套判据的权重。保留第 800 次作为平地参照，第 900 次作为高台阶与高障碍参照。双速度续训复盘显示，固定 200 通过 8/10 条平地全路线，为这批联合 PPO 权重的最高值。固定 200 丢失两档 55 mm 清障与 45 mm 台阶。混合 200 保有 55 mm 高速清障，低速出界且高台阶跌倒。双模拟器纯转诊断与纯转支撑惩罚均显示持续右转和换脚仍有缺口。正式独立验收等待候选权重冻结。 [纯转向诊断](https://github.com/Mtrya/go2-stride/issues/280) [主策略工单](https://github.com/Mtrya/go2-stride/issues/275) · [独立验收](https://github.com/Mtrya/go2-stride/issues/27)
+这一配方在单种子、1,000 次更新内分别得到了较完整的平地走停能力和困难地形通过记录，十个检查点中仍缺同时满足两套判据的权重。保留第 800 次作为平地参照，第 900 次作为高台阶与高障碍参照。双速度续训复盘显示，固定 200 通过 8/10 条平地全路线，为这批联合 PPO 权重的最高值。固定 200 丢失两档 55 mm 清障与 45 mm 台阶。混合 200 保有 55 mm 高速清障，低速出界且高台阶跌倒。静止右转与逐足换脚仍有缺口。前进切入在少数状态恢复了持续右转，后续需核对这种状态依赖是否已在 Genesis 出现。正式独立验收等待候选权重冻结。 [纯转向诊断](https://github.com/Mtrya/go2-stride/issues/280) [主策略工单](https://github.com/Mtrya/go2-stride/issues/275) · [独立验收](https://github.com/Mtrya/go2-stride/issues/27)

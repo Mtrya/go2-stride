@@ -26,6 +26,7 @@ class TerrainCurriculumConfig:
     stair_platform_start_fraction: float = 0.0
     obstacle_crossing_speeds_m_s: tuple[float, ...] = ()
     course_split: str = "development"
+    obstacle_layouts_per_level: int = 1
 
     def __post_init__(self) -> None:
         levels = (self.ramp_angles_deg, self.stair_rises_m, self.obstacle_heights_m)
@@ -58,6 +59,8 @@ class TerrainCurriculumConfig:
             raise ValueError("Obstacle crossing speeds must increase within the forward limit")
         if not isfinite(self.crossing_pause_s) or self.crossing_pause_s < 0:
             raise ValueError("The crossing pause must be finite and nonnegative")
+        if type(self.obstacle_layouts_per_level) is not int or self.obstacle_layouts_per_level < 1:
+            raise ValueError("Use at least one obstacle layout per terrain level")
         if type(self.flat_envs_per_group) is not int or self.flat_envs_per_group < 1:
             raise ValueError("Use at least one flat environment per group of terrain types")
         if not isfinite(self.stair_exit_clearance_m) or self.stair_exit_clearance_m < 0:
@@ -90,10 +93,11 @@ class TerrainCurriculum:
         self.crossing_commands[:, 0] = config.crossing_speed_m_s
         if config.stair_crossing_speed_m_s is not None:
             self.crossing_commands[self.kind == stairs, 0] = config.stair_crossing_speed_m_s
+        obstacles = KINDS.index("obstacles")
+        self._obstacle_indices = (self.kind == obstacles).nonzero(as_tuple=True)[0]
         self._obstacle_speeds_m_s = tuple(config.obstacle_crossing_speeds_m_s)
-        if self._obstacle_speeds_m_s:
-            self._obstacle_indices = (self.kind == KINDS.index("obstacles")).nonzero().flatten()
-            speed_count = len(self._obstacle_speeds_m_s)
+        speed_count = len(self._obstacle_speeds_m_s)
+        if speed_count:
             self._obstacle_speed_indices = (
                 torch.arange(self._obstacle_indices.numel(), device=gs.device) % speed_count
             )
@@ -102,8 +106,21 @@ class TerrainCurriculum:
             self._obstacle_events = torch.zeros(
                 (3, speed_count, self.num_levels), dtype=torch.long, device=gs.device
             )
+        layout_count = config.obstacle_layouts_per_level
+        self._physical_course = self.kind
+        self._obstacle_layout_events = None
+        if layout_count > 1:
+            obstacle_ordinal = torch.arange(self._obstacle_indices.numel(), device=gs.device)
+            self._obstacle_layout = (obstacle_ordinal // max(1, speed_count)) % layout_count
+            self._physical_course = self.kind.clone()
+            self._physical_course[self._obstacle_indices] = obstacles + self._obstacle_layout
+            self._obstacle_layout_events = torch.zeros(
+                (3, layout_count, self.num_levels), dtype=torch.long, device=gs.device
+            )
         self._probes = torch.tensor(HEIGHT_PROBES_M, device=gs.device)
-        self._origin_y = torch.zeros((len(KINDS), self.num_levels), device=gs.device)
+        self._origin_y = torch.zeros(
+            (len(KINDS) + layout_count - 1, self.num_levels), device=gs.device
+        )
         self._finish_x = torch.zeros_like(self._origin_y)
         self._origin_y[0] = -16.0
         self._route_half_width_m = torch.tensor(
@@ -116,7 +133,9 @@ class TerrainCurriculum:
         self._surfaces = torch.zeros((*self._origin_y.shape, box_count, 6), device=gs.device)
         self.courses = []
         ground = gs.materials.Rigid(friction=1.0)
-        for terrain_index, kind in enumerate(KINDS[1:], start=1):
+        physical_courses = [(kind, 0) for kind in KINDS[1:]]
+        physical_courses.extend(("obstacles", layout) for layout in range(1, layout_count))
+        for terrain_index, (kind, layout) in enumerate(physical_courses, start=1):
             for level in range(self.num_levels):
                 parameters = replace(
                     template,
@@ -124,7 +143,10 @@ class TerrainCurriculum:
                     stair_rise_m=config.stair_rises_m[level],
                     obstacle_height_m=config.obstacle_heights_m[level],
                 )
-                course_seed = ((seed + 1) << 32) + terrain_index * self.num_levels + level
+                kind_index = KINDS.index(kind)
+                course_seed = (
+                    ((seed + 1) << 32) + (layout << 16) + kind_index * self.num_levels + level
+                )
                 boxes, finish = terrain_course(kind, parameters, course_seed)
                 if kind == "stairs" and config.stair_exit_clearance_m:
                     platform = boxes[-1]
@@ -145,6 +167,7 @@ class TerrainCurriculum:
                         "parameters": asdict(parameters),
                         "seed": course_seed,
                         "finish_x_m": finish,
+                        **({"layout": layout} if kind == "obstacles" and layout_count > 1 else {}),
                     }
                 )
                 for index, box in enumerate(boxes):
@@ -175,17 +198,17 @@ class TerrainCurriculum:
                     )
 
     def origin_y(self) -> torch.Tensor:
-        return self._origin_y[self.kind, self.level]
+        return self._origin_y[self._physical_course, self.level]
 
     def height_at(
         self, positions_xy: torch.Tensor, *, env_indices: torch.Tensor | None = None
     ) -> torch.Tensor:
         """Return course surface heights for each environment's world-frame query points."""
         local_x = positions_xy[..., 0]
-        kinds = self.kind if env_indices is None else self.kind[env_indices]
+        courses = self._physical_course if env_indices is None else self._physical_course[env_indices]
         levels = self.level if env_indices is None else self.level[env_indices]
-        local_y = positions_xy[..., 1] - self._origin_y[kinds, levels, None]
-        surfaces = self._surfaces[kinds, levels]
+        local_y = positions_xy[..., 1] - self._origin_y[courses, levels, None]
+        surfaces = self._surfaces[courses, levels]
         x, y, z, hx, hy, slope = surfaces.unbind(dim=-1)
         dx = local_x[..., None] - x[:, None]
         dy = local_y[..., None] - y[:, None]
@@ -199,7 +222,7 @@ class TerrainCurriculum:
     def route_status(self, base_pos: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         offset_y_m = (base_pos[:, 1] - self.origin_y()).abs()
         outside = offset_y_m > self._route_half_width_m[self.kind]
-        crossed = (base_pos[:, 0] >= self._finish_x[self.kind, self.level]) & ~outside
+        crossed = (base_pos[:, 0] >= self._finish_x[self._physical_course, self.level]) & ~outside
         return self.crossing & crossed, self.crossing & outside
 
     def advance(self, done: torch.Tensor, success: torch.Tensor, outside: torch.Tensor) -> None:
@@ -213,13 +236,20 @@ class TerrainCurriculum:
         index = self.kind * self.num_levels + self.level
         self._wins.view(-1).scatter_add_(0, index, success.long())
         self._failures.view(-1).scatter_add_(0, index, failure.long())
-        if self._obstacle_speeds_m_s:
+        if self._obstacle_speeds_m_s or self._obstacle_layout_events is not None:
             obstacles = self._obstacle_indices
-            speed_level = self._obstacle_speed_indices * self.num_levels + self.level[obstacles]
-            events = torch.stack((success[obstacles], failure[obstacles], outside[obstacles]))
-            self._obstacle_events.flatten(1).scatter_add_(
-                1, speed_level.expand(events.shape[0], -1), events.long()
-            )
+            obstacle_levels = self.level[obstacles]
+            events = torch.stack((success[obstacles], failure[obstacles], outside[obstacles])).long()
+            if self._obstacle_speeds_m_s:
+                speed_level = self._obstacle_speed_indices * self.num_levels + obstacle_levels
+                self._obstacle_events.flatten(1).scatter_add_(
+                    1, speed_level.expand_as(events), events
+                )
+            if self._obstacle_layout_events is not None:
+                layout_level = self._obstacle_layout * self.num_levels + obstacle_levels
+                self._obstacle_layout_events.flatten(1).scatter_add_(
+                    1, layout_level.expand_as(events), events
+                )
         self.level = (self.level + success.long() - failure.long()).clamp(0, self.num_levels - 1)
 
     def metrics(self, sampled_commands: torch.Tensor | None = None) -> dict:
@@ -233,6 +263,13 @@ class TerrainCurriculum:
             "crossings": self._wins.tolist(),
             "failures": self._failures.tolist(),
         }
+        if self._obstacle_layout_events is not None:
+            wins, failures, exits = self._obstacle_layout_events.tolist()
+            metrics["obstacle_layouts"] = {
+                "crossings": wins,
+                "failures": failures,
+                "route_exits": exits,
+            }
         if platform_count:
             wins, failures = self._platform_results.tolist()
             metrics["stair_platform"] = {

@@ -48,7 +48,17 @@ HELD_OUT = replace(
     obstacle_height_m=0.06,
     obstacle_spacing_m=0.48,
 )
-TERRAIN_SETS = {"development": (DEVELOPMENT, 103), "held-out": (HELD_OUT, 1619)}
+EXPLORATION = replace(
+    DEVELOPMENT,
+    start_x_m=0.95,
+    stair_rise_m=0.080,
+    obstacle_height_m=0.080,
+)
+TERRAIN_SETS = {
+    "development": (DEVELOPMENT, 103),
+    "held-out": (HELD_OUT, 1619),
+    "exploration": (EXPLORATION, 2593),
+}
 KINDS = ("flat", "ramp", "stairs", "obstacles")
 
 

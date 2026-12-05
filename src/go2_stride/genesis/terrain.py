@@ -7,7 +7,7 @@ import genesis as gs
 import torch
 
 from go2_stride.interface import COMMAND_LIMITS
-from go2_stride.mujoco.terrain import DEVELOPMENT, KINDS, route_half_width_m, terrain_course
+from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, route_half_width_m, terrain_course
 from go2_stride.perception import heading_probe_positions_xy
 
 HEIGHT_PROBES_M = tuple((x, y) for x in (-0.25, 0.0, 0.25, 0.5) for y in (-0.18, 0.0, 0.18))
@@ -25,16 +25,16 @@ class TerrainCurriculumConfig:
     stair_crossing_speed_m_s: float | None = None
     stair_platform_start_fraction: float = 0.0
     obstacle_crossing_speeds_m_s: tuple[float, ...] = ()
+    course_split: str = "development"
 
     def __post_init__(self) -> None:
         levels = (self.ramp_angles_deg, self.stair_rises_m, self.obstacle_heights_m)
         if not levels[0] or any(len(values) != len(levels[0]) for values in levels):
             raise ValueError("Each terrain kind must have the same nonzero number of levels")
-        limits = (
-            DEVELOPMENT.ramp_angle_deg,
-            DEVELOPMENT.stair_rise_m,
-            DEVELOPMENT.obstacle_height_m,
-        )
+        if self.course_split not in ("development", "exploration"):
+            raise ValueError("Training courses must use the development or exploration split")
+        parameters, _ = TERRAIN_SETS[self.course_split]
+        limits = (parameters.ramp_angle_deg, parameters.stair_rise_m, parameters.obstacle_height_m)
         for values, maximum in zip(levels, limits, strict=True):
             if not all(low < high for low, high in zip((0.0, *values), values)) or not (
                 values[-1] <= maximum
@@ -71,6 +71,7 @@ class TerrainCurriculumConfig:
 class TerrainCurriculum:
     def __init__(self, scene, num_envs: int, config: TerrainCurriculumConfig, seed: int) -> None:
         self.num_levels = len(config.ramp_angles_deg)
+        template, _ = TERRAIN_SETS[config.course_split]
         group = (0,) * config.flat_envs_per_group + tuple(range(1, len(KINDS)))
         group_kinds = torch.tensor(group, device=gs.device)
         self.kind = group_kinds[torch.arange(num_envs, device=gs.device) % len(group)]
@@ -106,11 +107,11 @@ class TerrainCurriculum:
         self._finish_x = torch.zeros_like(self._origin_y)
         self._origin_y[0] = -16.0
         self._route_half_width_m = torch.tensor(
-            [route_half_width_m(kind, DEVELOPMENT) for kind in KINDS], device=gs.device
+            [route_half_width_m(kind, template) for kind in KINDS], device=gs.device
         )
         self._wins = torch.zeros((len(KINDS), self.num_levels), dtype=torch.long, device=gs.device)
         self._failures = torch.zeros_like(self._wins)
-        box_count = max(DEVELOPMENT.stair_count + 1, DEVELOPMENT.obstacle_count, 2)
+        box_count = max(template.stair_count + 1, template.obstacle_count, 2)
         # Local top-center x/y/z, projected half-width in x, half-width in y, and slope.
         self._surfaces = torch.zeros((*self._origin_y.shape, box_count, 6), device=gs.device)
         self.courses = []
@@ -118,7 +119,7 @@ class TerrainCurriculum:
         for terrain_index, kind in enumerate(KINDS[1:], start=1):
             for level in range(self.num_levels):
                 parameters = replace(
-                    DEVELOPMENT,
+                    template,
                     ramp_angle_deg=config.ramp_angles_deg[level],
                     stair_rise_m=config.stair_rises_m[level],
                     obstacle_height_m=config.obstacle_heights_m[level],

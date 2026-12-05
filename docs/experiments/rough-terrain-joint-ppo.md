@@ -216,6 +216,34 @@ OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 uv run --locked python "$archive/replay_entr
 python /path/to/audit_entry.py entry-output
 ```
 
+### 在 Genesis 复核前进切入纯转
+
+[#289](https://github.com/Mtrya/go2-stride/issues/289) 在 Genesis 1.5.0 CPU 用上一节同两份权重复跑，沿用名义足端摩擦、20 ms 控制步、1 s 零指令和 +0.50 m/s 的前进前序。对每份权重分别取静止预段、4.00–4.60 s 内共同支撑模式的第一帧，以及 MuJoCo 已选的四个时刻。支撑配对按 Genesis 足连杆垂直力超过 1 N 判定，时间配对按前序时刻选取。各快照均以 ±0.40 rad/s 转向 6 s 后归零 1 s。用 `scene.get_state()` 和 `scene.reset(state=...)` 恢复同一个仿真快照，控制器另恢复上一动作、回合步数、足端计时和随机状态。 [Genesis 状态接口](https://genesis-world.readthedocs.io/en/latest/user_guide/configuration/checkpoints.html) · [MuJoCo 对照](https://github.com/Mtrya/go2-stride/releases/tag/yaw-entry-state-replay)
+
+双向分支比较首帧关节位置、速度、上一动作和 Actor 观测。每份权重从一个前进快照重跑同向右转，复核速度、关节目标与足端位置的最大数值差和接触标签。报告切入后 0–0.5 s、1–2 s、2–3 s 和 3–6 s 的偏航实测中位数，后半窗记录三轴速度误差，并核对整段每足是否完成两次摆动。
+
+两份权重的四种支撑模式均找到，另各取四个时间配对快照。36 条带标签的左右分支均完成 350 步，无跌倒，末段均停稳。两份权重各有一组支撑配对与时间配对指向同一快照。双向分支的首帧位置、速度和上一动作逐项相同，观测仅偏航指令一项变化。重复右转的逐帧速度、关节目标、足端位置和接触标签均完全相同。
+
+| 静止或按支撑匹配的切入 | 900 切入时刻（s） | 900 右转（rad/s） | 固定 200 切入时刻（s） | 固定 200 右转（rad/s） |
+| --- | ---: | ---: | ---: | ---: |
+| 静止预段 | 1.00 | −0.008 | 1.00 | −0.020 |
+| 右前、左后 | 4.08 | −0.008 | 4.18 | −0.019 |
+| 左前、右前、左后 | 4.14 | −0.007 | 4.00 | −0.019 |
+| 仅右后 | 4.02 | −0.009 | 4.08 | −0.014 |
+| 左后、右后 | 4.04 | **−0.290** | 4.14 | −0.013 |
+
+表中偏航取切入后 3–6 s 的中位数。第 900 次权重从 Genesis 的左后、右后支撑状态切入，在后半窗通过原有三轴速度误差阈值，四足完整摆动分别为 28／26／2／26 次。按 MuJoCo 的 4.22 s 时刻选取时，Genesis 四足当帧均未接触，仍达到 −0.290 rad/s，左后足只有一次完整摆动。该权重在两端都表现出前进切入的状态依赖，其中 Genesis 的支撑配对能满足转向速度与摆动判据，MuJoCo 的配对仍缺左后足摆动。固定 200 在 Genesis 所有切入的右转后半窗均低于 0.021 rad/s 的绝对幅值。现有结果支持从第 900 次权重检验按前序状态安排纯转的训练课程，并继续用静止和行进切入的评估防止只学会部分状态。 [Genesis 逐帧数据、脚本与复算](https://github.com/Mtrya/go2-stride/releases/tag/genesis-yaw-entry-state-replay)
+
+从归档对应的仓库根目录运行，权重文件沿用 MuJoCo 复跑中的名称。
+
+```bash
+archive=/path/to/extracted-replay
+OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 uv run --locked --extra genesis \
+  python "$archive/replay_genesis_entry.py" genesis-output \
+  /path/to/joint-0900.pt /path/to/fixed-0200.pt
+python /path/to/audit_genesis_entry.py genesis-output
+```
+
 ## 取舍
 
-这一配方在单种子、1,000 次更新内分别得到了较完整的平地走停能力和困难地形通过记录，十个检查点中仍缺同时满足两套判据的权重。保留第 800 次作为平地参照，第 900 次作为高台阶与高障碍参照。双速度续训复盘显示，固定 200 通过 8/10 条平地全路线，为这批联合 PPO 权重的最高值。固定 200 丢失两档 55 mm 清障与 45 mm 台阶。混合 200 保有 55 mm 高速清障，低速出界且高台阶跌倒。静止右转与逐足换脚仍有缺口。前进切入在少数状态恢复了持续右转，后续需核对这种状态依赖是否已在 Genesis 出现。正式独立验收等待候选权重冻结。 [纯转向诊断](https://github.com/Mtrya/go2-stride/issues/280) [主策略工单](https://github.com/Mtrya/go2-stride/issues/275) · [独立验收](https://github.com/Mtrya/go2-stride/issues/27)
+这一配方在单种子、1,000 次更新内分别得到了较完整的平地走停能力和困难地形通过记录，十个检查点中仍缺同时满足两套判据的权重。保留第 800 次作为平地参照，第 900 次作为高台阶与高障碍参照。双速度续训复盘显示，固定 200 通过 8/10 条平地全路线，为这批联合 PPO 权重的最高值。固定 200 丢失两档 55 mm 清障与 45 mm 台阶。混合 200 保有 55 mm 高速清障，低速出界且高台阶跌倒。静止右转与逐足换脚仍有缺口。第 900 次权重在两端均可从少数前进状态恢复持续右转，静止切入仍接近停滞。下一轮训练优先检验切入前序。正式独立验收等待候选权重冻结。 [纯转向诊断](https://github.com/Mtrya/go2-stride/issues/280) [主策略工单](https://github.com/Mtrya/go2-stride/issues/275) · [独立验收](https://github.com/Mtrya/go2-stride/issues/27)

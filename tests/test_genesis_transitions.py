@@ -192,6 +192,7 @@ def test_pure_yaw_stance_cost_only_changes_eligible_turns(other_commands, crossi
         task._pure_yaw_stance_time_s = torch.full((4, 4), 0.53)
         task._pure_yaw_command_steps = torch.zeros(2, dtype=torch.long)
         task._pure_yaw_overlong_steps = torch.zeros(2, 4, dtype=torch.long)
+        task._pure_yaw_velocity_sums = torch.zeros(2, 2)
         task.commands[:] = torch.tensor([(0.0, 0.0, 0.4), (0.0, 0.0, -0.3), *other_commands])
         task.terrain.crossing[2] = crossing
         task.robot.get_links_net_contact_force()[:, (2, 3), 2] = 2.0
@@ -212,8 +213,16 @@ def test_pure_yaw_stance_cost_only_changes_eligible_turns(other_commands, crossi
         control.pure_yaw_stance_metrics()
         == trial.pure_yaw_stance_metrics()
         == {
-            "left": expected,
-            "right": expected,
+            "left": {
+                **expected,
+                "mean_command_wz_rad_s": pytest.approx(0.40),
+                "mean_measured_wz_rad_s": pytest.approx(0.06),
+            },
+            "right": {
+                **expected,
+                "mean_command_wz_rad_s": pytest.approx(-0.30),
+                "mean_measured_wz_rad_s": pytest.approx(0.15),
+            },
         }
     )
 

@@ -288,3 +288,49 @@ PYTHONPATH="$PWD/tools" uv run --locked python "$archive/screen.py" "$run/screen
 uv run --locked python "$archive/replay_entry.py" "$run/entry-reference" "$initial"
 python /path/to/audit_turn_entry.py "$PWD" "$archive"
 ```
+
+## 从随机初始化联合训练偏航与开发粗地形
+
+[#294](https://github.com/Mtrya/go2-stride/issues/294) 从随机初始化训练单一本体 Actor，检验更高的偏航跟踪权重、纯转时逐足长支撑惩罚和多档障碍巡航是否能兼顾走停、双向转弯与困难地形。前序切入对照的两组续训均未恢复静止右转，并失去原权重在 55 mm 障碍上的侧界内清障。这一轮使用整套配方进行候选筛查，各项改动的独立贡献留给后续对照。
+
+训练保留原生 45 维本体输入、三层 MLP（512／256／128）和观测归一化，Critic 继续使用机身线速度与地形探针。线速度跟踪权重为 2.0，偏航从 0.4 提至 1.0，偏航误差尺度维持 0.25。纯转指令绝对值达到 0.30 rad/s 时对过长足端支撑加权 0.3。障碍环境分配 0.30／0.34／0.42／0.50／0.55 m/s 五档巡航，坡面和台阶各保持 0.50 m/s。粗地形继续使用 1 秒中途停顿及原三级难度。Colab Tesla T4 用种子 1、1,024 个环境和 24 步展开训练，每 100 次更新保存权重。 [训练代码与配置](https://github.com/Mtrya/go2-stride/commit/6dc3ccfcd5958b48d32bf5eca1c9ed2f9d5318c0) · [Unitree Go2 奖励配置](https://github.com/unitreerobotics/unitree_rl_lab/blob/main/source/unitree_rl_lab/unitree_rl_lab/tasks/locomotion/robots/go2/velocity_env_cfg.py)
+
+沿用固定 10 条平地路线与 10 条开发地形。平地运动段按三轴误差与每足至少两次完整摆动判定，停步段要求后半窗平移速度中位数不超过 0.08 m/s、绝对偏航不超过 0.10 rad/s。开发地形路线要求无跌倒，并在首次出侧界前完成路线及适用的四足清障。筛查检查点为 100／200／300／500／700／1,000 次更新。预留场景归 #27 独立验收。
+
+3 次 GPU 更新的冒烟确认了左右纯转采样、五档障碍巡航采样、权重保存与 MuJoCo 常规入口；同一冒烟权重在 MuJoCo 跑完 500 步且数值有限。第 200 次额外固定名义摩擦、20 ms 控制步和初始 Actor 观测，在 Genesis 与 MuJoCo 确定性回放 1 秒零指令、6 秒纯转与 1 秒归零。两端的左右纯转回放均跑满 400 步，初始观测逐项相同。
+
+正式训练完成 1,000 次 PPO 更新与 24,576,000 条转移。运行环境为 Python 3.13.16、Genesis 1.5.0、PyTorch 2.15.0 和 MuJoCo 4.1.0。补筛 400／600／800／900 次的平地路线后，前两份未通过双向偏航，后两份通过右转，于是补测后两份的开发地形。
+
+| 权重 | 平地路线 | 平地运动段 | 平地停步 | 静止左／右转（rad/s） | 左／右最少逐足完整摆动 | 开发地形 | 45 mm 台阶 | 55 mm 障碍 |
+| --- | ---: | ---: | ---: | --- | --- | ---: | --- | --- |
+| 100 | 0/10 | 0/12 | 18/22 | +0.002／−0.005 | 0／0 | 6/10 | 未到终点 | 未到终点 |
+| 200 | 0/10 | 4/12 | 5/22 | +0.001／−0.017 | 0／0 | 8/10 | 通过 | 未到终点 |
+| 300 | 0/10 | 4/12 | 0/22 | +0.503／−0.115 | 0／0 | 6/10 | 清障后跌倒 | 未到终点 |
+| 400 | 4/10 | 6/12 | 21/22 | +0.404／−0.373 | 0／0 | 未测 | 未测 | 未测 |
+| 500 | 4/10 | 6/12 | 21/22 | +0.008／−0.371 | 0／0 | 9/10 | 通过 | 未到终点 |
+| 600 | 4/10 | 5/12 | 22/22 | +0.009／−0.367 | 0／0 | 未测 | 未测 | 未测 |
+| 700 | 5/10 | 7/12 | 22/22 | +0.027／−0.281 | 0／0 | 9/10 | 通过 | 越界后清障 |
+| 800 | 5/10 | 6/12 | 22/22 | +0.019／−0.448 | 0／3 | 9/10 | 通过 | 未到终点 |
+| 900 | 5/10 | 6/12 | 22/22 | +0.016／−0.355 | 0／2 | 10/10 | 通过 | 通过 |
+| 1,000 | 4/10 | 5/12 | 22/22 | +0.021／−0.331 | 0／1 | 10/10 | 通过 | 通过 |
+
+第 200 次权重的 Genesis 静止左／右转后半窗为 +0.001／−0.028 rad/s，MuJoCo 为 +0.001／−0.017 rad/s。两端都复现了静止接令后近乎停转。训练第 501–700 次期间，采样动作下纯左／右转的实测平均偏航为 +0.355／−0.453 rad/s，右后足在纯右转中连续支撑超过 0.35 s 的步数占 22.4%，比第 301–500 次的 5.0% 增加。固定回放和训练统计覆盖的起始状态与动作采样方式不同。
+
+第 800／900 次静止右转的逐足完整摆动分别为 3／5／10／3 与 3／7／13／2 次，足序为左前、右前、左后、右后。第 900 次右后足最长连续支撑 2.44 s，两次离地分别持续 0.04 与 0.06 s。它达到本轮的跟踪和摆动次数门槛，仍有长支撑。第 1,000 次右后足降为一次完整摆动。十份中没有一份达到纯左转判据。
+
+第 700 次在 55 mm 障碍上于 8.26 s 出侧界，8.32 s 四足清障。第 900 次的四足清障、机身越过终点和首次出界分别在 8.34、8.36 和 8.58 s，末段停稳。第 1,000 次分别在 8.18 和 8.34 s 清障及到达终点，全程留在侧界内。两份权重均通过 10 条开发地形和 10 段地形末段停步。第 900 次还通过静止右转，因此保留它作为后续候选训练起点。它还缺左右单轴横移、静止左转、后退组合及平地换向五条完整路线。独立预留验收继续等待同一权重满足开发门槛。 [权重、配置、复算与原始轨迹](https://github.com/Mtrya/go2-stride/releases/tag/joint-ppo-yaw-tracking-t4)
+
+从上文训练源码的仓库根目录运行。将发布的主归档解包到 `archive`，两个审计脚本放在同一目录。
+
+```bash
+archive=/path/to/extracted-training
+run=$(mktemp -d)
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 MUJOCO_GL=egl
+uv run --locked --extra genesis go2-genesis-train --device cuda \
+  --config configs/rough-terrain-joint-ppo-yaw-tracking.toml --output "$run/training"
+PYTHONPATH="$PWD/tools" uv run --locked python "$archive/provenance/screen.py" \
+  "$run/development" "$run/training/policy-0900.pt" "$run/training/policy-1000.pt"
+uv run --locked --extra genesis python "$archive/paired-tools/paired_turns.py" \
+  "$run/paired-200" "$run/training/policy-0200.pt"
+python /path/to/audit_fresh_screen.py "$PWD" "$archive" 1000
+```

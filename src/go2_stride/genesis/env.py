@@ -269,6 +269,7 @@ class Go2VelocityTracking:
             self._pure_yaw_overlong_steps = torch.zeros(
                 2, len(self.feet), dtype=torch.long, device=self.device
             )
+            self._pure_yaw_velocity_sums = torch.zeros(2, 2, device=self.device)
         self.episode_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
         if config.turn_entry_flat_envs:
             flat_envs = (
@@ -504,15 +505,25 @@ class Go2VelocityTracking:
         direction = torch.stack((pure_yaw & (yaw > 0), pure_yaw & (yaw < 0)))
         self._pure_yaw_command_steps.add_(direction.sum(dim=1))
         self._pure_yaw_overlong_steps.add_((direction[:, :, None] & (overlong_s > 0)).sum(dim=1))
+        commanded_and_measured = torch.stack((yaw, self.state.base_omega[:, 2]), dim=1)
+        self._pure_yaw_velocity_sums.add_(
+            torch.where(direction[:, :, None], commanded_and_measured, 0).sum(dim=1)
+        )
         return overlong_s
 
     def pure_yaw_stance_metrics(self) -> dict:
         return {
-            direction: {"command_steps": commands, "overlong_support_steps": steps}
-            for direction, commands, steps in zip(
+            direction: {
+                "command_steps": commands,
+                "overlong_support_steps": steps,
+                "mean_command_wz_rad_s": command_sum / commands if commands else None,
+                "mean_measured_wz_rad_s": measured_sum / commands if commands else None,
+            }
+            for direction, commands, steps, (command_sum, measured_sum) in zip(
                 ("left", "right"),
                 self._pure_yaw_command_steps.tolist(),
                 self._pure_yaw_overlong_steps.tolist(),
+                self._pure_yaw_velocity_sums.tolist(),
                 strict=True,
             )
         }

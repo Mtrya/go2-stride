@@ -34,3 +34,17 @@ uv run --locked --extra genesis python -m go2_stride.genesis.train \
 PYTHONPATH="$PWD/src:$PWD/tools" uv run --locked --extra genesis python \
   /path/to/probe.py "$recipe" /path/to/policy-entry-0100.pt /tmp/forward-height-approach
 ```
+
+## 独立高度编码入口
+
+[#342](https://github.com/Mtrya/go2-stride/issues/342) 为有前视探针的无历史 Actor 增加 `policy.forward_height_encoder_sizes`。空列表保留现有输入路径；例如 `[16, 8]` 将 12 个探针先映射成 8 维特征，再与 45 维本体输入拼接。复用同一个 Actor 的部署入口和完整原始观测归一化，编码器随 checkpoint 一起保存。
+
+Colab CPU 核对了平地和台阶实扫、编码器梯度、旧权重加载及 MuJoCo 回放，共 15 个测试通过。4 个 Genesis 环境以 8 步展开做两次更新，编码器两份检查点间参数最大变化约 `7.78e-4`。第 2 次权重在 80 mm 探索课程的台阶场景完成 511 个有限 MuJoCo 控制步，未摔倒。下一轮由 [#277](https://github.com/Mtrya/go2-stride/issues/277) 比较同配方的从零训练和首触前遮蔽效果。
+
+[冒烟权重与配置](https://github.com/Mtrya/go2-stride/releases/tag/forward-probe-encoder-smoke-cpu)可直接复跑。将资产中的 `encoder.toml` 解压，在固定源码根目录运行：
+
+```bash
+uv run --locked --extra genesis python -m go2_stride.genesis.train \
+  --device cpu --num-envs 4 --rollout-steps 8 --iterations 2 \
+  --config /path/to/encoder.toml --output /tmp/forward-encoder-smoke
+```

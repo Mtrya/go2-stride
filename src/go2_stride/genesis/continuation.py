@@ -26,6 +26,7 @@ ALLOWED_POLICY_SETTINGS = frozenset(
         "history_size",
         "forward_height_probes_m",
         "forward_height_contrast_scale",
+        "forward_height_encoder_sizes",
         "hidden_sizes",
         "initial_std",
         "normalize_observations",

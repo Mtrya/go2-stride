@@ -28,6 +28,7 @@ class PolicyConfig:
     window_hidden_sizes: tuple[int, ...] = (52, 96)
     normalize_observations: bool = False
     forward_height_contrast_scale: float = 1.0
+    forward_height_encoder_sizes: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if min(self.actor_obs_size, self.critic_obs_size, self.action_size) < 1:
@@ -57,6 +58,12 @@ class PolicyConfig:
                     "Height probes must have finite forward and left offsets with x > 0"
                 )
         object.__setattr__(self, "forward_height_probes_m", probes)
+        encoder_sizes = tuple(self.forward_height_encoder_sizes)
+        if any(type(width) is not int or width < 1 for width in encoder_sizes):
+            raise ValueError("Forward height encoder layer widths must be positive integers")
+        if encoder_sizes and (not probes or self.actor_history != "none"):
+            raise ValueError("The forward height encoder requires probes and a stateless actor")
+        object.__setattr__(self, "forward_height_encoder_sizes", encoder_sizes)
         window_hidden_sizes = tuple(self.window_hidden_sizes)
         if not window_hidden_sizes or any(
             type(width) is not int or width < 1 for width in window_hidden_sizes
@@ -111,6 +118,21 @@ class RunningMeanStd(nn.Module):
         self.variance.add_(delta.square() * fraction * (1 - fraction))
         self.mean.add_(delta * fraction)
         self.count.copy_(new_count)
+
+
+class ForwardProbeActor(nn.Module):
+    """Encode the height probes before combining them with the proprioceptive frame."""
+
+    def __init__(self, config: PolicyConfig) -> None:
+        super().__init__()
+        sizes = config.forward_height_encoder_sizes
+        self.height_encoder = _mlp(len(config.forward_height_probes_m), sizes[:-1], sizes[-1])
+        self.network = _mlp(OBSERVATION_SIZE + sizes[-1], config.hidden_sizes, config.action_size)
+
+    def forward(self, observations: torch.Tensor) -> torch.Tensor:
+        proprioception = observations[..., :OBSERVATION_SIZE]
+        height_features = self.height_encoder(observations[..., OBSERVATION_SIZE:])
+        return self.network(torch.cat((proprioception, height_features), dim=-1))
 
 
 class WindowActor(nn.Module):
@@ -231,6 +253,8 @@ class ActorCritic(nn.Module):
             self.actor = WindowActor(config)
         elif config.actor_history == "gru":
             self.actor = RecurrentActor(config)
+        elif config.forward_height_encoder_sizes:
+            self.actor = ForwardProbeActor(config)
         else:
             self.actor = _mlp(config.actor_obs_size, config.hidden_sizes, config.action_size)
         self.critic = _mlp(config.critic_obs_size, config.hidden_sizes, 1)

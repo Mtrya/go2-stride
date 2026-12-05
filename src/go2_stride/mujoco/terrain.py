@@ -27,6 +27,7 @@ class TerrainParameters:
     obstacle_count: int = 4
     obstacle_height_m: float = 0.055
     obstacle_spacing_m: float = 0.45
+    obstacle_height_min_ratio: float = 0.65
 
     def __post_init__(self) -> None:
         if any(not math.isfinite(value) or value <= 0 for value in asdict(self).values()):
@@ -35,6 +36,8 @@ class TerrainParameters:
             raise ValueError("Ramp angle must be less than 45 degrees")
         if type(self.stair_count) is not int or type(self.obstacle_count) is not int:
             raise ValueError("Terrain counts must be integers")
+        if self.obstacle_height_min_ratio > 1:
+            raise ValueError("Minimum obstacle height ratio must be at most one")
         if self.obstacle_spacing_m < 0.3:
             raise ValueError("Obstacle spacing must be at least 0.3 m to keep gaps between blocks")
 
@@ -53,6 +56,7 @@ EXPLORATION = replace(
     start_x_m=0.95,
     stair_rise_m=0.080,
     obstacle_height_m=0.080,
+    obstacle_height_min_ratio=1.0,
 )
 TERRAIN_SETS = {
     "development": (DEVELOPMENT, 103),
@@ -148,7 +152,9 @@ def terrain_course(
     for index in range(params.obstacle_count):
         half_length = float(rng.uniform(0.055, 0.09))
         half_width = float(rng.uniform(0.18, 0.28))
-        height = params.obstacle_height_m * float(rng.uniform(0.65, 1.0))
+        height = params.obstacle_height_m * float(
+            rng.uniform(params.obstacle_height_min_ratio, 1.0)
+        )
         center_x = x + index * params.obstacle_spacing_m + float(rng.uniform(-0.035, 0.035))
         center_y = float(rng.uniform(-0.12, 0.12))
         boxes.append(

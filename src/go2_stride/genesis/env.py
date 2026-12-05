@@ -11,6 +11,7 @@ import torch
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
 from go2_stride.genesis.terrain import TerrainCurriculum, TerrainCurriculumConfig
+from go2_stride.genesis.turn_entry import TurnEntryCurriculum
 from go2_stride.interface import (
     ACTION_SIZE,
     COMMAND_LIMITS,
@@ -57,6 +58,8 @@ class VelocityTrackingConfig:
     lateral_stance_penalty: float = 0.0
     pure_yaw_stance_min_rad_s: float | None = None
     penalize_pure_yaw_stance: bool = False
+    turn_entry_flat_envs: int = 0
+    turn_entry_order: str = "stop-last"
 
     def __post_init__(self) -> None:
         if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
@@ -82,6 +85,8 @@ class VelocityTrackingConfig:
             raise ValueError(
                 "Pure-yaw stance cost needs a yaw threshold and a positive stance weight"
             )
+        if type(self.turn_entry_flat_envs) is not int or self.turn_entry_flat_envs < 0:
+            raise ValueError("Turn-entry flat environment count must be a nonnegative integer")
         weights = self.command_mode_weights
         if (
             len(weights) != 5
@@ -265,6 +270,19 @@ class Go2VelocityTracking:
                 2, len(self.feet), dtype=torch.long, device=self.device
             )
         self.episode_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
+        if config.turn_entry_flat_envs:
+            flat_envs = (
+                torch.arange(num_envs, device=self.device)
+                if self.terrain is None
+                else (~self.terrain.crossing).nonzero().flatten()
+            )
+            self.turn_entry = TurnEntryCurriculum(
+                flat_envs,
+                config.turn_entry_flat_envs,
+                config.turn_entry_order,
+                control.period_s,
+                self.max_episode_steps,
+            )
         self._stair_indices = None
         if self.terrain is not None and config.stair_hind_clearance:
             self._stair_indices = (self.terrain.kind == KINDS.index("stairs")).nonzero().flatten()
@@ -415,6 +433,8 @@ class Go2VelocityTracking:
                 mask = mask | self.terrain.crossing
             commands = torch.where(self.terrain.crossing[:, None], crossing_command, commands)
         self.commands.copy_(torch.where(mask[:, None], commands, self.commands))
+        if self.config.turn_entry_flat_envs:
+            self.turn_entry.apply(self.commands, self.episode_steps)
 
     def observations(self) -> tuple[torch.Tensor, torch.Tensor]:
         state = self.state
@@ -596,6 +616,8 @@ class Go2VelocityTracking:
         next_critic_obs = next_critic_obs.masked_fill(terminated[:, None], 0)
 
         done = terminated | truncated
+        if config.turn_entry_flat_envs:
+            self.turn_entry.record(self.episode_steps, state.base_velocity, contact, terminated)
         if self.terrain is not None:
             self.terrain.advance(done, crossed & ~terminated, outside)
         self._reset(done)

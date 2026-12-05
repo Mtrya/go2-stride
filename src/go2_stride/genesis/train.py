@@ -172,9 +172,10 @@ def main(argv: list[str] | None = None) -> int:
         policy_config.actor_history != "none"
         or policy_config.actor_obs_size != OBSERVATION_SIZE
         or left_yaw_supervision_coef
-        or fixed_reference_requested
     ):
-        parser.error("Sagittal augmentation requires a proprioceptive MLP without actor references")
+        parser.error(
+            "Sagittal augmentation requires a proprioceptive MLP without online supervision"
+        )
     initial_policy = None
     if args.init_window_from_mlp and (
         args.init_policy is None or policy_config.actor_history != "window"

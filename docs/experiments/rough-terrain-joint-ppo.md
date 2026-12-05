@@ -247,3 +247,44 @@ python /path/to/audit_genesis_entry.py genesis-output
 ## 取舍
 
 这一配方在单种子、1,000 次更新内分别得到了较完整的平地走停能力和困难地形通过记录，十个检查点中仍缺同时满足两套判据的权重。保留第 800 次作为平地参照，第 900 次作为高台阶与高障碍参照。双速度续训复盘显示，固定 200 通过 8/10 条平地全路线，为这批联合 PPO 权重的最高值。固定 200 丢失两档 55 mm 清障与 45 mm 台阶。混合 200 保有 55 mm 高速清障，低速出界且高台阶跌倒。静止右转与逐足换脚仍有缺口。第 900 次权重在两端均可从少数前进状态恢复持续右转，静止切入仍接近停滞。下一轮训练优先检验切入前序。正式独立验收等待候选权重冻结。 [纯转向诊断](https://github.com/Mtrya/go2-stride/issues/280) [主策略工单](https://github.com/Mtrya/go2-stride/issues/275) · [独立验收](https://github.com/Mtrya/go2-stride/issues/27)
+
+### 纯转向前序顺序对照
+
+[#291](https://github.com/Mtrya/go2-stride/issues/291) 检验行走中切入纯转的训练暴露能否改善静止切入的转向，并保留走停和开发地形通行。两组从联合 PPO 第 900 次的同一权重初始化，用种子 1、1,024 个环境、24 步展开，在同一 Colab Tesla T4 上各续训 200 轮。预留 64 个平地环境，左右 ±0.40 rad/s 各占 32 个。两组 12 秒序列中的指令幅值及各段累计时长相同。停步切入组先以 0.50 m/s 前进 3 秒，再归零 1 秒。行走切入组先归零 1 秒，再以前进指令走 3 秒。之后两组均纯转 6 秒、归零 2 秒，其余环境沿用固定障碍速度组的课程、奖励和随机指令。 [训练代码](https://github.com/Mtrya/go2-stride/commit/5b32d37df4c137110583379b40e372c7b4f8004e) · [起始权重](https://github.com/Mtrya/go2-stride/releases/tag/joint-terrain-ppo-t4)
+
+运行环境为 Python 3.13.16、Genesis 1.5.0、PyTorch 2.15.0 和 MuJoCo 4.1.0。两组各先冒烟 26 轮。每个方向 32 次切入均记录切入时的实测平移速度与触地组合。停步切入组左右平均速度分别为 0.049 和 0.042 m/s，行走切入组为 0.490 和 0.499 m/s。两组每个方向的试跑转向样本均为 9,600 步。
+
+起始及两组第 100／200 轮权重使用同一套平地和开发地形回放命令。另对同一 MuJoCo 仿真快照发出左右相反的纯转指令，从 1 秒静止状态与 4.00–4.60 秒间命中预定触地组合的前进状态开始。平地转向的后半窗纵向、横向和偏航绝对误差中位数须不超过 0.10 m/s、0.10 m/s 和 0.20 rad/s，整段每足至少完成两次摆动。开发地形通行沿用机身终点与四足清障先于出侧界的口径。以原始足端和速度轨迹复算。
+
+两组各完成 4,915,200 条转移，每个方向均有 256 次有效切入和 76,800 步纯转，预留环境没有提前终止。停后切入组的左右平均平移速度为 0.041／0.042 m/s，走动切入组为 0.516／0.512 m/s。走动切入让纯右转开始时的对角 FR／RL 支撑由 164／256 降到 102／256，全腾空由 0 增到 23 次。此前可持续右转的 RL／RR 支撑在两组纯右转中各出现 7 次。
+
+| 权重 | 静止左／右转（rad/s） | 静止左／右完整摆动最少次数 | 平地路线 | 平地停步段 | 开发地形 | 45 mm 台阶 | 55 mm 障碍 |
+| --- | --- | --- | ---: | ---: | ---: | --- | --- |
+| 起始 | +0.313／−0.010 | 0／0 | 5/10 | 22/22 | 5/10 | 通过 | 通过 |
+| 停后 100 | +0.010／−0.019 | 0／0 | 4/10 | 22/22 | 3/10 | 跌倒 | 越界后清障 |
+| 停后 200 | +0.316／−0.004 | 0／0 | 0/10 | 12/22 | 2/10 | 通过 | 越界后清障 |
+| 走动 100 | +0.319／−0.019 | 0／0 | 5/10 | 22/22 | 3/10 | 未到终点 | 未到终点 |
+| 走动 200 | +0.363／−0.030 | 0／0 | 5/10 | 22/22 | 3/10 | 跌倒 | 越界后清障 |
+
+48 条配对回放全部跑满且无跌倒。起始权重从 RL／RR 支撑进入右转时，后半窗达到 −0.303 rad/s，左后足仍为零次完整摆动。四份续训权重的全部行走切入右转后半窗介于 −0.031 与 −0.013 rad/s。在可匹配的 RL／RR 支撑分支上，停后 200、走动 100 和走动 200 分别为 −0.015、−0.021 和 −0.022 rad/s。停后 100 的前序采样窗口未命中该触地组合。四份同期权重从静止右转时四足均无完整摆动。从静止左转时，走动 200 的偏航最接近指令，右前和左后仍整段无完整摆动。
+
+这一种子和预算下，走动切入扩展了训练前序的实际速度和触地分布，未恢复行走或静止切入的右转，且四份续训权重都失去 55 mm 障碍的侧界内通行。保留起始权重作难地形参照。下一轮从零测试新的转向奖励配比与障碍速度课程。 [配置、权重、训练日志、逐帧轨迹与复算](https://github.com/Mtrya/go2-stride/releases/tag/turn-entry-curriculum-t4)
+
+将归档解包。从所列训练提交的仓库根目录运行。重跑配对回放时，可再传入归档中的任一续训检查点。完整的两臂运行与评估顺序在归档的 `compare.sh` 中。
+
+```bash
+archive=/path/to/extracted-comparison
+initial=/path/to/joint-training/policy-0900.pt
+run=$(mktemp -d)
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 MUJOCO_GL=egl
+for arm in stop-last forward-last; do
+  uv run --locked --extra genesis go2-genesis-train --device cuda \
+    --config "$archive/$arm.toml" --init-policy "$initial" \
+    --iterations 200 --output "$run/$arm"
+done
+PYTHONPATH="$PWD/tools" uv run --locked python "$archive/screen.py" "$run/screen" \
+  "$initial" "$run/stop-last/policy-0100.pt" "$run/stop-last/policy-0200.pt" \
+  "$run/forward-last/policy-0100.pt" "$run/forward-last/policy-0200.pt"
+uv run --locked python "$archive/replay_entry.py" "$run/entry-reference" "$initial"
+python /path/to/audit_turn_entry.py "$PWD" "$archive"
+```

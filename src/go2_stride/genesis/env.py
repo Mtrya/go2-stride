@@ -549,7 +549,7 @@ class Go2VelocityTracking:
 
         done = terminated | truncated
         if self.terrain is not None:
-            self.terrain.advance(done, crossed & ~terminated)
+            self.terrain.advance(done, crossed & ~terminated, outside)
         self._reset(done)
         self._sample_commands(done | (self.episode_steps % self.command_steps == 0))
         self.state = self._read_state()

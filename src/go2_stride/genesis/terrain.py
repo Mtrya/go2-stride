@@ -24,6 +24,7 @@ class TerrainCurriculumConfig:
     stair_exit_clearance_m: float = 0.0
     stair_crossing_speed_m_s: float | None = None
     stair_platform_start_fraction: float = 0.0
+    obstacle_crossing_speeds_m_s: tuple[float, ...] = ()
 
     def __post_init__(self) -> None:
         levels = (self.ramp_angles_deg, self.stair_rises_m, self.obstacle_heights_m)
@@ -49,6 +50,12 @@ class TerrainCurriculumConfig:
             raise ValueError(
                 "The stair crossing speed must be positive and within the forward limit"
             )
+        speeds = self.obstacle_crossing_speeds_m_s
+        if speeds and not (
+            all(low < high for low, high in zip((0.0, *speeds), speeds))
+            and speeds[-1] <= COMMAND_LIMITS[0]
+        ):
+            raise ValueError("Obstacle crossing speeds must increase within the forward limit")
         if not isfinite(self.crossing_pause_s) or self.crossing_pause_s < 0:
             raise ValueError("The crossing pause must be finite and nonnegative")
         if type(self.flat_envs_per_group) is not int or self.flat_envs_per_group < 1:
@@ -82,6 +89,18 @@ class TerrainCurriculum:
         self.crossing_commands[:, 0] = config.crossing_speed_m_s
         if config.stair_crossing_speed_m_s is not None:
             self.crossing_commands[self.kind == stairs, 0] = config.stair_crossing_speed_m_s
+        self._obstacle_speeds_m_s = tuple(config.obstacle_crossing_speeds_m_s)
+        if self._obstacle_speeds_m_s:
+            self._obstacle_indices = (self.kind == KINDS.index("obstacles")).nonzero().flatten()
+            speed_count = len(self._obstacle_speeds_m_s)
+            self._obstacle_speed_indices = (
+                torch.arange(self._obstacle_indices.numel(), device=gs.device) % speed_count
+            )
+            speeds = self.crossing_commands.new_tensor(self._obstacle_speeds_m_s)
+            self.crossing_commands[self._obstacle_indices, 0] = speeds[self._obstacle_speed_indices]
+            self._obstacle_events = torch.zeros(
+                (3, speed_count, self.num_levels), dtype=torch.long, device=gs.device
+            )
         self._probes = torch.tensor(HEIGHT_PROBES_M, device=gs.device)
         self._origin_y = torch.zeros((len(KINDS), self.num_levels), device=gs.device)
         self._finish_x = torch.zeros_like(self._origin_y)
@@ -182,7 +201,7 @@ class TerrainCurriculum:
         crossed = (base_pos[:, 0] >= self._finish_x[self.kind, self.level]) & ~outside
         return self.crossing & crossed, self.crossing & outside
 
-    def advance(self, done: torch.Tensor, success: torch.Tensor) -> None:
+    def advance(self, done: torch.Tensor, success: torch.Tensor, outside: torch.Tensor) -> None:
         failure = done & self.crossing & ~success
         if self.platform_indices.numel():
             success = success.clone()
@@ -193,9 +212,16 @@ class TerrainCurriculum:
         index = self.kind * self.num_levels + self.level
         self._wins.view(-1).scatter_add_(0, index, success.long())
         self._failures.view(-1).scatter_add_(0, index, failure.long())
+        if self._obstacle_speeds_m_s:
+            obstacles = self._obstacle_indices
+            speed_level = self._obstacle_speed_indices * self.num_levels + self.level[obstacles]
+            events = torch.stack((success[obstacles], failure[obstacles], outside[obstacles]))
+            self._obstacle_events.flatten(1).scatter_add_(
+                1, speed_level.expand(events.shape[0], -1), events.long()
+            )
         self.level = (self.level + success.long() - failure.long()).clamp(0, self.num_levels - 1)
 
-    def metrics(self) -> dict:
+    def metrics(self, sampled_commands: torch.Tensor | None = None) -> dict:
         counts = torch.bincount(
             self.kind * self.num_levels + self.level, minlength=len(KINDS) * self.num_levels
         ).reshape(len(KINDS), self.num_levels)
@@ -213,4 +239,19 @@ class TerrainCurriculum:
                 "crossings": wins,
                 "failures": failures,
             }
+        if self._obstacle_speeds_m_s:
+            wins, failures, exits = self._obstacle_events.tolist()
+            obstacle_metrics = {
+                "speeds_m_s": self._obstacle_speeds_m_s,
+                "crossings": wins,
+                "failures": failures,
+                "lane_exits": exits,
+            }
+            if sampled_commands is not None:
+                motion = sampled_commands[:, self._obstacle_indices, 0]
+                speeds = motion.new_tensor(self._obstacle_speeds_m_s)
+                obstacle_metrics["command_steps"] = (
+                    (motion.unsqueeze(-1) == speeds).sum(dim=(0, 1)).tolist()
+                )
+            metrics["obstacle_speed"] = obstacle_metrics
         return metrics

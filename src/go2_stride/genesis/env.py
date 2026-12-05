@@ -52,6 +52,8 @@ class VelocityTrackingConfig:
     foot_air_time: float = 0.4
     stair_hind_clearance: float = 0.0
     diagonal_contact: float = 0.1
+    flat_forward_diagonal_bonus: float = 0.0
+    flat_forward_front_hind_penalty: float = 0.0
     fall: float = 2.0
     friction_ratio: tuple[float, float] = (0.75, 1.25)
     foot_slip: float = 0.0
@@ -74,6 +76,9 @@ class VelocityTrackingConfig:
                 )
         if not isfinite(self.stair_hind_clearance) or self.stair_hind_clearance < 0:
             raise ValueError("Stair hind-foot clearance weight must be finite and nonnegative")
+        for value in (self.flat_forward_diagonal_bonus, self.flat_forward_front_hind_penalty):
+            if not isfinite(value) or value < 0:
+                raise ValueError("Forward contact pattern weights must be finite and nonnegative")
         if not isfinite(self.foot_slip) or self.foot_slip < 0:
             raise ValueError("Foot slip weight must be finite and nonnegative")
         if not isfinite(self.lateral_stance_penalty) or self.lateral_stance_penalty < 0:
@@ -528,6 +533,22 @@ class Go2VelocityTracking:
             )
         }
 
+    def _contact_gait_reward(self, contact: torch.Tensor) -> torch.Tensor:
+        config = self.config
+        fl, fr, rl, rr = contact.unbind(dim=-1)
+        diagonal = (fl == rr) & (fr == rl) & (fl != fr)
+        vx, vy, yaw = self.commands.unbind(dim=-1)
+        straight = (vx.abs() >= 0.3) & (vy.abs() < 0.25) & (yaw.abs() < 0.25)
+        if self.terrain is not None:
+            straight = straight & ~self.terrain.crossing
+        value = config.diagonal_contact * (diagonal & straight)
+        if config.flat_forward_diagonal_bonus or config.flat_forward_front_hind_penalty:
+            straight_forward = straight & (vx > 0) & (vy == 0) & (yaw == 0)
+            front_hind = (fl == fr) & (rl == rr) & (fl != rl)
+            value = value + config.flat_forward_diagonal_bonus * (straight_forward & diagonal)
+            value = value - config.flat_forward_front_hind_penalty * (straight_forward & front_hind)
+        return value
+
     def step(self, action: torch.Tensor) -> Transition:
         config = self.config
         measure_hind_clearance = self._stair_indices is not None and self._stair_indices.numel() > 0
@@ -551,9 +572,6 @@ class Go2VelocityTracking:
         touchdown = contact * (self.air_time_s - min_air_s).clamp(0, 0.18)
         self.air_time_s = torch.where(contact, 0, self.air_time_s + self.control.period_s)
 
-        fl, fr, rl, rr = contact.unbind(dim=-1)
-        diagonal = (fl == rr) & (fr == rl) & (fl != fr)
-        straight = (self.commands[:, 0].abs() >= 0.3) & (self.commands[:, 1:].abs().amax(-1) < 0.25)
         torque = self.robot.get_dofs_control_force(self.dofs) / self.torque_limit
         velocity = torch.cat((state.base_velocity[:, :2], state.base_omega[:, 2:3]), dim=-1)
         tracking_error_sq = (velocity - self.commands).square()
@@ -581,7 +599,6 @@ class Go2VelocityTracking:
             terminated = terminated | outside
             truncated = truncated | crossed
             base_height = base_height - self.terrain.height_at(state.base_pos[:, None, :2])[:, 0]
-            diagonal = diagonal & ~self.terrain.crossing
         truncated = truncated & ~terminated
         reward = (
             config.tracking_linear
@@ -589,7 +606,7 @@ class Go2VelocityTracking:
             + config.tracking_yaw * torch.exp(-tracking_error_sq[:, 2] / yaw_error_scale)
             + config.directional_progress * progress
             + config.foot_air_time * touchdown.sum(dim=-1) * moving
-            + config.diagonal_contact * diagonal * straight
+            + self._contact_gait_reward(contact)
             - config.upright * gravity[:, :2].square().sum(dim=-1)
             - config.base_height * (base_height - config.base_height_target_m).square()
             - config.vertical_velocity * state.base_velocity[:, 2].square()

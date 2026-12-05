@@ -10,9 +10,9 @@
 
 ## 接触前窗口
 
-以 [#299 的本体 Actor](https://github.com/Mtrya/go2-stride/releases/tag/left-turn-reference-windows-t4) 从对齐的站姿出发，先停 0.60 s，再执行 +0.50 m/s 前进。双端以 50 Hz 采集探针，地面高超过 1 µm 计为可见。Genesis 从控制步结束的碰撞报告读取足球几何接触，MuJoCo 以 2 ms 物理步探测足球接触。两端轨迹各自演进。
+以 [#299 的本体 Actor](https://github.com/Mtrya/go2-stride/releases/tag/left-turn-reference-windows-t4) 从对齐的站姿出发，先停 0.60 s，再执行 +0.50 m/s 前进。双端以 50 Hz 采集探针，地面高超过 1 µm 计为可见。Genesis 从控制步结束的碰撞报告读取足端球形碰撞体接触，MuJoCo 以 2 ms 物理步探测足端球形碰撞体接触。两端轨迹各自演进。
 
-| 地形 | 仿真器 | 探针首见 | 足球首触 | 起步前可见帧 | 前进且首触前可见帧 |
+| 地形 | 仿真器 | 探针首见 | 足端首触 | 起步前可见帧 | 前进且首触前可见帧 |
 | --- | --- | ---: | --- | ---: | ---: |
 | 80 mm 台阶 | Genesis | 1.160 s | 2.200 s，左前足 | 0 | 52 |
 | 80 mm 台阶 | MuJoCo | 1.200 s | 2.158 s，右前足 | 0 | 48 |

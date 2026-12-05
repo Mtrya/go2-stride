@@ -398,3 +398,64 @@ def test_symmetric_flat_config_sends_four_signed_commands_and_stop() -> None:
         }
     finally:
         gs.destroy()
+
+
+def test_obstacle_layouts_match_seeded_collision_geometry_and_balance_speeds(tmp_path) -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            16,
+            ControlConfig(),
+            VelocityTrackingConfig(),
+            TerrainCurriculumConfig(
+                obstacle_layouts_per_level=2, obstacle_crossing_speeds_m_s=(0.34, 0.50)
+            ),
+        )
+        terrain = env.terrain
+        obstacles = (terrain.kind == KINDS.index("obstacles")).nonzero(as_tuple=True)[0]
+        torch.testing.assert_close(
+            terrain.crossing_commands[obstacles, 0], torch.tensor((0.34, 0.50, 0.34, 0.50))
+        )
+        origins = terrain.origin_y()[obstacles]
+        assert origins[0] == origins[1]
+        assert origins[2] == origins[3]
+        assert origins[0] != origins[2]
+        courses = [
+            course for course in terrain.courses
+            if course["terrain"] == "obstacles" and course["level"] == 0
+        ]
+        assert len(courses) == 2
+        assert len({course["seed"] for course in courses}) == 2
+        for course in courses:
+            layout = course["layout"]
+            scene = generate_terrain(
+                tmp_path / str(layout),
+                "obstacles",
+                seed=course["seed"],
+                parameter_overrides=course["parameters"],
+            )
+            model = mujoco.MjModel.from_xml_path(str(scene))
+            data = mujoco.MjData(model)
+            mujoco.mj_forward(model, data)
+            centers = np.array([model.geom(f"stride_obstacle_{n}").pos for n in range(4)])
+            points = torch.tensor(centers[:, :2], dtype=torch.float)
+            indices = obstacles[2 * layout : 2 * layout + 2]
+            query = points.expand(2, -1, -1).clone()
+            query[..., 1] += terrain.origin_y()[indices, None]
+            actual = terrain.height_at(query, env_indices=indices)
+            expected = torch.tensor(2 * centers[:, 2], dtype=torch.float).expand_as(actual)
+            torch.testing.assert_close(actual, expected, atol=2e-6, rtol=0)
+
+        crossing = env.state.base_pos.clone()
+        crossing[obstacles, 0] = courses[0]["finish_x_m"] + 0.02
+        success, outside = terrain.route_status(crossing)
+        assert success[obstacles].all() and not outside[obstacles].any()
+        terrain.advance(success, success, outside)
+        assert terrain.metrics()["obstacle_layouts"]["crossings"] == [[2, 0, 0], [2, 0, 0]]
+        assert terrain.level[obstacles].tolist() == [1] * 4
+    finally:
+        gs.destroy()

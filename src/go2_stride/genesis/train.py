@@ -195,8 +195,11 @@ def main(argv: list[str] | None = None) -> int:
                 if args.init_window_from_mlp
                 else initial_policy.config.window_hidden_sizes
             )
-            policy_config = replace(policy_config, window_hidden_sizes=window_widths)
-            flat_policy_config = replace(flat_policy_config, window_hidden_sizes=window_widths)
+            if "window_hidden_sizes" not in policy_settings:
+                policy_config = replace(policy_config, window_hidden_sizes=window_widths)
+                flat_policy_config = replace(flat_policy_config, window_hidden_sizes=window_widths)
+            elif args.init_window_from_mlp and policy_config.window_hidden_sizes != window_widths:
+                parser.error("--init-window-from-mlp requires window widths matching the source MLP")
         compatible = (policy_config, flat_policy_config)
         if args.init_window_from_mlp:
             compatible = tuple(

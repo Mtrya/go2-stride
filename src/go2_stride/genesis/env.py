@@ -54,6 +54,7 @@ class VelocityTrackingConfig:
     diagonal_contact: float = 0.1
     flat_forward_diagonal_bonus: float = 0.0
     flat_forward_front_hind_penalty: float = 0.0
+    flat_forward_timing_penalty: float = 0.0
     fall: float = 2.0
     friction_ratio: tuple[float, float] = (0.75, 1.25)
     foot_slip: float = 0.0
@@ -76,7 +77,11 @@ class VelocityTrackingConfig:
                 )
         if not isfinite(self.stair_hind_clearance) or self.stair_hind_clearance < 0:
             raise ValueError("Stair hind-foot clearance weight must be finite and nonnegative")
-        for value in (self.flat_forward_diagonal_bonus, self.flat_forward_front_hind_penalty):
+        for value in (
+            self.flat_forward_diagonal_bonus,
+            self.flat_forward_front_hind_penalty,
+            self.flat_forward_timing_penalty,
+        ):
             if not isfinite(value) or value < 0:
                 raise ValueError("Forward contact pattern weights must be finite and nonnegative")
         if not isfinite(self.foot_slip) or self.foot_slip < 0:
@@ -265,6 +270,9 @@ class Go2VelocityTracking:
         self.commands = torch.zeros(num_envs, 3, device=self.device)
         self.previous_action = torch.zeros(num_envs, ACTION_SIZE, device=self.device)
         self.air_time_s = torch.zeros(num_envs, len(self.feet), device=self.device)
+        self._gait_support_time_s = (
+            torch.zeros_like(self.air_time_s) if config.flat_forward_timing_penalty else None
+        )
         self._lateral_stance_time_s = None
         if config.lateral_stance_penalty:
             self._lateral_stance_time_s = torch.zeros_like(self.air_time_s)
@@ -398,6 +406,8 @@ class Go2VelocityTracking:
         self.robot.set_qpos(qpos, envs_idx=done, zero_velocity=True)
         self.previous_action.masked_fill_(done[:, None], 0)
         self.air_time_s.masked_fill_(done[:, None], 0)
+        if self._gait_support_time_s is not None:
+            self._gait_support_time_s.masked_fill_(done[:, None], 0)
         if self._lateral_stance_time_s is not None:
             self._lateral_stance_time_s.masked_fill_(done[:, None], 0)
         if self.config.pure_yaw_stance_min_rad_s is not None:
@@ -533,6 +543,19 @@ class Go2VelocityTracking:
             )
         }
 
+    def _contact_timing_cost(self, contact: torch.Tensor) -> torch.Tensor:
+        support = self._gait_support_time_s
+        support.add_(self.control.period_s).masked_fill_(~contact, 0)
+        durations = torch.stack((support, self.air_time_s), dim=1)
+        # Compare stance with stance and swing with swing within each diagonal.
+        diagonal = durations[..., :2] - durations[..., (3, 2)]
+        # The fore pair and the hind pair each belong to opposing diagonals.
+        opposite = durations[..., (0, 2)] - durations.flip((1,))[..., (1, 3)]
+        cap_s = 0.14
+        same_phase_cost = diagonal.abs().clamp_max(cap_s).mean(dim=(1, 2))
+        opposite_phase_cost = opposite.abs().clamp_max(cap_s).mean(dim=(1, 2))
+        return (same_phase_cost + opposite_phase_cost) / (2 * cap_s)
+
     def _contact_gait_reward(self, contact: torch.Tensor) -> torch.Tensor:
         config = self.config
         fl, fr, rl, rr = contact.unbind(dim=-1)
@@ -542,11 +565,14 @@ class Go2VelocityTracking:
         if self.terrain is not None:
             straight = straight & ~self.terrain.crossing
         value = config.diagonal_contact * (diagonal & straight)
+        straight_forward = straight & (vx > 0) & (vy == 0) & (yaw == 0)
         if config.flat_forward_diagonal_bonus or config.flat_forward_front_hind_penalty:
-            straight_forward = straight & (vx > 0) & (vy == 0) & (yaw == 0)
             front_hind = (fl == fr) & (rl == rr) & (fl != rl)
             value = value + config.flat_forward_diagonal_bonus * (straight_forward & diagonal)
             value = value - config.flat_forward_front_hind_penalty * (straight_forward & front_hind)
+        if self._gait_support_time_s is not None:
+            timing_cost = self._contact_timing_cost(contact)
+            value = value - config.flat_forward_timing_penalty * timing_cost * straight_forward
         return value
 
     def step(self, action: torch.Tensor) -> Transition:

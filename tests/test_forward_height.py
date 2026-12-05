@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import torch
 
+from go2_stride.genesis.continuation import build_model_settings
 from go2_stride.interface import OBSERVATION_SIZE, ControlConfig
 from go2_stride.mujoco.eval import CommandSegment, evaluate_checkpoint_in_mujoco
 from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
@@ -13,15 +14,16 @@ from go2_stride.perception import scale_height_contrast
 from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
 
 
-@pytest.mark.parametrize("scale", (1.0, 4.0))
+@pytest.mark.parametrize(("scale", "encoder_sizes"), ((1.0, ()), (4.0, ()), (1.0, (8, 4))))
 def test_forward_height_checkpoint_uses_the_same_observations_in_evaluation(
-    tmp_path, scale
+    tmp_path, scale, encoder_sizes
 ) -> None:
     offsets = ((0.25, 0.0), (0.43, 0.0), (0.68, 0.0))
     config = PolicyConfig(
         actor_obs_size=OBSERVATION_SIZE + len(offsets),
         forward_height_probes_m=offsets,
         forward_height_contrast_scale=scale,
+        forward_height_encoder_sizes=encoder_sizes,
     )
     control = ControlConfig()
     scene = generate_terrain(tmp_path / "stairs", "stairs")
@@ -35,12 +37,39 @@ def test_forward_height_checkpoint_uses_the_same_observations_in_evaluation(
     loaded, _ = load_policy(checkpoint)
     assert loaded.config.forward_height_probes_m == offsets
     assert loaded.config.forward_height_contrast_scale == scale
+    assert loaded.config.forward_height_encoder_sizes == encoder_sizes
     summary, _ = evaluate_checkpoint_in_mujoco(
         checkpoint,
         schedule=(CommandSegment(0.08, 0.15, 0.0, 0.0),),
         scene_path=scene,
     )
     assert summary.finite and summary.completed_steps == 4
+
+
+def test_forward_encoder_actions_and_gradients_use_the_height_scan(tmp_path) -> None:
+    offsets = ((0.25, 0.0), (0.43, 0.0), (0.68, 0.0))
+    model = build_model_settings(
+        {"policy": {"forward_height_probes_m": offsets, "forward_height_encoder_sizes": [8, 4]}}
+    )
+    scans = []
+    for kind in ("flat", "stairs"):
+        scene = generate_terrain(tmp_path / kind, kind)
+        sim = Go2MuJoCoSim(scene)
+        pose = sim.reset_to_standing(base_pos_m=(0.30, 0.0, 0.30))
+        scans.append(MuJoCoHeightSensor(sim, offsets).measure(pose))
+    height_observations = torch.tensor(np.stack(scans), dtype=torch.float32)
+    observations = torch.cat((torch.zeros(2, OBSERVATION_SIZE), height_observations), dim=-1)
+
+    with torch.random.fork_rng():
+        torch.manual_seed(7)
+        policy = ActorCritic(model.policy_config)
+    action = policy(observations)
+    assert (action[0] - action[1]).abs().max() > 1e-6
+    (action[0] - action[1]).square().sum().backward()
+    assert all(
+        tensor.grad is not None and torch.count_nonzero(tensor.grad)
+        for tensor in policy.actor.height_encoder.parameters()
+    )
 
 
 @pytest.mark.parametrize("scale", (1.0, 4.0))

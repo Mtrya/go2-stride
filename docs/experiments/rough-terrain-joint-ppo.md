@@ -66,6 +66,33 @@ done
 
 开场及前进偏航在训练模拟器已出现，固定站姿目标在两端都几乎无偏航。纯右转指令在 1.00 s 接入，下一采样时刻两端偏航速度均达到约 −0.57 rad/s。到 3.00 s，Genesis 仍为 −0.477 rad/s，MuJoCo 已降至 −0.030 rad/s。后续诊断可对齐接令后两秒的关节目标和触地状态，检查持续转动从何处开始丢失。各窗口中位数均由配对原始轨迹复算。 [双端复核结果](https://github.com/Mtrya/go2-stride/issues/275#issuecomment-7436930534)
 
+### 第 400 与 900 次权重的纯转向复跑
+
+[#280](https://github.com/Mtrya/go2-stride/issues/280) 复用第 300 次的双端平地回放。第 400 次和第 900 次权重分别使用 ±0.40 rad/s 纯转，1 s 静止、6 s 转向、1 s 归零。另跑全程零指令与固定名义关节目标。两端使用名义摩擦、20 ms 控制步和确定性推理。各路线的初始 Actor 观测逐项相同。Colab CPU 上，Genesis 1.5.0 和 MuJoCo 4.1.0 的 16 条回放各完成 400 步，均无跌倒。 [原训练权重](https://github.com/Mtrya/go2-stride/releases/tag/joint-terrain-ppo-t4) · [回放代码基线](https://github.com/Mtrya/go2-stride/commit/a1eb1898dc363a88375d3a381c28af2b54542f21)
+
+表中偏航是 4–7 s 的中位数，完整摆动取整个 6 s 指令段，足端顺序为左前、右前、左后、右后。Genesis 以足连杆垂直接触力超过 1 N 判为支撑，MuJoCo 使用足端球形碰撞体与外部几何的接触。两端分别用各自的接触信号统计连续支撑期间的足端球心水平速度。
+
+| 权重和指令 | Genesis 偏航（rad/s） | MuJoCo 偏航（rad/s） | Genesis 完整摆动次数 | MuJoCo 完整摆动次数 |
+| --- | ---: | ---: | --- | --- |
+| 400 左转 | +0.134 | +0.245 | 6／29／0／1 | 37／0／0／38 |
+| 400 右转 | −0.005 | −0.306 | 0／0／0／0 | 38／0／0／37 |
+| 900 左转 | +0.321 | +0.313 | 26／7／0／19 | 28／0／0／24 |
+| 900 右转 | −0.008 | −0.010 | 0／0／0／0 | 0／0／0／1 |
+
+第 900 次右转接令后两端都产生转动，1.00–1.24 s 的偏航中位数为 −0.559 和 −0.541 rad/s，2–3 s 已降至 −0.048 和 −0.043 rad/s。2–3 s 内两端 12 关节目标的逐帧 RMS 差中位数为 0.028 rad，右前腿目标对实际的相应误差为 0.207 和 0.208 rad。两端右前和左后全程保持支撑，左前全程无接触。固定名义站姿的对照四足全程保持接触，两端偏航接近零。
+
+第 400 次右转在 Genesis 同样衰减到近零。MuJoCo 在 1.5–2 s 转慢，随后恢复到稳定的 −0.306 rad/s，右前和左后全程支撑，右后在连续支撑内的足端球心水平滑速中位数为 0.241 m/s。此时两端 4–7 s 的目标差中位数为 0.189 rad。结合第 300 次在 MuJoCo 失去右转、第 400 次在 MuJoCo 恢复右转以及第 900 次两端停转，迁移差异随权重而变。第 900 次的缺口已在 Genesis 复现，且两端左转均有足缺摆。后续先检验训练端能否产生两向都换脚的转向，再用配对回放核对迁移。 [双端轨迹、代码与独立复算](https://github.com/Mtrya/go2-stride/releases/tag/paired-yaw-replay)
+
+从代码基线的仓库根目录运行。`weights` 用联合训练归档中的 `joint-training` 目录，`archive` 指向解包后的配对回放归档。
+
+```bash
+archive=/path/to/paired-yaw-replay
+weights=/path/to/joint-training
+OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 uv run --locked --extra genesis python \
+  "$archive/paired_yaw.py" "$weights" yaw-output
+python /path/to/audit_yaw.py yaw-output
+```
+
 ### 同布局的 55 mm 障碍双模拟器复跑
 
 [#279](https://github.com/Mtrya/go2-stride/issues/279) 在同一开发障碍布局（种子 103）比较第 900 次与第 1,000 次权重。基于 [a76d8b2](https://github.com/Mtrya/go2-stride/commit/a76d8b21455ad483f220328d7bbb1d22224b04f5)，在 Colab CPU 用 Python 3.13.18、Genesis 1.5.0 和 MuJoCo 4.1.0。两端核对障碍位置和尺寸、2.25 m 终点和 ±0.35 m 侧界，固定名义足端摩擦、初姿和 20 ms 控制步，用确定性推理。Genesis 沿用训练建场和关节 PD，回放保留课程过线或出界后的物理轨迹。两套指令分别是原常规序列和 0.50 m/s 前进、在 2.00–3.00 s 暂停的训练式序列。均使用 10.62 s 时窗。用清障和出侧界的先后顺序比较长回放。 [Dao 与 Fern 的配对状态比较](https://arxiv.org/html/2604.11090#S3)

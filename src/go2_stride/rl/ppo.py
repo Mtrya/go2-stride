@@ -77,6 +77,13 @@ class PolicyStep:
         return self.raw_action.tanh()
 
 
+@dataclass(frozen=True)
+class ActorSupervision:
+    actions: torch.Tensor
+    selected: torch.Tensor
+    weight: float
+
+
 class RolloutBuffer:
     """Fixed-horizon storage, with one batch of parallel environments per step."""
 
@@ -169,7 +176,9 @@ class PPO:
             next_actor_state,
         )
 
-    def update(self, rollout: RolloutBuffer) -> dict[str, float]:
+    def update(
+        self, rollout: RolloutBuffer, supervision: ActorSupervision | None = None
+    ) -> dict[str, float]:
         if rollout.position != rollout.steps:
             raise ValueError("Fill the rollout buffer before updating PPO")
         config = self.config
@@ -195,6 +204,15 @@ class PPO:
         actor_obs = samples(rollout.actor_obs)
         critic_obs = samples(rollout.critic_obs)
         raw_actions = samples(rollout.raw_actions)
+        if supervision is not None:
+            if (
+                supervision.actions.shape != rollout.raw_actions.shape
+                or supervision.selected.shape != rollout.rewards.shape
+            ):
+                raise ValueError("Actor supervision must match the rollout shape")
+            target_actions = samples(supervision.actions.detach())
+            target_selection = samples(supervision.selected)
+            supervised_error = actor_obs.new_zeros(())
         old_log_probs = samples(rollout.log_probs)
         advantages = samples(advantages)
         returns = samples(returns)
@@ -229,6 +247,14 @@ class PPO:
                 value_loss = value_loss.mean()
                 entropy = squashed_entropy(distribution).mean()
                 loss = policy_loss + config.value_coef * value_loss - config.entropy_coef * entropy
+                if supervision is not None:
+                    selected = target_selection[batch]
+                    squared_error = (
+                        (distribution.loc.tanh() - target_actions[batch]).square().mean(dim=-1)
+                    )
+                    batch_error = squared_error.masked_fill(~selected, 0).sum()
+                    loss = loss + supervision.weight * batch_error / selected.sum().clamp_min(1)
+                    supervised_error += batch_error.detach()
 
                 self.optimizer.zero_grad(set_to_none=True)
                 loss.backward()
@@ -261,7 +287,7 @@ class PPO:
         # Sampling, value bootstraps and PPO ratios all use the same moments for a rollout.
         self.policy.update_observation_stats(rollout.actor_obs, rollout.critic_obs)
         policy_loss, value_loss, entropy = (totals / sample_count).tolist()
-        return {
+        metrics = {
             "policy_loss": policy_loss,
             "value_loss": value_loss,
             "entropy": entropy,
@@ -269,3 +295,10 @@ class PPO:
             "learning_rate": group["lr"],
             "actor_learning_rate": actor_learning_rate,
         }
+        if supervision is not None:
+            supervised_samples = target_selection.sum().item()
+            metrics["actor_supervision_samples"] = supervised_samples
+            metrics["actor_supervision_mse"] = supervised_error.item() / max(
+                1, supervised_samples * config.epochs
+            )
+        return metrics

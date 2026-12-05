@@ -1,12 +1,10 @@
 """Load fixed Go2 actor references for the left-turn state-window comparison."""
 
-from hashlib import file_digest
 from pathlib import Path
 
 import numpy as np
-import torch
 
-from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE
+from go2_stride.genesis.actor_reference import actor_replay, read_actor_reference
 from go2_stride.rl.policy import ActorCritic
 from go2_stride.rl.ppo import ActorReplay
 
@@ -15,29 +13,12 @@ def left_yaw_references(
     folder: Path, policy: ActorCritic, sustained: bool, seed: int
 ) -> tuple[tuple[ActorReplay, ...], dict]:
     """Build two left-turn banks and two fixed baselines with independent sampling."""
-    parameter = next(policy.parameters())
     records = {}
     hashes = {}
     for name in ("turn-left", "turn-right", "obstacles-55mm"):
-        path = folder / f"{name}.npz"
-        with path.open("rb") as stream:
-            hashes[name] = file_digest(stream, "sha256").hexdigest()
-        with np.load(path, allow_pickle=False) as release:
-            observations, actions, time = (
-                release[key] for key in ("observations", "actions", "time_s")
-            )
-        if (
-            time.ndim != 1
-            or not len(time)
-            or observations.shape != (len(time), OBSERVATION_SIZE)
-            or actions.shape != (len(time), ACTION_SIZE)
-            or not np.isfinite(observations).all()
-            or not np.isfinite(actions).all()
-            or not np.isfinite(time).all()
-            or not (np.abs(actions) <= 1).all()
-            or not (np.diff(time) > 0).all()
-        ):
-            raise ValueError(f"Invalid Go2 reference arrays in {path}")
+        observations, actions, time, hashes[name] = read_actor_reference(
+            folder / f"{name}.npz", with_time=True
+        )
         records[name] = (observations, actions, time)
 
     left_obs, left_actions, time = records["turn-left"]
@@ -53,13 +34,8 @@ def left_yaw_references(
         ("obstacle", *records["obstacles-55mm"][:2]),
     )
     replays = tuple(
-        ActorReplay(
-            name,
-            parameter.new_tensor(observations),
-            parameter.new_tensor(actions),
-            batch_size=64,
-            weight=0.25,
-            generator=torch.Generator(device=parameter.device).manual_seed(seed + index),
+        actor_replay(
+            policy, name, observations, actions, batch_size=64, weight=0.25, seed=seed + index
         )
         for index, (name, observations, actions) in enumerate(banks)
     )

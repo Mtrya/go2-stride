@@ -287,6 +287,8 @@ def main(argv: list[str] | None = None) -> int:
                     metrics["terrain"] = env.terrain.metrics(sampled_commands)
                 if environment.pure_yaw_stance_min_rad_s is not None:
                     metrics["pure_yaw_stance"] = env.pure_yaw_stance_metrics()
+                    # The Gaussian's standard deviation is shared across rollout states.
+                    metrics["mean_raw_action_std"] = rollout.stds[0, 0].mean().item()
                 line = json.dumps(metrics, allow_nan=False)
                 log.write(line + "\n")
                 if iteration == 1 or iteration % 10 == 0 or iteration == training.iterations:

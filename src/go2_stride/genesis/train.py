@@ -16,6 +16,8 @@ from go2_stride.genesis.continuation import (
     build_model_settings,
     read_settings,
 )
+from go2_stride.genesis.left_yaw_supervision import LeftYawSupervision
+from go2_stride.interface import OBSERVATION_SIZE
 from go2_stride.rl.policy import (
     ActorCritic,
     initialize_window_from_mlp,
@@ -115,9 +117,11 @@ def main(argv: list[str] | None = None) -> int:
     training = TrainingConfig(**(settings.get("training", {}) | overrides))
     environment = VelocityTrackingConfig(**settings.get("environment", {}))
     terrain = TerrainCurriculumConfig(**settings["terrain"]) if "terrain" in settings else None
-    ppo_config = replace(
-        PPOConfig(minibatch_size=2048, entropy_coef=0.004), **settings.get("ppo", {})
-    )
+    ppo_settings = dict(settings.get("ppo", {}))
+    left_yaw_supervision_coef = ppo_settings.pop("left_yaw_supervision_coef", 0.0)
+    if not isfinite(left_yaw_supervision_coef) or left_yaw_supervision_coef < 0:
+        parser.error("left_yaw_supervision_coef must be finite and nonnegative")
+    ppo_config = replace(PPOConfig(minibatch_size=2048, entropy_coef=0.004), **ppo_settings)
     policy_settings = settings.get("policy", {})
     if unknown_policy_settings := policy_settings.keys() - ALLOWED_POLICY_SETTINGS:
         parser.error(f"Unknown policy settings: {', '.join(sorted(unknown_policy_settings))}")
@@ -130,6 +134,12 @@ def main(argv: list[str] | None = None) -> int:
     control = model_settings.control
     flat_policy_config = model_settings.flat_policy_config
     policy_config = model_settings.policy_config
+    if left_yaw_supervision_coef and (
+        args.init_policy is None
+        or policy_config.actor_history != "none"
+        or policy_config.actor_obs_size != OBSERVATION_SIZE
+    ):
+        parser.error("Left-yaw supervision requires a proprioceptive MLP checkpoint")
     initial_policy = None
     if args.init_window_from_mlp and (
         args.init_policy is None or policy_config.actor_history != "window"
@@ -211,6 +221,14 @@ def main(argv: list[str] | None = None) -> int:
                     with torch.no_grad():
                         policy.log_std.copy_(initial_policy.log_std)
         learner = PPO(policy.train(), ppo_config)
+        left_yaw_supervision = None
+        if left_yaw_supervision_coef:
+            left_yaw_supervision = LeftYawSupervision(policy, control, left_yaw_supervision_coef)
+            flat = (
+                torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
+                if env.terrain is None
+                else ~env.terrain.crossing
+            )
         rollout = RolloutBuffer(training.rollout_steps, env.num_envs, policy_config, env.device)
         sampled_commands = env.commands.new_empty((training.rollout_steps, *env.commands.shape))
 
@@ -232,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
                 config["init_window_from_mlp"] = True
             if args.init_forward_height:
                 config["init_forward_height"] = True
+        if "left_yaw_supervision_coef" in settings.get("ppo", {}):
+            config["ppo"]["left_yaw_supervision_coef"] = left_yaw_supervision_coef
         if env.terrain is not None:
             config["terrain"] = asdict(terrain) | {
                 "kind_order": KINDS,
@@ -269,7 +289,12 @@ def main(argv: list[str] | None = None) -> int:
                         falls += outcome.fell.sum()
 
                 count = training.rollout_steps * env.num_envs
-                metrics = learner.update(rollout)
+                supervision = (
+                    left_yaw_supervision.targets(rollout.actor_obs, sampled_commands, flat)
+                    if left_yaw_supervision is not None
+                    else None
+                )
+                metrics = learner.update(rollout, supervision)
                 metrics.update(
                     iteration=iteration,
                     mean_reward=rollout.rewards.mean().item(),

@@ -334,3 +334,44 @@ uv run --locked --extra genesis python "$archive/paired-tools/paired_turns.py" \
   "$run/paired-200" "$run/training/policy-0200.pt"
 python /path/to/audit_fresh_screen.py "$PWD" "$archive" 1000
 ```
+
+## 用固定镜像参考训练纯左转
+
+[#296](https://github.com/Mtrya/go2-stride/issues/296) 问的是，已能右转的第 900 轮策略能否借助反射后的训练目标学到静止左转，并保留原右转、停步和困难地形通行。两组均从同一 [第 900 轮权重](https://github.com/Mtrya/go2-stride/releases/tag/joint-ppo-yaw-tracking-t4) 初始化。前置回放固定原策略最初 1 秒的站停过程，原权重的纯左转后半段为 +0.016 rad/s，四足均无完整摆动。转向段用右转策略的左右反射动作可达到 +0.333 rad/s，左前、右前、左后、右后各有 11／2／4／13 次完整摆动。该轨迹用于确认固定目标在匹配的转向起点上可行。
+
+两组在同一 Colab T4 上使用种子 1、1,024 并行环境和 24 步采样，奖励、地形与指令课程沿用从零联合训练。每组 100 次更新，在第 50 和 100 次保存权重。监督组仅选平地纵向和横向指令均为零且偏航指令为 +0.30 rad/s 或更高的样本。将这些帧的指令、本体观测与前一步动作作矢状面反射，输入冻结的起始 Actor，再将其有界关节动作反射回目标方向。Actor 的有界均值动作与该目标的均方误差以 0.5 权重加入 PPO 损失。对照组权重为 0。镜像用于训练目标，部署沿用单一普通 Actor。 [实现及执行版本](https://github.com/Mtrya/go2-stride/commit/164b733eee2fd8195243ca9abac5143ae40253af) · [镜像损失原文](https://arxiv.org/html/2403.04359#S3.SS1)
+
+两组的 3 次更新冒烟中，首轮指令计数、摔倒数、转移数及平均奖励一致。监督组三个 rollout 分别有 624 个符合条件的转移。两份冒烟权重均从普通 MuJoCo 入口完成 500 步并保持数值有限。固定回放沿用 10 条平地路线、22 段平地停步和 10 条开发地形。纯转仍要求后半段满足速度误差门槛且每足至少两次完整摆动。
+
+两组各完成 2,457,600 条转移。监督组实际左转样本的有界动作均方误差由第 1 次更新的 0.226 降至第 100 次的 0.033。第 100 次更新时，训练累计纯左／右转平均偏航为对照 +0.384／−0.444 rad/s、监督 +0.353／−0.440 rad/s。训练中的观测来自采样动作和多种接令状态，固定回放由静止起步并使用均值动作。
+
+| 权重 | 平地路线 | 平地停步 | 静止左／右转后半段（rad/s） | 左／右最少逐足完整摆动 | 开发地形 | 55 mm 障碍 |
+| --- | ---: | ---: | --- | --- | ---: | --- |
+| 起始 900 | 5/10 | 22/22 | +0.016／−0.355 | 0／2 | 10/10 | 通过 |
+| 对照 50 | 5/10 | 22/22 | +0.372／−0.357 | 0／0 | 8/10 | 出界后清障 |
+| 对照 100 | 4/10 | 22/22 | +0.013／−0.362 | 0／0 | 10/10 | 通过 |
+| 监督 50 | 4/10 | 22/22 | +0.015／−0.342 | 0／1 | 9/10 | 出界后清障 |
+| 监督 100 | 4/10 | 21/22 | +0.440／−0.279 | 0／1 | 9/10 | 出界后清障 |
+
+对照 50 和监督 100 的静止左转都恢复了可持续偏航，但两份权重各有两足缺摆。前者左前和右后缺摆，后者右前和右后缺摆。监督 100 左前／右前／左后／右后的完整摆动为 45／0／2／0 次，原参考则是 11／2／4／13 次。两组续训后均未保住起点的完整右转。四份权重均通过 45 mm 台阶与 10/10 段开发地形末段停步。55 mm 障碍上，监督 50 在 8.36 s 机身过线，8.38 s 首次越侧界，8.46 s 四足清障。
+
+在成功的镜像左转参考轨迹上逐帧固定观测、动作目标和物理回放，比较同一批输入下的有界动作。监督 100 把接令后 0.5 s 的关节动作 RMS 差从起点的 0.646 降到 0.245，后半段仍为 0.695，接近起点的 0.716。对照 100 的对应数值为 0.664 和 0.733。对同一第 900 轮的原右转轨迹与 55 mm 障碍巡航轨迹，监督 100 的动作 RMS 差分别为 0.134 和 0.133，对照 100 为 0.089 和 0.119。这些同状态推理结果定位了进入与持续阶段的拟合差距，与闭环回放中的换脚结果一起判读。
+
+这组配方学到了部分左转接令动作，尚未在固定回放中实现完整左转，也没有保住已有右转。保留第 900 轮作候选训练起点。后续对照应让监督样本覆盖成功参考的持续阶段，并度量对原有右转和清障动作的保持。 [配置、权重、原始轨迹与复算](https://github.com/Mtrya/go2-stride/releases/tag/left-yaw-supervision-t4)
+
+用发布所列训练提交复跑。把对照归档解包到 `archive`，从起始权重发布中取出 `policy-0900.pt`。评估脚本和两个审计脚本同样可从发布下载。
+
+```bash
+archive=/path/to/extracted-comparison
+initial=/path/to/policy-0900.pt
+run=$(mktemp -d)
+export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 MUJOCO_GL=egl
+for arm in control left-supervision; do
+  uv run --locked --extra genesis go2-genesis-train --device cuda \
+    --config "$archive/$arm.toml" --init-policy "$initial" --output "$run/$arm"
+done
+PYTHONPATH="$PWD/tools" uv run --locked python /path/to/screen.py "$run/screens" \
+  "$initial" "$run/control/policy-0050.pt" "$run/control/policy-0100.pt" \
+  "$run/left-supervision/policy-0050.pt" "$run/left-supervision/policy-0100.pt"
+python /path/to/audit_left_yaw.py "$PWD" "$archive"
+```

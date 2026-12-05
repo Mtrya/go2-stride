@@ -10,6 +10,7 @@ from time import monotonic
 
 import torch
 
+from go2_stride.genesis.actor_reference import configured_actor_references
 from go2_stride.genesis.continuation import (
     ALLOWED_POLICY_SETTINGS,
     CONFIG_SECTIONS,
@@ -92,7 +93,13 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Add zero-initialized forward-height inputs to a proprioceptive window checkpoint",
     )
-    parser.add_argument("--left-yaw-reference-dir", type=Path, help="Load the fixed Go2 references")
+    fixed_references = parser.add_mutually_exclusive_group()
+    fixed_references.add_argument(
+        "--left-yaw-reference-dir", type=Path, help="Load the fixed Go2 references"
+    )
+    fixed_references.add_argument(
+        "--actor-reference-recipe", type=Path, help="JSON mapping of fixed actor reference banks"
+    )
     parser.add_argument(
         "--left-yaw-reference-window",
         choices=("entry", "sustained"),
@@ -143,15 +150,14 @@ def main(argv: list[str] | None = None) -> int:
     policy_config = model_settings.policy_config
     if (args.left_yaw_reference_dir is None) != (args.left_yaw_reference_window is None):
         parser.error("Specify both the left-yaw reference directory and its sampling window")
-    if args.left_yaw_reference_dir is not None and (
+    fixed_reference_requested = bool(args.left_yaw_reference_dir or args.actor_reference_recipe)
+    if fixed_reference_requested and (
         args.init_policy is None
         or policy_config.actor_history != "none"
         or policy_config.actor_obs_size != OBSERVATION_SIZE
         or left_yaw_supervision_coef
     ):
-        parser.error(
-            "Fixed left-yaw references require an MLP checkpoint and zero online supervision"
-        )
+        parser.error("Fixed actor references require an MLP checkpoint and zero online supervision")
     if left_yaw_supervision_coef and (
         args.init_policy is None
         or policy_config.actor_history != "none"
@@ -246,6 +252,10 @@ def main(argv: list[str] | None = None) -> int:
                 policy,
                 args.left_yaw_reference_window == "sustained",
                 training.seed,
+            )
+        if args.actor_reference_recipe is not None:
+            replays, reference_manifest = configured_actor_references(
+                args.actor_reference_recipe, policy, training.seed
             )
         learner = PPO(policy.train(), ppo_config, replays)
         left_yaw_supervision = None

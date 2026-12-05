@@ -287,6 +287,8 @@ def main(argv: list[str] | None = None) -> int:
                     metrics["terrain"] = env.terrain.metrics(sampled_commands)
                 if environment.pure_yaw_stance_min_rad_s is not None:
                     metrics["pure_yaw_stance"] = env.pure_yaw_stance_metrics()
+                if environment.turn_entry_flat_envs:
+                    metrics["turn_entry"] = env.turn_entry.metrics()
                 line = json.dumps(metrics, allow_nan=False)
                 log.write(line + "\n")
                 if iteration == 1 or iteration % 10 == 0 or iteration == training.iterations:

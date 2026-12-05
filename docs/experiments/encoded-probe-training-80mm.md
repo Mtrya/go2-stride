@@ -34,6 +34,8 @@
 
 第 300 次时，Genesis 日志累计记录前视／本体各 458／85 次 80 mm 台阶课程通过、3／0 次 80 mm 离散障碍课程通过。障碍当前最高级分配为 83／7 个环境，两个训练过程中出现的实际难度暴露随各自的通过情况变化。独立脚本从 MuJoCo 的 XML 和原始 CSV 复算了侧界与终点、四足后缘清障、最远位置和前足差值。[训练日志、四份权重、逐帧轨迹和数值核验](https://github.com/Mtrya/go2-stride/releases/tag/encoded-forward-probe-80mm-t4)
 
+台阶两段录像为第 300 次权重的同场景、同指令回放。渲染同时导出的机身和足端 CSV 与原评分回放逐字节一致。 [真实探针](https://github.com/Mtrya/go2-stride/releases/download/encoded-forward-probe-80mm-t4/stairs-full.mp4) · [遮蔽探针](https://github.com/Mtrya/go2-stride/releases/download/encoded-forward-probe-80mm-t4/stairs-masked.mp4)
+
 遮蔽当前探针立即会改变同一个 Actor 的动作，同一权重的闭环回放也在碰到障碍前改变了足端轨迹。第 300 次权重在这条台阶路线从真实读数获得了通过收益，而两条离散障碍回放的差异仍未带来清障。这一观察来自单种子、固定指令和各一条探索路线。两组 Critic 输入不同，组间数据无法单独估计高度编码器对训练速度或成功率的贡献。
 
 ## 复跑

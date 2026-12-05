@@ -152,6 +152,43 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 MUJOCO_GL=egl PYTHONPATH="$PWD/tools" \
   out-mixed-speed/policy-0200.pt replay-mixed-speed-0200
 ```
 
+### 纯转向持续支撑惩罚
+
+[#285](https://github.com/Mtrya/go2-stride/issues/285) 检验逐足过长支撑惩罚能否恢复左右原地转向中的换脚。两组从第 900 次联合 PPO 权重出发，沿用上一节的固定障碍速度配置。前后与横向指令均为零、偏航指令绝对值 ≥0.30 rad/s 时，两组都按方向统计平地纯转采样步数及每足超过 0.35 s 的支撑步数。实验组沿用横移的惩罚权重 0.3 和超时量上限 0.5 s，纯转支撑单独计时。控制组只记录纯转统计。两组均在 Colab T4 上用种子 1、1,024 环境和 24 步展开续训 200 轮。控制组的两份同期权重与 #281 固定组中对应文件的 SHA-256 相同。 [训练代码](https://github.com/Mtrya/go2-stride/commit/ecc75c75696d8c0fcdb1a0ea287839891b6fbd45) · [双端纯转诊断](https://github.com/Mtrya/go2-stride/releases/tag/paired-yaw-replay)
+
+用两端匹配的初始姿态和 ±0.40 rad/s 指令回放起始权重及两个同期检查点。转向通过沿用平地判据，运动段后半窗的三轴绝对误差中位数须分别不超过 0.10 m/s、0.10 m/s、0.20 rad/s，整段每足至少完成两次摆动。另按原口径回归 MuJoCo 的平地走停、组合及开发地形。接触与滑移计算沿用纯转向双端诊断。
+
+两组各完成 4,915,200 条转移。训练期按该方向的纯转指令步数归一后，右前、左后在左转时的长支撑比例由 13.93%／30.96% 降为 12.38%／26.86%，右转时由 12.91%／30.09% 降为 11.42%／28.54%。两个训练臂在左转均记录 127,800 个合格采样步，右转分别为 117,400 和 117,900 步。
+
+五份权重在两个模拟器的 20 条纯转回放均跑满，初始 Actor 观测逐项相同。表中偏航单位为 rad/s，取 4–7 s 的实测中位数。开发地形要求机身过线和四足清障均先于首次出侧界，按常规速度评价。
+
+| 权重 | Genesis 左／右转 | MuJoCo 左／右转 | 平地全路线 | 开发地形 | 45 mm 台阶 | 55 mm 障碍 |
+| --- | --- | --- | ---: | ---: | --- | --- |
+| 起始 | +0.322／−0.008 | +0.313／−0.010 | 5/10 | 5/10 | 通过 | 通过 |
+| 控制 100 | +0.298／−0.027 | +0.283／−0.027 | 5/10 | 7/10 | 通过 | 未到终点 |
+| 控制 200 | +0.283／−0.020 | +0.267／−0.024 | 8/10 | 4/10 | 跌倒 | 未清障 |
+| 惩罚 100 | +0.259／−0.014 | +0.265／−0.018 | 4/10 | 1/10 | 跌倒 | 未到终点 |
+| 惩罚 200 | +0.245／−0.025 | +0.242／−0.026 | 5/10 | 5/10 | 通过 | 未到终点 |
+
+五份权重各自的 22 个平地零指令段均停稳。惩罚 200 的 MuJoCo 左转右前足由控制组的 0 次摆动增加到 2 次，左后足仍保持接触 6 s。Genesis 中左后足有 1 次完整摆动。两端右转仍为四足 0 次完整摆动，右前和左后保持接触 6 s。该配方降低了训练时的长支撑比例，固定右转回放仍停滞，且复杂地形未保住起始权重的高障碍。基于当前单种子对照，结束这一惩罚配方，优先检查静止与已起步时切入纯转是否产生不同的持续转向。 [配置、权重、双端轨迹和独立复算](https://github.com/Mtrya/go2-stride/releases/tag/pure-yaw-stance-t4)
+
+从训练代码对应的仓库根目录复跑。`archive` 指向解包后的实验归档，`initial` 指向联合训练归档中的第 900 次权重。将回放用的权重替换为初始权重、同期训练结果或归档中的相同文件即可复测。
+
+```bash
+archive=/path/to/extracted-comparison
+initial=/path/to/joint-training/policy-0900.pt
+for arm in existing yaw-stance; do
+  OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 uv run --locked --extra genesis go2-genesis-train \
+    --device cuda --config "$archive/$arm.toml" --init-policy "$initial" \
+    --iterations 200 --output "out-$arm"
+done
+OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 PYTHONPATH="$PWD/tools" \
+  uv run --locked --extra genesis python "$archive/screen.py" mujoco-screen \
+  out-yaw-stance/policy-0200.pt
+OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 uv run --locked --extra genesis python \
+  "$archive/paired_turns.py" paired-replay out-yaw-stance/policy-0200.pt
+```
+
 ## 取舍
 
-这一配方在单种子、1,000 次更新内分别得到了较完整的平地走停能力和困难地形通过记录，十个检查点中仍缺同时满足两套判据的权重。保留第 800 次作为平地参照，第 900 次作为高台阶与高障碍参照。双速度续训复盘显示，固定 200 通过 8/10 条平地全路线，为这批联合 PPO 权重的最高值。固定 200 丢失两档 55 mm 清障与 45 mm 台阶。混合 200 保有 55 mm 高速清障，低速出界且高台阶跌倒。继续定位两向纯转未形成完整摆动的原因，正式独立验收等待候选权重冻结。 [纯转向诊断](https://github.com/Mtrya/go2-stride/issues/280) [主策略工单](https://github.com/Mtrya/go2-stride/issues/275) · [独立验收](https://github.com/Mtrya/go2-stride/issues/27)
+这一配方在单种子、1,000 次更新内分别得到了较完整的平地走停能力和困难地形通过记录，十个检查点中仍缺同时满足两套判据的权重。保留第 800 次作为平地参照，第 900 次作为高台阶与高障碍参照。双速度续训复盘显示，固定 200 通过 8/10 条平地全路线，为这批联合 PPO 权重的最高值。固定 200 丢失两档 55 mm 清障与 45 mm 台阶。混合 200 保有 55 mm 高速清障，低速出界且高台阶跌倒。双模拟器纯转诊断与纯转支撑惩罚均显示持续右转和换脚仍有缺口。正式独立验收等待候选权重冻结。 [纯转向诊断](https://github.com/Mtrya/go2-stride/issues/280) [主策略工单](https://github.com/Mtrya/go2-stride/issues/275) · [独立验收](https://github.com/Mtrya/go2-stride/issues/27)

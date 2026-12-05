@@ -40,3 +40,18 @@
 uv sync --locked --no-install-project --no-dev --python 3.13
 bash acceptance-input/run.sh
 ```
+
+## 第二次独立 CPU 复跑
+
+[#347](https://github.com/Mtrya/go2-stride/issues/347) 在另一台 Colab CPU（AMD EPYC 7B12）重新运行同一份权重、锁定版本和全部固定输入。平地 10/10、停步 22/22、开发地形和其停步均 10/10。左原地转左后足有 5 次完整摆动，末段平面速度中位数为 0.062 m/s。第一份独立 CPU 的 0 次和 0.085 m/s 均保留。
+
+| 常规路线 | 第一份独立 CPU | 第二份独立 CPU |
+| --- | --- | --- |
+| 原平地 | 2.98 s 到终点 | 2.98 s 到终点 |
+| 原 10° 坡 | 6.22 s 到终点 | 6.20 s 到终点 |
+| 原 50 mm 台阶 | 未到终点，未清障 | 7.36 s 清障，7.56 s 到终点 |
+| 原上限 60 mm 障碍 | 8.56 s 清障 | 8.22 s 清障 |
+| 预登记新台阶 | 7.34 s 清障 | 7.78 s 清障 |
+| 预登记新障碍 | 9.52 s 清障 | 8.94 s 清障 |
+
+第二次复跑原预留规程 4/4、新变体 2/2，六趟均存活并停稳。八条极端规程仍全部有摔倒，原预留四场景仍在 2.18、4.30、3.26、2.66 s 摔倒。当前得到两套独立证据，证明同一冻结 Actor 可以通过完整常规路线，并记录了左转窄裕量和原预留台阶对运行环境的敏感性。 [第二次复跑配置及逐帧轨迹](https://github.com/Mtrya/go2-stride/releases/tag/four-layout-cross-cpu-repeat) · [当前候选的开发视角录像](https://github.com/Mtrya/go2-stride/releases/download/obstacle-layout-main-candidate-l4/layout-candidate-videos.tar.gz)

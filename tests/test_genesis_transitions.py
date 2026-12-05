@@ -104,7 +104,7 @@ def _batch_task(*, terrain: bool):
         def height_at(positions):
             return (0.1 * levels[:, None]).expand(positions.shape[:-1])
 
-        def advance(done, success):
+        def advance(done, _success, _outside):
             levels.add_(done)
 
         task.terrain = SimpleNamespace(

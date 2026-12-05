@@ -293,6 +293,52 @@ def test_command_modes_resample_on_flat_without_changing_crossing_commands() -> 
         gs.destroy()
 
 
+def test_obstacle_speed_groups_keep_their_commands_and_route_counts() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            8,
+            ControlConfig(),
+            VelocityTrackingConfig(),
+            TerrainCurriculumConfig(
+                obstacle_crossing_speeds_m_s=(0.34, 0.50), crossing_pause_s=1.0
+            ),
+        )
+        obstacles = (env.terrain.kind == KINDS.index("obstacles")).nonzero().flatten()
+        actions = torch.zeros(env.num_envs, ACTION_SIZE)
+        moving = env.commands.clone()
+        torch.testing.assert_close(moving[obstacles, 0], torch.tensor((0.34, 0.50)))
+        env.episode_steps.fill_(env.command_steps - 1)
+        env.step(actions)
+        paused = env.commands.clone()
+        torch.testing.assert_close(paused[obstacles], torch.zeros(2, 3))
+        env.episode_steps.fill_(env.command_steps + env.crossing_pause_steps - 1)
+        env.step(actions)
+        resumed = env.commands.clone()
+        torch.testing.assert_close(resumed[obstacles], moving[obstacles])
+
+        x, y, _ = env.robot.get_link("base").joints[0].qs_idx_local[:3]
+        slow, fast = obstacles.tolist()
+        qpos = env.robot.get_qpos().clone()
+        qpos[slow, x] = 2.30
+        qpos[fast, y] += 0.5
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        step = env.step(actions)
+        assert step.truncated[slow] and not step.terminated[slow]
+        assert step.terminated[fast] and not step.fell[fast]
+        stats = env.terrain.metrics(torch.stack((moving, paused, resumed)))["obstacle_speed"]
+        assert stats["command_steps"] == [2, 2]
+        assert stats["crossings"] == [[1, 0, 0], [0, 0, 0]]
+        assert stats["failures"] == [[0, 0, 0], [1, 0, 0]]
+        assert stats["lane_exits"] == [[0, 0, 0], [1, 0, 0]]
+    finally:
+        gs.destroy()
+
+
 def test_longitudinal_command_floor_preserves_stop_and_both_signs() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

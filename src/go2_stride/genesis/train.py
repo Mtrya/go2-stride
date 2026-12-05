@@ -284,7 +284,7 @@ def main(argv: list[str] | None = None) -> int:
                     minimum = vx_magnitudes.masked_fill(vx_magnitudes == 0, torch.inf).amin().item()
                     metrics["min_sampled_abs_vx_m_s"] = minimum if isfinite(minimum) else None
                 if env.terrain is not None:
-                    metrics["terrain"] = env.terrain.metrics()
+                    metrics["terrain"] = env.terrain.metrics(sampled_commands)
                 line = json.dumps(metrics, allow_nan=False)
                 log.write(line + "\n")
                 if iteration == 1 or iteration % 10 == 0 or iteration == training.iterations:

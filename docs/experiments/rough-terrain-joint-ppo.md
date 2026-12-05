@@ -92,6 +92,39 @@ uv run --locked --extra genesis python /path/to/paired_obstacle_replay.py \
 
 复跑速度对照时，向 `go2-mujoco-eval` 传入第 1,000 次权重，以 `--terrain-dir` 使用上一步生成的 `scene`，用 `--schedule` 读取归档中 `validation/regular-cruise-050-schedule.json` 或 `validation/training-pause-cruise-034-schedule.json`。两条对照与各自的基线保持同样的场景、时序和种子。
 
+### 障碍课程的双速度对照
+
+[#281](https://github.com/Mtrya/go2-stride/issues/281) 检验把 0.34 m/s 加入障碍课能否改善低速通行，同时维持 0.50 m/s 通行、平地走停和高台阶表现。两组均从联合训练第 900 次的同一权重出发，在 Colab T4 上用种子 1 训练 1,024 个环境，每轮采样 24 步并更新，共 200 轮。对照组的障碍环境统一使用 0.50 m/s，混合组将障碍环境按索引均分为 0.34 和 0.50 m/s。其他地形、暂停时序、奖励和训练参数一致。两组在不同 T4 实例上运行，均使用 Genesis 1.5.0 和 PyTorch 2.15.0+cu132。五份权重在同一实例用 MuJoCo 4.1.0 回放。 [起始权重](https://github.com/Mtrya/go2-stride/releases/tag/joint-terrain-ppo-t4) · [训练代码 f4a0c29](https://github.com/Mtrya/go2-stride/commit/f4a0c29b0b8e2ee30392368d039ad738ce5586fe)
+
+用同一个 MuJoCo 评估入口回放起始权重及两组第 100 和 200 轮的权重。30 和 55 mm 障碍各用常规 0.34 m/s 和仅替换巡航段的 0.50 m/s，沿用开发集布局、侧界、终点和停步时序。障碍通行要求机身到达终点及四足清障均先于首次出侧界，末段停步单独按水平速度中位数 ≤0.08 m/s、绝对偏航速度中位数 ≤0.10 rad/s 计。一起回归平地单轴、组合与走停，以及 45 mm 台阶。
+
+两组各记录 4,915,200 条转移。固定组有 507,918 个 0.50 m/s 障碍巡航样本，混合组有 271,397 个 0.34 m/s 和 253,769 个 0.50 m/s 样本。Genesis 训练中，混合组在 55 mm 级别低速过线 363 次，失败 52 次，其中 45 次出界。该计数来自在线课程的机身过线条件。下表的 MuJoCo 障碍判据同时要求四足清障，数据均由逐帧轨迹复算。
+
+| 权重 | 55 mm 低速 | 55 mm 高速 | 45 mm 台阶 | 开发地形 | 平地全路线 | 平地停步段 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 起始 | 9.66 s 清障 | 6.30 s 清障 | 通过 | 5/10 | 5/10 | 22/22 |
+| 固定 100 | 未到终点 | 6.06 s 清障 | 通过 | 7/10 | 5/10 | 22/22 |
+| 固定 200 | 到终点、未清障 | 5.26 s 出界 | 跌倒 | 4/10 | 8/10 | 22/22 |
+| 混合 100 | 4.32 s 出界 | 6.24 s 清障 | 通过 | 2/10 | 4/10 | 21/22 |
+| 混合 200 | 4.60 s 出界 | 5.96 s 清障 | 跌倒 | 3/10 | 7/10 | 22/22 |
+
+五份权重在两档 30 mm 障碍回放中均先出界，在全部 20 条障碍回放的末段均停稳。混合 200 在 55 mm 低速回放中于 8.72 s 完成四足清障，已比首次出界晚 4.12 s。同期高速回放留在侧界内。混合组增加低速暴露后，两份同期权重保留了高速通行，低速通行仍从起始权重的通过退化为出界。平地左右纯转也仍未通过。现有对照支持保留起始权重作高台阶和高障碍参照，并结束这次固定比例的续训比较。 [配置、权重、日志、原始轨迹与复算](https://github.com/Mtrya/go2-stride/releases/tag/obstacle-speed-curriculum-t4)
+
+从训练代码对应的仓库根目录运行。`comparison` 指向解包后的对照归档目录，`initial` 指向联合训练归档中的第 900 次权重。回放时可换成起始权重或归档中的任一同期权重。
+
+```bash
+comparison=/path/to/extracted-comparison
+initial=/path/to/joint-training/policy-0900.pt
+for arm in fixed-speed mixed-speed; do
+  OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 uv run --locked --extra genesis go2-genesis-train \
+    --device cuda --config "$comparison/$arm.toml" --init-policy "$initial" \
+    --iterations 200 --output "out-$arm"
+done
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 MUJOCO_GL=egl PYTHONPATH="$PWD/tools" \
+  uv run --locked python "$comparison/tools/obstacle_speed_screen.py" \
+  out-mixed-speed/policy-0200.pt replay-mixed-speed-0200
+```
+
 ## 取舍
 
-这一配方在单种子、1,000 次更新内分别得到了较完整的平地走停能力和困难地形通过记录，十个检查点中仍缺同时满足两套判据的权重。保留第 800 次作为平地参照，第 900 次作为高台阶与高障碍参照。55 mm 复跑支持优先检验障碍训练中加入 0.34 m/s 暴露能否保住两档通行，同时保留平地走停与高台阶回归判据。正式独立验收等待候选权重冻结。 [主策略工单](https://github.com/Mtrya/go2-stride/issues/275) · [独立验收](https://github.com/Mtrya/go2-stride/issues/27)
+这一配方在单种子、1,000 次更新内分别得到了较完整的平地走停能力和困难地形通过记录，十个检查点中仍缺同时满足两套判据的权重。保留第 800 次作为平地参照，第 900 次作为高台阶与高障碍参照。双速度续训复盘显示，固定 200 通过 8/10 条平地全路线，为这批联合 PPO 权重的最高值。固定 200 丢失两档 55 mm 清障与 45 mm 台阶。混合 200 保有 55 mm 高速清障，低速出界且高台阶跌倒。继续定位两向纯转未形成完整摆动的原因，正式独立验收等待候选权重冻结。 [纯转向诊断](https://github.com/Mtrya/go2-stride/issues/280) [主策略工单](https://github.com/Mtrya/go2-stride/issues/275) · [独立验收](https://github.com/Mtrya/go2-stride/issues/27)

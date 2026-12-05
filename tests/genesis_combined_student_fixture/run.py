@@ -113,7 +113,8 @@ def training_schedules(smoke):
 
 def prepare(batch, control, terrain):
     frames, labels, valid, armed = batch
-    padded = torch.cat((frames.new_zeros(HISTORY - 1, *frames.shape[1:]), frames), dim=0)
+    prefix = frames.new_zeros((HISTORY - 1, *frames.shape[1:]))
+    padded = torch.cat((prefix, frames), dim=0)
     windows = padded.unfold(0, HISTORY, 1).movedim(-1, -2)[valid]
     scaled = windows[:, -1, :3]
     commands = scaled / scaled.new_tensor(control.observation_scales.command)

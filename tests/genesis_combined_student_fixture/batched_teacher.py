@@ -21,8 +21,8 @@ class BatchedTeacher:
 
     def start(self, observations):
         return (
-            observations.new_zeros(len(observations), dtype=torch.bool),
-            observations.new_zeros(len(observations), dtype=torch.long),
+            observations.new_zeros((len(observations),), dtype=torch.bool),
+            observations.new_zeros((len(observations),), dtype=torch.long),
         )
 
     @torch.no_grad()

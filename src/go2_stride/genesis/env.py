@@ -60,6 +60,7 @@ class VelocityTrackingConfig:
     lateral_stance_penalty: float = 0.0
     pure_yaw_stance_min_rad_s: float | None = None
     penalize_pure_yaw_stance: bool = False
+    pure_yaw_inner_hind_stance_penalty: float = 0.0
     turn_entry_flat_envs: int = 0
     turn_entry_order: str = "stop-last"
 
@@ -90,6 +91,11 @@ class VelocityTrackingConfig:
             raise ValueError(
                 "Pure-yaw stance cost needs a yaw threshold and a positive stance weight"
             )
+        inner_hind_penalty = self.pure_yaw_inner_hind_stance_penalty
+        if not isfinite(inner_hind_penalty) or inner_hind_penalty < 0:
+            raise ValueError("Pure-yaw inner hind stance weight must be finite and nonnegative")
+        if inner_hind_penalty and yaw_min is None:
+            raise ValueError("Pure-yaw inner hind stance cost needs a yaw threshold")
         if type(self.turn_entry_flat_envs) is not int or self.turn_entry_flat_envs < 0:
             raise ValueError("Turn-entry flat environment count must be a nonnegative integer")
         weights = self.command_mode_weights
@@ -639,6 +645,11 @@ class Go2VelocityTracking:
             overlong_s = self._record_pure_yaw_stance(contact, config.pure_yaw_stance_min_rad_s)
             if config.penalize_pure_yaw_stance:
                 reward -= config.lateral_stance_penalty * overlong_s.sum(dim=1)
+            if config.pure_yaw_inner_hind_stance_penalty:
+                inner_hind = torch.where(
+                    self.commands[:, 2] > 0, overlong_s[:, 2], overlong_s[:, 3]
+                )
+                reward -= config.pure_yaw_inner_hind_stance_penalty * inner_hind
         self.previous_action = action.clone()
         _, next_critic_obs = self.observations()
         next_critic_obs = next_critic_obs.masked_fill(terminated[:, None], 0)

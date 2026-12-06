@@ -6,7 +6,7 @@ Run configurations, measurements, and results are in [docs/experiments](docs/exp
 
 ## Try the Demo
 
-With GitHub CLI signed in to the repository, open the four-terrain candidate on a desktop with `uv run --locked python tools/demo.py --preset four-layout`. [Independent MuJoCo validation](docs/experiments/four-layout-cross-cpu-repeat.md)
+With GitHub CLI signed in to the repository, open the four-terrain candidate on a desktop with `uv run --locked python tools/demo.py --preset four-layout`. [Independent MuJoCo validation](docs/experiments/four-layout-offline-validation.md)
 
 Run `uv run python tools/demo.py --list` from the repository root to see the available checkpoints. The default preset is `forward-stop`. Presets and generated scenes are reused from the Go2 Stride cache. For a local policy use `--checkpoint /path/to/policy.pt`. [GitHub CLI](https://cli.github.com/)
 
@@ -90,7 +90,7 @@ Generate each terrain directory with `go2-mujoco-terrain`. Omit both directories
 | Switch among the specified terrains | Tab | Y |
 | Exit | Escape | Close the viewer |
 
-The three axes can be used simultaneously. Moving the gamepad sticks takes precedence over keyboard driving while the sticks are off center. Choose another controller slot with `--gamepad 2`.
+The three axes can be used simultaneously. Held keyboard movement keys take precedence over the sticks. The gamepad steers when those keys are released. Choose another controller slot with `--gamepad 2`.
 
 To package an experimental reverse-action blend, use two stateless proprioceptive Go2 checkpoints with the same control settings. The resulting file contains both actors and can be opened directly by the evaluation command and the live viewer.
 

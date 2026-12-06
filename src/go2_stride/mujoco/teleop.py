@@ -25,19 +25,18 @@ def gamepad_command(left_x: float, left_y: float, right_x: float) -> np.ndarray:
     return np.asarray(COMMAND_LIMITS) * np.sign(axes) * scaled
 
 
-def _keyboard_command(window) -> np.ndarray:
-    def held(key: int) -> bool:
-        return glfw.get_key(window, key) == glfw.PRESS
-
-    axes = np.array(
-        (
-            int(held(glfw.KEY_W)) - int(held(glfw.KEY_S)),
-            int(held(glfw.KEY_A)) - int(held(glfw.KEY_D)),
-            int(held(glfw.KEY_Q)) - int(held(glfw.KEY_E)),
-        )
+def _keyboard_command(window) -> tuple[np.ndarray, bool]:
+    direction_keys = (glfw.KEY_W, glfw.KEY_S, glfw.KEY_A, glfw.KEY_D, glfw.KEY_Q, glfw.KEY_E)
+    pressed = tuple(
+        int(glfw.get_key(window, key) == glfw.PRESS) for key in direction_keys
     )
-    precision = held(glfw.KEY_LEFT_SHIFT) or held(glfw.KEY_RIGHT_SHIFT)
-    return axes * np.asarray(COMMAND_LIMITS) * (0.35 if precision else 1.0)
+    forward, back, left, right, turn_left, turn_right = pressed
+    axes = np.array((forward - back, left - right, turn_left - turn_right))
+    precision = any(
+        glfw.get_key(window, key) == glfw.PRESS
+        for key in (glfw.KEY_LEFT_SHIFT, glfw.KEY_RIGHT_SHIFT)
+    )
+    return axes * np.asarray(COMMAND_LIMITS) * (0.35 if precision else 1.0), any(pressed)
 
 
 class LiveView:
@@ -106,18 +105,17 @@ def _drive(
             reset = glfw.get_key(window, glfw.KEY_R) == glfw.PRESS
             switch = _switch_pressed(window, pad)
             stop = glfw.get_key(window, glfw.KEY_SPACE) == glfw.PRESS
-            command = _keyboard_command(window)
+            command, keyboard_active = _keyboard_command(window)
             if pad is not None:
                 stop |= pad.buttons[glfw.GAMEPAD_BUTTON_A] == glfw.PRESS
                 reset |= pad.buttons[glfw.GAMEPAD_BUTTON_X] == glfw.PRESS
-                axes = pad.axes
-                analog = gamepad_command(
-                    axes[glfw.GAMEPAD_AXIS_LEFT_X],
-                    axes[glfw.GAMEPAD_AXIS_LEFT_Y],
-                    axes[glfw.GAMEPAD_AXIS_RIGHT_X],
-                )
-                if analog.any():
-                    command = analog
+                if not keyboard_active:
+                    axes = pad.axes
+                    command = gamepad_command(
+                        axes[glfw.GAMEPAD_AXIS_LEFT_X],
+                        axes[glfw.GAMEPAD_AXIS_LEFT_Y],
+                        axes[glfw.GAMEPAD_AXIS_RIGHT_X],
+                    )
             if switch and not previous_switch and more_scenes:
                 return True
             if reset and not previous_reset:

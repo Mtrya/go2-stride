@@ -1,5 +1,7 @@
 # Genesis 复杂地形课程训练
 
+主交付冻结为四障碍布局训练的第 60 次单一、本体观测权重。配置、命令和权重在训练记录中归档。两次独立 CPU 验收保留了常规和极端结果及跨运行时差异，另有同一权重的键盘操作、四足录像和会话轨迹。 [冻结权重与训练配置](obstacle-layout-curriculum.md) · [独立固定和实时验收](four-layout-offline-validation.md)
+
 地形升降级与指令课程的原文对照见 [复杂地形课程与指令分布](../research/curriculum/terrain-and-command-curricula.md)。相同权重的双模拟器评估依据见 [奖励与迁移审查](../research/rewards-sim2sim/reward-and-transfer-review.md)。
 
 [Issue #8](https://github.com/Mtrya/go2-stride/issues/8) 验证从已发布平地策略继续训练后，Go2 能否在坡面、台阶和障碍地面上完成路线并跟踪指令。第一轮核对训练课程的几何和升降级，比较平地初始化权重与课程检查点在开发地形的表现。课程成熟后再固定权重与评估条件，使用预留地形进行验收。

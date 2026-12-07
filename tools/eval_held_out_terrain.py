@@ -49,12 +49,17 @@ def replay(checkpoint: Path, scene_dir: Path, output: Path, name: str, video: bo
     metrics_path = output / f"{name}.json"
     argv = [
         str(checkpoint),
-        "--terrain-dir", str(scene_dir),
-        "--protocol", "regular",
+        "--terrain-dir",
+        str(scene_dir),
+        "--protocol",
+        "regular",
         "--track-obstacle-contact",
-        "--metrics-out", str(metrics_path),
-        "--trajectory-out", str(output / f"{name}.csv"),
-        "--foot-trajectory-out", str(output / f"{name}-feet.csv"),
+        "--metrics-out",
+        str(metrics_path),
+        "--trajectory-out",
+        str(output / f"{name}.csv"),
+        "--foot-trajectory-out",
+        str(output / f"{name}-feet.csv"),
     ]
     if video:
         argv += ["--video-out", str(output / f"{name}.mp4")]
@@ -85,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
 
     params, seed = TERRAIN_SETS["held-out"]
     from dataclasses import asdict
+
     summary = {
         "checkpoint": str(args.checkpoint),
         "split": "held-out",
@@ -94,9 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     for name in args.scenes:
         scene_dir = (
-            args.scenes_dir / name
-            if args.scenes_dir is not None
-            else args.output / "scenes" / name
+            args.scenes_dir / name if args.scenes_dir is not None else args.output / "scenes" / name
         )
         if args.scenes_dir is None:
             kind, _overrides = SCENES[name]
@@ -105,9 +109,12 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"Missing scene in reuse directory: {scene_dir}")
         metrics = replay(args.checkpoint, scene_dir, args.output, name, name in args.videos)
         summary["scenes"][name] = verdict(metrics)
-        print(f"{name}: pass={summary['scenes'][name]['pass']} "
-              f"route={summary['scenes'][name]['route_completed']} "
-              f"fell={summary['scenes'][name]['fell']}", flush=True)
+        print(
+            f"{name}: pass={summary['scenes'][name]['pass']} "
+            f"route={summary['scenes'][name]['route_completed']} "
+            f"fell={summary['scenes'][name]['fell']}",
+            flush=True,
+        )
     summary["passed"] = sum(item["pass"] for item in summary["scenes"].values())
     summary["total"] = len(summary["scenes"])
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")

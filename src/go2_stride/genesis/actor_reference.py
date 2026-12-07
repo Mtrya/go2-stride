@@ -13,7 +13,7 @@ from go2_stride.rl.ppo import ActorReplay
 
 
 def read_actor_reference(
-    path: Path, *, with_time: bool = False
+    path: Path, *, observation_size: int = OBSERVATION_SIZE, with_time: bool = False
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, str]:
     with path.open("rb") as stream:
         sha256 = file_digest(stream, "sha256").hexdigest()
@@ -24,13 +24,15 @@ def read_actor_reference(
     if (
         observations.ndim != 2
         or not len(observations)
-        or observations.shape[1] != OBSERVATION_SIZE
+        or observations.shape[1] != observation_size
         or actions.shape != (len(observations), ACTION_SIZE)
         or not np.isfinite(observations).all()
         or not np.isfinite(actions).all()
         or not (np.abs(actions) <= 1).all()
     ):
-        raise ValueError(f"Invalid Go2 reference arrays in {path}")
+        raise ValueError(
+            f"Invalid Go2 reference arrays in {path} (expected {observation_size} inputs)"
+        )
     if time is not None and (
         time.shape != (len(observations),)
         or not np.isfinite(time).all()
@@ -82,7 +84,9 @@ def configured_actor_references(
             or weight <= 0
         ):
             raise ValueError(f"Invalid file, batch size, or weight for actor reference {name}")
-        observations, actions, _, sha256 = read_actor_reference(recipe.parent / group["file"])
+        observations, actions, _, sha256 = read_actor_reference(
+            recipe.parent / group["file"], observation_size=policy.config.actor_obs_size
+        )
         replays.append(
             actor_replay(policy, name, observations, actions, batch_size, weight, seed + index)
         )

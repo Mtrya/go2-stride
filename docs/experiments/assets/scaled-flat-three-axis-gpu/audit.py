@@ -82,8 +82,7 @@ def recompute(
         measured = [tuple(float(row[key]) for key in MEASURED_KEYS) for row in window]
         medians = [median([sample[axis] for sample in measured]) for axis in range(3)]
         errors = [
-            median([abs(sample[axis] - command[axis]) for sample in measured])
-            for axis in range(3)
+            median([abs(sample[axis] - command[axis]) for sample in measured]) for axis in range(3)
         ]
         speed = median([math.hypot(sample[0], sample[1]) for sample in measured])
         swings = complete_swings(feet_rows, start, end)
@@ -129,9 +128,7 @@ def audit_summary(directory: Path) -> dict:
         derived = recompute(rows, feet_rows, segments, complete)
         for index, (expected, actual) in enumerate(zip(case["segments"], derived)):
             for field in ("median", "abs_error_median"):
-                deviation = max(
-                    abs(a - b) for a, b in zip(expected[field], actual[field])
-                )
+                deviation = max(abs(a - b) for a, b in zip(expected[field], actual[field]))
                 max_deviation = max(max_deviation, deviation)
             max_deviation = max(
                 max_deviation, abs(expected["speed_median_m_s"] - actual["speed_median_m_s"])
@@ -189,9 +186,7 @@ def main() -> int:
     for directory in sorted((root / "replay").iterdir()):
         if directory.is_dir():
             report["checkpoints"][directory.name] = audit_summary(directory)
-    (root / "audit.json").write_text(
-        json.dumps(report, indent=2) + "\n", encoding="utf-8"
-    )
+    (root / "audit.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
     return 0
 

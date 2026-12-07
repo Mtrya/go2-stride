@@ -30,13 +30,13 @@ from statistics import median
 # stopping criterion (0.08 m/s translation, 0.10 rad/s yaw). The first 0.2 s of
 # each command segment is discarded as a transient.
 TRANSIENT_S = 0.20
-ALIGN_MIN = 0.70          # >=70% of pre-fall frames agree in sign => aligned
-OPPOSE_MAX = 0.30         # <=30% agree, with non-trivial magnitude => opposed
+ALIGN_MIN = 0.70  # >=70% of pre-fall frames agree in sign => aligned
+OPPOSE_MAX = 0.30  # <=30% agree, with non-trivial magnitude => opposed
 OPPOSE_MIN_MAG_RATIO = 0.10
-STALL_SPEED_M_S = 0.08    # measured planar speed below this => stalled
+STALL_SPEED_M_S = 0.08  # measured planar speed below this => stalled
 STOP_SPEED_M_S = 0.08
 STOP_WZ_RAD_S = 0.10
-MIN_FRAMES = 10           # fewer valid pre-fall frames => insufficient evidence
+MIN_FRAMES = 10  # fewer valid pre-fall frames => insufficient evidence
 
 AXES = (
     ("vx", "m_s"),
@@ -166,32 +166,60 @@ def score_run(name: str, metrics_path: Path, trajectory_path: Path) -> RunVerdic
                     and yaw_med <= STOP_WZ_RAD_S
                 ),
             }
-            segments.append(SegmentVerdict(
-                index, cmd, round(start_s, 4), round(end_s, 4), len(group), len(pre_fall),
-                len(valid), round(speed_med, 6) if speed_med is not None else None,
-                (), "released",
-            ))
+            segments.append(
+                SegmentVerdict(
+                    index,
+                    cmd,
+                    round(start_s, 4),
+                    round(end_s, 4),
+                    len(group),
+                    len(pre_fall),
+                    len(valid),
+                    round(speed_med, 6) if speed_med is not None else None,
+                    (),
+                    "released",
+                )
+            )
             continue
 
         if cmd == (0.0, 0.0, 0.0):
-            segments.append(SegmentVerdict(
-                index, cmd, round(start_s, 4), round(end_s, 4), len(group), len(pre_fall),
-                len(valid), None, (), "released",
-            ))
+            segments.append(
+                SegmentVerdict(
+                    index,
+                    cmd,
+                    round(start_s, 4),
+                    round(end_s, 4),
+                    len(group),
+                    len(pre_fall),
+                    len(valid),
+                    None,
+                    (),
+                    "released",
+                )
+            )
             continue
 
         if len(valid) < MIN_FRAMES:
-            segments.append(SegmentVerdict(
-                index, cmd, round(start_s, 4), round(end_s, 4), len(group), len(pre_fall),
-                len(valid), None, (), "insufficient",
-            ))
+            segments.append(
+                SegmentVerdict(
+                    index,
+                    cmd,
+                    round(start_s, 4),
+                    round(end_s, 4),
+                    len(group),
+                    len(pre_fall),
+                    len(valid),
+                    None,
+                    (),
+                    "insufficient",
+                )
+            )
             continue
 
         speeds = [math.hypot(_meas(r, "vx", "m_s"), _meas(r, "vy", "m_s")) for r in valid]
         speed_med = median(speeds)
         axes = tuple(
-            _axis_verdict(a, u, c, [_meas(r, a, u) for r in valid])
-            for (a, u), c in zip(AXES, cmd)
+            _axis_verdict(a, u, c, [_meas(r, a, u) for r in valid]) for (a, u), c in zip(AXES, cmd)
         )
         commanded = [v for v in axes if v.verdict != "not_commanded"]
         opposed = [v for v in commanded if v.verdict == "opposed"]
@@ -205,10 +233,20 @@ def score_run(name: str, metrics_path: Path, trajectory_path: Path) -> RunVerdic
             verdict = "aligned"
         else:
             verdict = "mixed"
-        segments.append(SegmentVerdict(
-            index, cmd, round(start_s, 4), round(end_s, 4), len(group), len(pre_fall),
-            len(valid), round(speed_med, 6), axes, verdict,
-        ))
+        segments.append(
+            SegmentVerdict(
+                index,
+                cmd,
+                round(start_s, 4),
+                round(end_s, 4),
+                len(group),
+                len(pre_fall),
+                len(valid),
+                round(speed_med, 6),
+                axes,
+                verdict,
+            )
+        )
         # Track the largest sustained command. For the extreme protocol this is
         # the three-axis saturated segment; for regular it is the most demanding
         # segment, so the field is deliberately named "max_command".
@@ -264,7 +302,10 @@ def _parse_run(spec: str) -> tuple[str, Path, Path]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--run", action="append", type=_parse_run, required=True,
+        "--run",
+        action="append",
+        type=_parse_run,
+        required=True,
         metavar="NAME=METRICS.json|TRAJECTORY.csv",
         help="One evaluated rollout; repeat for each scene/protocol pair.",
     )

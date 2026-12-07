@@ -141,9 +141,11 @@ class Go2MuJoCoSim:
         """Physics integration timestep in seconds."""
         return float(self.model.opt.timestep)
 
-    def set_base_lateral_force(self, force_n: float) -> None:
-        """Set the world +Y force at the base center of mass."""
-        self.data.xfrc_applied[self._base_body_id, 1] = force_n
+    def set_base_planar_force(self, force_n: float, *, axis: str) -> None:
+        """Set a force along a world horizontal axis at the base center of mass."""
+        self.data.xfrc_applied[self._base_body_id, :2] = (
+            (force_n, 0.0) if axis == "x" else (0.0, force_n)
+        )
 
     def last_obstacle_far_x_m(self) -> float:
         """Return the far edge of the generated blocks or stair treads."""

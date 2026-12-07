@@ -166,6 +166,9 @@ uv run --locked python tools/demo.py --checkpoint /tmp/go2-height-smoke/policy-0
 
 Genesis records the seed and parameters for every training course in `config.json`. Use the corresponding terrain name, seed and parameter overrides with `go2-mujoco-terrain` to replay that geometry. Genesis uses a single height field for all rough lanes. MuJoCo rotates the height field so the two simulators split cells along the same diagonal. [Genesis terrain](https://genesis-world.readthedocs.io/en/latest/user_guide/physics/terrain.html) · [MuJoCo height fields](https://mujoco.readthedocs.io/en/stable/XMLreference.html#asset-hfield)
 
+
+For the streaming control comparison, add `--actor-history ssm --history-size 96` to a proprioceptive training command. The Actor keeps a 96-value recurrent state, updates its diagonal dynamics per control step, and resets state at episode boundaries. Genesis PPO and MuJoCo use the same update. [Input-dependent state-space discretization](https://arxiv.org/html/2312.00752#S3.SS2)
+
 ## Forward terrain height observations
 
 The forward-height experiment appends 12 ideal terrain readings to the 45 proprioceptive observations. Each probe specifies a forward and left offset in meters from the Go2 base. Both simulators rotate these offsets by the base heading and measure the vertical distance down from the base to the terrain. MuJoCo casts rays against the static collision geometry, so custom scenes need terrain collision groups separate from the robot and visual geometry. The checkpoint stores the probe positions and loads through the usual MuJoCo evaluator or live viewer. The standard proprioceptive configurations have an empty probe list.

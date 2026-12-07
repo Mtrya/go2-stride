@@ -23,6 +23,8 @@ from go2_stride.genesis.left_yaw_supervision import LeftYawSupervision
 from go2_stride.interface import OBSERVATION_SIZE
 from go2_stride.rl.policy import (
     ActorCritic,
+    forward_grid_config,
+    initialize_forward_grid,
     initialize_window_from_mlp,
     initialize_window_with_forward_height,
     load_policy,
@@ -79,8 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--iterations", type=int, help="Override the number of PPO updates")
     parser.add_argument("--rollout-steps", type=int, help="Override the number of steps per update")
     parser.add_argument("--seed", type=int, help="Override the random seed")
-    parser.add_argument("--actor-history", choices=("none", "window", "gru"))
-    parser.add_argument("--history-size", type=int, help="Window length or GRU hidden width")
+    parser.add_argument("--actor-history", choices=("none", "window", "gru", "ssm"))
+    parser.add_argument("--history-size", type=int, help="Window length or recurrent state width")
     parser.add_argument(
         "--init-policy", type=Path, help="Initialize model weights from a checkpoint"
     )
@@ -94,6 +96,11 @@ def main(argv: list[str] | None = None) -> int:
         "--init-forward-height",
         action="store_true",
         help="Add zero-initialized forward-height inputs to a proprioceptive window checkpoint",
+    )
+    initializer.add_argument(
+        "--init-forward-grid",
+        action="store_true",
+        help="Re-grid the forward-height probes of a probe-encoder checkpoint",
     )
     fixed_references = parser.add_mutually_exclusive_group()
     fixed_references.add_argument(
@@ -159,10 +166,11 @@ def main(argv: list[str] | None = None) -> int:
     if fixed_reference_requested and (
         args.init_policy is None
         or policy_config.actor_history != "none"
-        or policy_config.actor_obs_size != OBSERVATION_SIZE
         or left_yaw_supervision_coef
     ):
         parser.error("Fixed actor references require an MLP checkpoint and zero online supervision")
+    if args.left_yaw_reference_dir is not None and policy_config.actor_obs_size != OBSERVATION_SIZE:
+        parser.error("Left-yaw reference archives require 45-input proprioceptive observations")
     if left_yaw_supervision_coef and (
         args.init_policy is None
         or policy_config.actor_history != "none"
@@ -184,6 +192,14 @@ def main(argv: list[str] | None = None) -> int:
         or not policy_config.forward_height_probes_m
     ):
         parser.error("--init-forward-height requires --init-policy and a window with height probes")
+    if args.init_forward_grid and (
+        args.init_policy is None
+        or policy_config.actor_history != "none"
+        or not policy_config.forward_height_encoder_sizes
+    ):
+        parser.error(
+            "--init-forward-grid requires --init-policy and an MLP actor with a probe encoder"
+        )
     if args.init_policy is not None:
         initial_policy, initial_control = load_policy(args.init_policy)
         if policy_config.actor_history == "window":
@@ -212,6 +228,16 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.init_forward_height:
             compatible = (proprioceptive_window_config(policy_config),)
+        if args.init_forward_grid:
+            if (
+                policy_config.forward_height_probes_m
+                == initial_policy.config.forward_height_probes_m
+            ):
+                parser.error("--init-forward-grid requires a checkpoint with a different grid")
+            compatible = tuple(
+                forward_grid_config(config, initial_policy.config.forward_height_probes_m)
+                for config in (policy_config, flat_policy_config)
+            )
         if initial_policy.config not in compatible or not compatible_control(
             initial_control, control
         ):
@@ -238,13 +264,19 @@ def main(argv: list[str] | None = None) -> int:
         else:
             policy = ActorCritic(policy_config).to(env.device)
             if initial_policy is not None:
-                if args.init_forward_height:
+                if args.init_forward_grid:
+                    initialize_forward_grid(policy, initial_policy)
+                elif args.init_forward_height:
                     initialize_window_with_forward_height(policy, initial_policy)
                 elif args.init_window_from_mlp:
                     initialize_window_from_mlp(policy.actor, initial_policy.actor)
                 else:
                     policy.actor.load_state_dict(initial_policy.actor.state_dict())
-                if policy.actor_normalizer is not None and not args.init_forward_height:
+                if (
+                    policy.actor_normalizer is not None
+                    and not args.init_forward_height
+                    and not args.init_forward_grid
+                ):
                     policy.actor_normalizer.load_state_dict(
                         initial_policy.actor_normalizer.state_dict()
                     )
@@ -257,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
                         policy.critic_normalizer.load_state_dict(
                             initial_policy.critic_normalizer.state_dict()
                         )
-                if not args.init_forward_height:
+                if not args.init_forward_height and not args.init_forward_grid:
                     with torch.no_grad():
                         policy.log_std.copy_(initial_policy.log_std)
         replays = ()

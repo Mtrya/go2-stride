@@ -46,9 +46,7 @@ def test_joint_name_to_actuator_mapping_is_order_independent_and_validated() -> 
         assert sim.joint_name_to_actuator_id[raw_joint_name] == actuator_id
 
     # Unique target per joint in reversed key order must still land on each joint's actuator index.
-    distinct_targets = {
-        name: -0.5 + 0.1 * idx for idx, name in enumerate(GO2_JOINT_NAMES)
-    }
+    distinct_targets = {name: -0.5 + 0.1 * idx for idx, name in enumerate(GO2_JOINT_NAMES)}
     reversed_targets = dict(reversed(list(distinct_targets.items())))
     mapped_canonical = sim.map_joint_targets_to_actuators(distinct_targets)
     mapped_reversed = sim.map_joint_targets_to_actuators(reversed_targets)

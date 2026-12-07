@@ -61,10 +61,16 @@ def test_verdict_matches_development_evaluator():
         {"route_completed": True, "fell": False},
         {"route_completed": True, "fell": True},
         {"route_completed": False, "fell": False},
-        {"route_completed": True, "fell": False,
-         "obstacle_clearance": {"first_all_feet_clear_s": 6.2}},
-        {"route_completed": True, "fell": False,
-         "obstacle_clearance": {"first_all_feet_clear_s": None}},
+        {
+            "route_completed": True,
+            "fell": False,
+            "obstacle_clearance": {"first_all_feet_clear_s": 6.2},
+        },
+        {
+            "route_completed": True,
+            "fell": False,
+            "obstacle_clearance": {"first_all_feet_clear_s": None},
+        },
     ]
     for case in cases:
         assert review.verdict(case) == dev_module.verdict(case), case

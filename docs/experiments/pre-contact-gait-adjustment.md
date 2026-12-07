@@ -1,10 +1,27 @@
 # 前视高度输入与首次接触前的足端调整
 
-在后续 [80 mm 独立编码实验](encoded-probe-training-80mm.md) 中，同一前视权重的真实／遮蔽对照在首触前产生 28.9 mm 的台阶前足高度差和 39.0 mm 的离散障碍前足高度差。第 300 次权重保留真实探针时完成固定台阶，遮蔽时停在途中。离散障碍仍未清障。下文记录早期浅地形续训的对照。
+在后续 [80 mm 独立编码实验](encoded-probe-training-80mm.md) 中，同一前视权重的真实／遮蔽对照在首触前产生 28.9 mm 的台阶前足高度差和 39.0 mm 的离散障碍前足高度差。第 300 次权重保留真实探针时完成固定台阶，遮蔽时停在途中。离散障碍仍未清障。下文同时记录较高地形的复核，以及早期浅地形续训的对照。
 
 [Issue #31](https://github.com/Mtrya/go2-stride/issues/31) 检验同一份本体行走策略续训后，是否会利用前视高度在触地前改变足端轨迹，以及这种改变能否帮助越障。Miki 等将外部高程与本体历史融合，并单独建模感知噪声与缺失。这里先测理想高度输入，使用项目已有的 12 点探针和 6 帧 MLP 滑窗。HIM 作为只依靠已观测到的本体信号的参考。 [Miki 等原文](https://arxiv.org/abs/2201.08117) · [HIM 第 3.2–3.3 节](https://arxiv.org/html/2312.11460v3) · [探针可见窗口](forward-probe-visibility.md)
 
-## 匹配条件
+## 105–150 mm 高障碍复核
+
+[Issue #277](https://github.com/Mtrya/go2-stride/issues/277) 用两份从随机初始化训练的第 300 次权重复核。两组在同一 Colab T4、同一个种子和开发课程上各采样 7,372,800 条转移。前视组带 35 个高度探针和独立高程编码器，纯本体组共享动作、命令、训练课程和 PPO 参数。用本机 CPU 在 MuJoCo 4.1.0 复跑四条训练未见的路线。两条采用预留几何，两条在相同生成器中改变高度、踏面或间距、起始位置和种子。离散障碍行标示该组配置的高度上限。 [前视训练配置、权重和日志](https://github.com/Mtrya/go2-stride/releases/tag/go2-perceptive-first-stage) · [配对本体训练](https://github.com/Mtrya/go2-stride/releases/tag/go2-proprioceptive-first-stage)
+
+每条路线固定一个初始状态和同一指令序列，比较真实探针、同权重平地探针遮蔽和纯本体。另在物理平地上执行同一前视权重和指令，对照在障碍接触前的自然足端轨迹。用 `tools/compare_pre_contact.py` 按真实／对照两支中较早的首次接触截断轨迹，取前足世界坐标差，再减去机身平移差。报告最大绝对差，数值包括摆动时序变化。 [可复跑脚本、命令、接触事件和原始轨迹](https://github.com/Mtrya/go2-stride/releases/tag/go2-high-obstacle-pre-contact)
+
+| 路线 | 真实／遮蔽首次接触（s） | 真实／遮蔽前足 X／Z 差（mm） | 真实／物理平地前足 X／Z 差（mm） | 摔倒，真实／遮蔽／本体 |
+| --- | ---: | ---: | ---: | --- |
+| 140 mm 台阶，270 mm 踏面 | 2.904／2.336 | 93.8／85.4 | 93.8／109.9 | 否／是／是 |
+| 105 mm 台阶，310 mm 踏面 | 2.450／2.662 | 109.4／86.1 | 109.4／86.1 | 否／否／是 |
+| 150 mm 障碍，380 mm 间距 | 1.806／2.118 | 80.0／56.6 | 80.0／56.6 | 否／否／是 |
+| 110 mm 障碍，430 mm 间距 | 2.098／2.518 | 105.5／70.8 | 105.5／70.8 | 否／否／否 |
+
+四条物理路线都发生了障碍接触。真实、遮蔽和纯本体三组的四足清障与整条路线通过均为 0/4。140 mm 台阶上真实探针避免了遮蔽分支出现的摔倒，但只走到末位置 x = 0.38 m。105 mm 台阶和两条离散障碍上，真实分支最终 x 均小于同权重遮蔽分支。四条路线的接触前高度差曲线均有正负变化，与摆动时序变化相符。 [首触前高度差曲线](https://github.com/Mtrya/go2-stride/releases/download/go2-high-obstacle-pre-contact/front-foot-height.pdf)
+
+结合 [80 mm 固定台阶及相邻几何](encoded-probe-training-80mm.md#独立-cpu-与相邻几何)，同一策略的探针遮蔽在两组实验中均改变了首触前前足轨迹。80 mm 固定台阶已有真实探针通过、遮蔽失败的结果，相邻台阶和 105–150 mm 复核还没有复现清障收益。高障碍的通过验收继续由 [#371](https://github.com/Mtrya/go2-stride/issues/371) 跟踪。
+
+## 早期浅地形续训的匹配条件
 
 两组从 [本体对照归档](https://github.com/Mtrya/go2-stride/releases/tag/proprioceptive-history-control-cpu) 中同一个 `window/policy-0100.pt` 初始化，源权重 SHA-256 为 `81b8e5816ee45b6b7a145f3ebcc40dd3ed7a696d68cfdf6eb1df839909763d2b`。前视组把每帧观测从 45 增至 57 维，在新增列置零的同时保留 Actor、Critic 和动作方差。用真实发布权重和 128 组相同本体历史、不同理想高度的输入核对，初始化的 Actor 和 Critic 输出最大差值均为零。两组共享地形、奖励、控制、学习率、种子和训练预算。训练只用开发地形，使用单台 Colab T4 顺序跑两组。 [初始化实现与真实 PPO 验证](https://github.com/Mtrya/go2-stride/pull/43)
 

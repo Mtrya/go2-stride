@@ -24,8 +24,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path, help="Training TOML config")
     parser.add_argument("checkpoint", type=Path, help="Policy checkpoint for --init-policy")
+    parser.add_argument(
+        "--init-forward-grid",
+        action="store_true",
+        help="Check the checkpoint against a re-gridded probe set, as --init-forward-grid",
+    )
     args = parser.parse_args(argv)
-    report = continuation_report(args.config, args.checkpoint)
+    report = continuation_report(args.config, args.checkpoint, forward_grid=args.init_forward_grid)
     print(json.dumps(report, indent=2, ensure_ascii=False))
     if not report["compatible"]:
         print(

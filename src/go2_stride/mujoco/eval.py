@@ -16,6 +16,7 @@ import numpy as np
 from go2_stride.interface import COMMAND_MIN, ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z, step_count
 from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
+from go2_stride.mujoco.obstacle_contacts import TopContact, sample_top_contacts
 from go2_stride.mujoco.policy import ActionBlendPolicy, load_mujoco_policy
 from go2_stride.mujoco.sim import Go2MuJoCoSim, ObstacleContact, StepTelemetry
 from go2_stride.mujoco.video import FollowVideo
@@ -162,6 +163,7 @@ def evaluate_policy_in_mujoco(
     obstacle_clearance: list[ObstacleClearance] | None = None,
     lateral_push: LateralPush | None = None,
     motion_samples: list[MotionSample] | None = None,
+    top_contact_samples: list[TopContact] | None = None,
     friction_scale: float = 1.0,
     flat_forward_height: bool = False,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
@@ -209,6 +211,7 @@ def evaluate_policy_in_mujoco(
             obstacle_clearance,
             measure_height=bounds is not None,
             motion_samples=motion_samples,
+            top_contact_samples=top_contact_samples,
             push_axis=lateral_push.world_axis if lateral_push is not None else "y",
         )
     if obstacle_contacts is not None and sim.first_obstacle_contact is not None:
@@ -228,6 +231,7 @@ def _rollout(
     *,
     measure_height: bool,
     motion_samples: list[MotionSample] | None,
+    top_contact_samples: list[TopContact] | None,
     push_axis: str,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     sim = controller.sim
@@ -237,8 +241,20 @@ def _rollout(
     )
     telemetry = controller.telemetry
     foot_geoms = {}
-    if foot_samples is not None or obstacle_clearance is not None or motion_samples is not None:
+    if any(
+        output is not None
+        for output in (foot_samples, obstacle_clearance, motion_samples, top_contact_samples)
+    ):
         foot_geoms = {name: sim.model.geom(name).id for name in ("FL", "FR", "RL", "RR")}
+    if top_contact_samples is not None:
+        feet_by_id = {geom_id: name for name, geom_id in foot_geoms.items()}
+        obstacle_boxes = {
+            geom_id: name
+            for geom_id in range(sim.model.ngeom)
+            if sim.model.geom_bodyid[geom_id] == 0
+            and sim.model.geom_type[geom_id] == mujoco.mjtGeom.mjGEOM_BOX
+            and (name := sim.model.geom(geom_id).name or "").startswith("stride_obstacle_")
+        }
     far_edge_x_m = None
     first_all_feet_clear_s = None
     position_probe = None
@@ -297,7 +313,10 @@ def _rollout(
             video.write(sim.data, final_pos)
         torso_contact = False
         refreshed_positions = (
-            first_fall_s is None or foot_samples is not None or motion_samples is not None
+            first_fall_s is None
+            or foot_samples is not None
+            or motion_samples is not None
+            or top_contact_samples is not None
         )
         if refreshed_positions:
             torso_contact = sim.base_has_external_contact()
@@ -309,6 +328,10 @@ def _rollout(
             )
         if motion_samples is not None:
             motion_samples.append(_motion_sample(sim, foot_geoms, telemetry))
+        if top_contact_samples is not None:
+            top_contact_samples.extend(
+                sample_top_contacts(sim.data, feet_by_id, obstacle_boxes, tick + 1)
+            )
         if far_edge_x_m is not None and first_all_feet_clear_s is None:
             data = sim.data
             if not refreshed_positions:

@@ -201,6 +201,23 @@ def test_maneuver_sequence_is_seeded_bounded_and_reset_per_episode():
     }
 
 
+def test_hip_position_cost_changes_only_the_moving_reward_rows():
+    baseline = _batch_task(terrain=False)
+    treatment = _batch_task(terrain=False)
+    commands = torch.tensor([[0.35, 0, 0], [0.75, 0, 0], [0.35, 0.2, 0], [0, 0, 0]])
+    for task in (baseline, treatment):
+        task.commands.copy_(commands)
+    treatment.config = replace(treatment.config, hip_pos=0.3)
+    treatment._hip_indices = (0, 3, 6, 9)
+    treatment._nominal_hip_pos = torch.zeros(4)
+    errors = treatment.state.joint_pos[:, treatment._hip_indices]
+    expected_cost = errors.square().sum(dim=-1) * torch.tensor([0.3, 0.3, 0.15, 0.0])
+    action = torch.zeros(4, 12)
+    expected = baseline.step(action).reward
+    actual = treatment.step(action).reward
+    torch.testing.assert_close(actual, expected - expected_cost)
+
+
 def test_slip_cost_uses_consecutive_support_and_clears_on_reset():
     control = _batch_task(terrain=False)
     test = _batch_task(terrain=False)

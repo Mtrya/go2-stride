@@ -366,3 +366,25 @@ def test_sprint_tracking_penalizes_only_high_forward_commands_on_flat() -> None:
     expected_delta = torch.zeros_like(baseline.reward)
     expected_delta[:2] = 2.0 * baseline.tracking_error_sq[:2, 0]
     torch.testing.assert_close(baseline.reward - sprint.reward, expected_delta)
+
+
+def test_genesis_step_with_hip_position_reward_remains_finite() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.interface import ACTION_SIZE, ControlConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            3,
+            ControlConfig(forward_speed_limit_m_s=2.0),
+            VelocityTrackingConfig(hip_pos=0.3, hip_pos_lateral_scale=0.5),
+        )
+        assert env._hip_indices == (0, 3, 6, 9)
+        env.commands.copy_(torch.tensor([[0.35, 0.0, 0.0], [2.0, 0.0, 0.0], [0.35, 0.2, 0.0]]))
+        actions = torch.zeros(env.num_envs, ACTION_SIZE)
+        actions[:, env._hip_indices] = 0.2
+        transition = env.step(actions)
+        assert torch.isfinite(transition.reward).all()
+    finally:
+        gs.destroy()

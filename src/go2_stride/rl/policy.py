@@ -330,6 +330,150 @@ def initialize_window_with_forward_height(target: ActorCritic, source: ActorCrit
         )
 
 
+def forward_grid_config(
+    config: PolicyConfig, probes: tuple[tuple[float, float], ...]
+) -> PolicyConfig:
+    """Return ``config`` with a different forward-height probe grid."""
+    if (
+        config.actor_history != "none"
+        or config.forward_height_encoder != "mlp"
+        or not config.forward_height_encoder_sizes
+    ):
+        raise ValueError("Re-gridding requires an MLP actor with a forward-height encoder")
+    count = len(probes)
+    return replace(
+        config,
+        actor_obs_size=config.proprioceptive_size + count,
+        critic_obs_size=config.critic_obs_size - len(config.forward_height_probes_m) + count,
+        forward_height_probes_m=tuple(tuple(probe) for probe in probes),
+    )
+
+
+def _probe_interpolation_matrix(
+    probes: tuple[tuple[float, float], ...],
+    source_probes: tuple[tuple[float, float], ...],
+) -> torch.Tensor:
+    """Bilinear weights reconstructing each source probe from the new grid."""
+    new_xs = sorted({x for x, _ in probes})
+    new_ys = sorted({y for _, y in probes})
+    index = {probe: column for column, probe in enumerate(probes)}
+    matrix = torch.zeros(len(source_probes), len(probes), dtype=torch.float64)
+    for row, (px, py) in enumerate(source_probes):
+        brackets = []
+        for values, position in ((new_xs, px), (new_ys, py)):
+            lower = max((value for value in values if value <= position), default=None)
+            upper = min((value for value in values if value >= position), default=None)
+            if lower is None or upper is None:
+                raise ValueError(
+                    "Forward-grid initialization requires the new grid to enclose the source probes"
+                )
+            brackets.append((lower, upper))
+        (x_lower, x_upper), (y_lower, y_upper) = brackets
+        x_fraction = 0.0 if x_upper == x_lower else (px - x_lower) / (x_upper - x_lower)
+        y_fraction = 0.0 if y_upper == y_lower else (py - y_lower) / (y_upper - y_lower)
+        for x, x_weight in ((x_lower, 1 - x_fraction), (x_upper, x_fraction)):
+            for y, y_weight in ((y_lower, 1 - y_fraction), (y_upper, y_fraction)):
+                weight = x_weight * y_weight
+                if not weight:
+                    continue
+                if (x, y) not in index:
+                    raise ValueError(
+                        "Forward-grid initialization requires a full grid around each source probe"
+                    )
+                matrix[row, index[(x, y)]] += weight
+    return matrix
+
+
+@torch.no_grad()
+def initialize_forward_grid(target: ActorCritic, source: ActorCritic) -> None:
+    """Re-grid a probe encoder by interpolating the source grid from the new probes.
+
+    The new encoder first layer applies the source first layer to a bilinear
+    reconstruction of the old probe heights, so the initialized policy matches the
+    source on height fields the interpolation reproduces exactly. The affine change
+    of the probe normalization is absorbed into the first-layer weights and biases:
+    the new probe statistics start at zero mean and unit variance. Probes outside
+    the source coverage start with zero input columns, so the extended coverage is
+    first ignored. The actor network, encoder trunk, critic trunk and log_std keep
+    their source weights.
+    """
+    config = target.config
+    if source.config != forward_grid_config(config, source.config.forward_height_probes_m):
+        raise ValueError("Forward-grid initialization requires a matching probe-encoder policy")
+    device = target.critic[0].weight.device
+    dtype = target.critic[0].weight.dtype
+    num_probes = len(config.forward_height_probes_m)
+    old_num = len(source.config.forward_height_probes_m)
+    proprio = config.proprioceptive_size
+
+    interpolation = _probe_interpolation_matrix(
+        config.forward_height_probes_m, source.config.forward_height_probes_m
+    ).to(device=device, dtype=dtype)
+
+    def source_probe_stats(stats) -> tuple[torch.Tensor, torch.Tensor]:
+        if stats is None:
+            return torch.zeros(old_num), torch.ones(old_num)
+        mean = stats.mean[proprio : proprio + old_num].to(device=device, dtype=dtype)
+        inverse_std = (stats.variance[proprio : proprio + old_num].clamp_min(1e-4).rsqrt()).to(
+            device=device, dtype=dtype
+        )
+        return mean, inverse_std
+
+    # Each source probe column reads (height - mean) / std of that source probe,
+    # using the statistics of the normalizer that fed the consuming network.
+    encoder_mean, encoder_inverse_std = source_probe_stats(source.actor_normalizer)
+    encoder_scaled = interpolation * encoder_inverse_std.unsqueeze(-1)
+
+    new_encoder_input = target.actor.height_encoder[0]
+    old_encoder_input = source.actor.height_encoder[0]
+    old_encoder_weight = old_encoder_input.weight.to(device=device, dtype=dtype)
+    new_encoder_input.weight.copy_(old_encoder_weight @ encoder_scaled)
+    new_encoder_input.bias.copy_(
+        old_encoder_input.bias.to(device=device, dtype=dtype)
+        - old_encoder_weight @ (encoder_mean * encoder_inverse_std)
+    )
+    target.actor.height_encoder[1:].load_state_dict(source.actor.height_encoder[1:].state_dict())
+    target.actor.network.load_state_dict(source.actor.network.state_dict())
+
+    # The critic sees the raw probe block between the proprioceptive frame and its
+    # privileged channels, so its input columns are re-gridded with its own mapping.
+    critic_mean, critic_inverse_std = source_probe_stats(source.critic_normalizer)
+    critic_scaled = interpolation * critic_inverse_std.unsqueeze(-1)
+    new_critic_input = target.critic[0]
+    old_critic_input = source.critic[0]
+    old_critic_weight = old_critic_input.weight[:, proprio : proprio + old_num].to(
+        device=device, dtype=dtype
+    )
+    new_critic_input.weight[:, :proprio].copy_(old_critic_input.weight[:, :proprio])
+    new_critic_input.weight[:, proprio : proprio + num_probes].copy_(
+        old_critic_weight @ critic_scaled
+    )
+    new_critic_input.weight[:, proprio + num_probes :].copy_(
+        old_critic_input.weight[:, proprio + old_num :]
+    )
+    new_critic_input.bias.copy_(
+        old_critic_input.bias.to(device=device, dtype=dtype)
+        - old_critic_weight @ (critic_mean * critic_inverse_std)
+    )
+    target.critic[1:].load_state_dict(source.critic[1:].state_dict())
+    target.log_std.copy_(source.log_std)
+
+    if config.normalize_observations:
+        for target_stats, source_stats in (
+            (target.actor_normalizer, source.actor_normalizer),
+            (target.critic_normalizer, source.critic_normalizer),
+        ):
+            target_stats.count.copy_(source_stats.count)
+            target_stats.mean[:proprio].copy_(source_stats.mean[:proprio])
+            target_stats.variance[:proprio].copy_(source_stats.variance[:proprio])
+            target_stats.mean[proprio : proprio + num_probes].zero_()
+            target_stats.variance[proprio : proprio + num_probes].fill_(1.0)
+            target_stats.mean[proprio + num_probes :].copy_(source_stats.mean[proprio + old_num :])
+            target_stats.variance[proprio + num_probes :].copy_(
+                source_stats.variance[proprio + old_num :]
+            )
+
+
 class ActorCritic(nn.Module):
     """The actor sees proprioception, and the critic can take privileged inputs."""
 

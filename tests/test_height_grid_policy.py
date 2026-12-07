@@ -6,6 +6,7 @@ from go2_stride.mujoco.policy import load_mujoco_policy
 from go2_stride.perception import height_grid_probes
 from go2_stride.rl.policy import (
     ActorCritic,
+    forward_grid_config,
     load_policy,
     policy_checkpoint,
     save_policy,
@@ -44,6 +45,12 @@ def test_dense_grid_is_reflected_by_reversing_only_its_columns():
     mirrored = reflection.actor(obs)
     torch.testing.assert_close(mirrored[-160:], scan.flip(-1).flatten())
     torch.testing.assert_close(reflection.actor(mirrored), obs)
+
+
+def test_mlp_warm_start_rejects_a_convolutional_encoder():
+    config = grid_model().policy_config
+    with pytest.raises(ValueError, match="requires an MLP actor"):
+        forward_grid_config(config, height_grid_probes((0.2, 0.4), (-0.1, 0.1)))
 
 
 @pytest.mark.parametrize(

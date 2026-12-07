@@ -20,6 +20,7 @@ from go2_stride.genesis.continuation import (
 )
 from go2_stride.genesis.left_yaw_reference import left_yaw_references
 from go2_stride.genesis.left_yaw_supervision import LeftYawSupervision
+from go2_stride.genesis.terrain_commands import maneuver_step_counts
 from go2_stride.interface import OBSERVATION_SIZE
 from go2_stride.rl.policy import (
     ActorCritic,
@@ -324,6 +325,12 @@ def main(argv: list[str] | None = None) -> int:
             )
         rollout = RolloutBuffer(training.rollout_steps, env.num_envs, policy_config, env.device)
         sampled_commands = env.commands.new_empty((training.rollout_steps, *env.commands.shape))
+        maneuver_phase = env.terrain_maneuver_phase
+        sampled_phases = (
+            maneuver_phase.new_empty((training.rollout_steps, env.num_envs))
+            if maneuver_phase is not None
+            else None
+        )
 
         args.output.mkdir(parents=True, exist_ok=False)
         config = {
@@ -361,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
         mirrored_actor_state = policy.initial_actor_state((env.num_envs,)) if reflection else None
         with (args.output / "training.jsonl").open("w", buffering=1) as log:
             for iteration in range(1, training.iterations + 1):
+                env.set_training_update(iteration - 1)
                 rollout.initial_actor_state = actor_state
                 rollout.initial_mirrored_actor_state = mirrored_actor_state
                 errors = torch.zeros(3, device=env.device)
@@ -369,6 +377,8 @@ def main(argv: list[str] | None = None) -> int:
                     with torch.no_grad():
                         actor_obs, critic_obs = env.observations()
                         sampled_commands[step].copy_(env.commands)
+                        if sampled_phases is not None:
+                            sampled_phases[step].copy_(maneuver_phase)
                         sample = learner.sample(actor_obs, critic_obs, actor_state)
                         if reflection is not None and mirrored_actor_state is not None:
                             # A learned GRU state has no fixed left/right coordinate transform.
@@ -414,6 +424,12 @@ def main(argv: list[str] | None = None) -> int:
                     metrics["min_sampled_abs_vx_m_s"] = minimum if isfinite(minimum) else None
                 if env.terrain is not None:
                     metrics["terrain"] = env.terrain.metrics(sampled_commands)
+                    if sampled_phases is not None:
+                        metrics["terrain"]["maneuver_command_steps"] = maneuver_step_counts(
+                            sampled_phases, env.terrain.kind, env.terrain.kinds
+                        )
+                if (noise_metrics := env.perception_noise_metrics()) is not None:
+                    metrics["height_scan_noise"] = noise_metrics
                 if environment.pure_yaw_stance_min_rad_s is not None:
                     metrics["pure_yaw_stance"] = env.pure_yaw_stance_metrics()
                     # The Gaussian's standard deviation is shared across rollout states.

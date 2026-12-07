@@ -38,6 +38,7 @@ class TerrainCurriculumConfig:
     course_split: str = "development"
     obstacle_layouts_per_level: int = 1
     rough_heights_m: tuple[float, ...] = ()
+    rough_layouts_per_level: int = 1
 
     def __post_init__(self) -> None:
         levels = (self.ramp_angles_deg, self.stair_rises_m, self.obstacle_heights_m)
@@ -79,6 +80,10 @@ class TerrainCurriculumConfig:
             raise ValueError("The crossing pause must be finite and nonnegative")
         if type(self.obstacle_layouts_per_level) is not int or self.obstacle_layouts_per_level < 1:
             raise ValueError("Use at least one obstacle layout per terrain level")
+        if type(self.rough_layouts_per_level) is not int or self.rough_layouts_per_level < 1:
+            raise ValueError("Use at least one layout per rough terrain level")
+        if self.rough_layouts_per_level > 1 and not self.rough_heights_m:
+            raise ValueError("Multiple rough terrain layouts require roughness levels")
         if type(self.flat_envs_per_group) is not int or self.flat_envs_per_group < 1:
             raise ValueError("Use at least one flat environment per group of terrain types")
         if not isfinite(self.stair_exit_clearance_m) or self.stair_exit_clearance_m < 0:
@@ -127,21 +132,39 @@ class TerrainCurriculum:
                 (3, speed_count, self.num_levels), dtype=torch.long, device=gs.device
             )
         layout_count = config.obstacle_layouts_per_level
-        self._physical_course = self.kind
+        rough_layout_count = config.rough_layouts_per_level
+        physical_courses = [(kind, 0) for kind in STANDARD_KINDS[1:]]
+        physical_courses.extend(("obstacles", layout) for layout in range(1, layout_count))
+        if config.rough_heights_m:
+            physical_courses.extend(
+                (kind, layout) for layout in range(rough_layout_count) for kind in ROUGH_KINDS
+            )
+        self._physical_course = (
+            self.kind.clone() if max(layout_count, rough_layout_count) > 1 else self.kind
+        )
         self._obstacle_layout_events = None
         if layout_count > 1:
             obstacle_ordinal = torch.arange(self._obstacle_indices.numel(), device=gs.device)
             self._obstacle_layout = (obstacle_ordinal // max(1, speed_count)) % layout_count
-            self._physical_course = self.kind.clone()
             self._physical_course[self._obstacle_indices] = obstacles + self._obstacle_layout
             self._physical_course[self.kind > obstacles] += layout_count - 1
             self._obstacle_layout_events = torch.zeros(
                 (3, layout_count, self.num_levels), dtype=torch.long, device=gs.device
             )
+        if rough_layout_count > 1:
+            for kind in ROUGH_KINDS:
+                indices = (self.kind == KINDS.index(kind)).nonzero(as_tuple=True)[0]
+                ordinal = torch.arange(indices.numel(), device=gs.device)
+                course_ids = torch.tensor(
+                    [
+                        physical_courses.index((kind, layout)) + 1
+                        for layout in range(rough_layout_count)
+                    ],
+                    device=gs.device,
+                )
+                self._physical_course[indices] = course_ids[ordinal % rough_layout_count]
         self._probes = torch.tensor(HEIGHT_PROBES_M, device=gs.device)
-        self._origin_y = torch.zeros(
-            (len(self.kinds) + layout_count - 1, self.num_levels), device=gs.device
-        )
+        self._origin_y = torch.zeros((len(physical_courses) + 1, self.num_levels), device=gs.device)
         self._finish_x = torch.zeros_like(self._origin_y)
         self._origin_y[0] = -16.0
         self._route_half_width_m = torch.tensor(
@@ -156,10 +179,6 @@ class TerrainCurriculum:
         self._surfaces = torch.zeros((*self._origin_y.shape, box_count, 6), device=gs.device)
         self.courses = []
         ground = gs.materials.Rigid(friction=1.0)
-        physical_courses = [(kind, 0) for kind in STANDARD_KINDS[1:]]
-        physical_courses.extend(("obstacles", layout) for layout in range(1, layout_count))
-        if config.rough_heights_m:
-            physical_courses.extend((kind, 0) for kind in ROUGH_KINDS)
         rough_lanes = []
         for terrain_index, (kind, layout) in enumerate(physical_courses, start=1):
             for level in range(self.num_levels):
@@ -191,16 +210,18 @@ class TerrainCurriculum:
                 origin_y = 4.0 * ((terrain_index - 1) * self.num_levels + level)
                 self._origin_y[terrain_index, level] = origin_y
                 self._finish_x[terrain_index, level] = finish
-                self.courses.append(
-                    {
-                        "terrain": kind,
-                        "level": level,
-                        "parameters": asdict(parameters),
-                        "seed": course_seed,
-                        "finish_x_m": finish,
-                        **({"layout": layout} if kind == "obstacles" and layout_count > 1 else {}),
-                    }
-                )
+                course = {
+                    "terrain": kind,
+                    "level": level,
+                    "parameters": asdict(parameters),
+                    "seed": course_seed,
+                    "finish_x_m": finish,
+                }
+                if (kind == "obstacles" and layout_count > 1) or (
+                    kind in ROUGH_KINDS and rough_layout_count > 1
+                ):
+                    course["layout"] = layout
+                self.courses.append(course)
                 if kind in ROUGH_KINDS:
                     rough_lanes.append((origin_y, rough_heightfield(kind, parameters, course_seed)))
                 for index, box in enumerate(boxes):

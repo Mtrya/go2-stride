@@ -47,6 +47,43 @@ def test_sprint_tracking_penalizes_only_high_forward_commands_on_flat() -> None:
     torch.testing.assert_close(baseline.reward - sprint.reward, expected_delta)
 
 
+def test_rough_layouts_change_the_collision_height_at_the_same_difficulty() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+    from go2_stride.mujoco.terrain import KINDS as ALL_KINDS
+    from go2_stride.mujoco.terrain import ROUGH_KINDS
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            3 * len(ALL_KINDS),
+            ControlConfig(),
+            VelocityTrackingConfig(),
+            TerrainCurriculumConfig(
+                course_split="rough-development",
+                obstacle_layouts_per_level=2,
+                rough_heights_m=(0.025, 0.050, 0.10),
+                rough_layouts_per_level=3,
+            ),
+        )
+        terrain = env.terrain
+        origin_y = terrain.origin_y()
+        x_m = torch.linspace(0.75, 2.7, 30).expand(env.num_envs, -1)
+        height_samples = terrain.height_at(torch.stack((x_m, origin_y[:, None].expand_as(x_m)), -1))
+        for kind in ROUGH_KINDS:
+            active = terrain.kind == ALL_KINDS.index(kind)
+            assert terrain.level[active].tolist() == [0, 0, 0]
+            assert origin_y[active].unique().numel() == 3
+            assert height_samples[active].unique(dim=0).shape[0] == 3
+            courses = [c for c in terrain.courses if c["terrain"] == kind and c["level"] == 0]
+            assert [course["layout"] for course in courses] == [0, 1, 2]
+            assert len({course["seed"] for course in courses}) == 3
+        assert env.step(torch.zeros(env.num_envs, ACTION_SIZE)).reward.isfinite().all()
+    finally:
+        gs.destroy()
+
+
 def test_stair_clearance_cost_at_the_final_tread() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

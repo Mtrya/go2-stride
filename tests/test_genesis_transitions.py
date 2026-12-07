@@ -6,14 +6,12 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from go2_stride.genesis.env import Go2VelocityTracking, State, VelocityTrackingConfig
 from go2_stride.genesis.terrain_rewards import climb_posture_scales, climb_terrain_mask
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScales
 
 
 def _batch_task(*, terrain: bool):
-    pytest.importorskip("genesis")
-    from go2_stride.genesis.env import Go2VelocityTracking, State, VelocityTrackingConfig
-
     task = Go2VelocityTracking.__new__(Go2VelocityTracking)
     task.num_envs = 4
     task.device = "cpu"
@@ -145,6 +143,31 @@ def test_climb_reward_preserves_flat_when_foot_hits_a_wall():
     actual = treatment.step(action).reward
     torch.testing.assert_close(actual[:2], expected[:2], rtol=0, atol=0)
     assert (actual[2:] < expected[2:]).all()
+
+
+def test_climb_reward_only_changes_fast_forward_motion_at_nominal_height():
+    baseline = _batch_task(terrain=True)
+    treatment = _batch_task(terrain=True)
+    mask = climb_terrain_mask(torch.arange(4), ("stairs",) * 4, include_rough=True)
+    treatment._climb_terrain_mask = mask
+    treatment._climb_posture_scales = climb_posture_scales(mask, (1.0, 0.5, 1.0))
+    treatment.config = replace(
+        treatment.config,
+        climb_min_forward_m_s=0.4,
+        feet_stumble=0.1,
+        feet_stumble_climb_only=True,
+    )
+    for task in (baseline, treatment):
+        task.control = replace(task.control, base_height_range_m=(0.16, 0.30))
+        task._height_commands_m = torch.tensor([0.27, 0.27, 0.18, 0.27])
+        task.commands[:] = torch.tensor([[0.0, 0, 0], [0.4, 0, 0], [0.5, 0, 0], [0.5, 0, 0]])
+        task.config = replace(task.config, base_height=1.0)
+        task.robot.get_links_net_contact_force()[:, task.feet[0], 0] = 5.0
+    action = torch.zeros(4, 12)
+    delta = treatment.step(action).reward - baseline.step(action).reward
+    expected = 0.5 * (0.35 - 0.27) ** 2 - 0.1
+    torch.testing.assert_close(delta[:3], torch.zeros(3), rtol=0, atol=0)
+    torch.testing.assert_close(delta[3], torch.tensor(expected))
 
 
 def test_slip_cost_uses_consecutive_support_and_clears_on_reset():

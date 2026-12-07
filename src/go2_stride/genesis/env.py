@@ -1,16 +1,16 @@
 """Batched Go2 velocity tracking in Genesis World."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from itertools import accumulate
 from math import isclose, isfinite
+from typing import TYPE_CHECKING
 
-import genesis as gs
-import mujoco
 import numpy as np
 import torch
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
-from go2_stride.genesis.terrain import TerrainCurriculum, TerrainCurriculumConfig
 from go2_stride.genesis.terrain_rewards import (
     climb_posture_scales,
     climb_terrain_mask,
@@ -28,9 +28,11 @@ from go2_stride.interface import (
     observation_torch,
     world_to_base_torch,
 )
-from go2_stride.mujoco.terrain import KINDS
 from go2_stride.perception import heading_probe_positions_xy, scale_height_contrast
 from go2_stride.robot import GO2_STANDING_BASE_POS_M, GO2_STANDING_BASE_QUAT_WXYZ
+
+if TYPE_CHECKING:
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,7 @@ class VelocityTrackingConfig:
     climb_base_height_scale: float = 1.0
     climb_vertical_velocity_scale: float = 1.0
     climb_relax_rough: bool = False
+    climb_min_forward_m_s: float | None = None
     roll_pitch_rate: float = 0.03
     action_rate: float = 0.012
     torque: float = 0.05
@@ -119,6 +122,9 @@ class VelocityTrackingConfig:
                 raise ValueError(f"Climb {name} scale must be finite and nonnegative")
         if type(self.climb_relax_rough) is not bool:
             raise ValueError("Climb rough relaxation must be a boolean")
+        climb_min = self.climb_min_forward_m_s
+        if climb_min is not None and (not isfinite(climb_min) or climb_min < 0):
+            raise ValueError("Climb minimum forward speed must be finite and nonnegative")
         if not isfinite(self.feet_stumble) or self.feet_stumble < 0:
             raise ValueError("Feet stumble weight must be finite and nonnegative")
         if type(self.feet_stumble_climb_only) is not bool:
@@ -202,6 +208,12 @@ class Go2VelocityTracking:
         forward_height_probes_m: tuple[tuple[float, float], ...] = (),
         forward_height_contrast_scale: float = 1.0,
     ) -> None:
+        import genesis as gs
+        import mujoco
+
+        from go2_stride.genesis.terrain import TerrainCurriculum
+        from go2_stride.mujoco.terrain import KINDS
+
         if config.command_anchor[0] > control.forward_speed_limit_m_s or (
             config.command_ranges is not None
             and config.command_ranges[0][1] > control.forward_speed_limit_m_s
@@ -455,8 +467,10 @@ class Go2VelocityTracking:
         return torch.as_tensor(data, dtype=torch.float32, device=self.device)
 
     def _foot_sphere(self, link_index: int):
+        from genesis import GEOM_TYPE
+
         return next(
-            geom for geom in self.robot.links[link_index].geoms if geom.type == gs.GEOM_TYPE.SPHERE
+            geom for geom in self.robot.links[link_index].geoms if geom.type == GEOM_TYPE.SPHERE
         )
 
     def _read_state(self) -> State:
@@ -751,9 +765,17 @@ class Go2VelocityTracking:
             truncated = truncated | crossed
             base_height = base_height - self.terrain.height_at(state.base_pos[:, None, :2])[:, 0]
         truncated = truncated & ~terminated
+        target_height = self.target_base_height_m
+        nominal_height = abs(target_height - STANDING_HEIGHT_TARGET_M) <= 0.025
+        climb_command = None
+        if self._climb_terrain_mask is not None and config.climb_min_forward_m_s is not None:
+            climb_command = (self.commands[:, 0] > config.climb_min_forward_m_s) & nominal_height
         if self._climb_posture_scales is not None:
-            upright_scale, base_height_scale, vertical_velocity_scale = (
-                self._climb_posture_scales.unbind(dim=-1)
+            posture_scales = self._climb_posture_scales
+            if climb_command is not None:
+                posture_scales = torch.where(climb_command[:, None], posture_scales, 1.0)
+            upright_scale, base_height_scale, vertical_velocity_scale = posture_scales.unbind(
+                dim=-1
             )
         else:
             upright_scale = base_height_scale = vertical_velocity_scale = 1.0
@@ -765,9 +787,7 @@ class Go2VelocityTracking:
             + config.foot_air_time * touchdown.sum(dim=-1) * moving
             + self._contact_gait_reward(contact)
             - config.upright * upright_scale * gravity[:, :2].square().sum(dim=-1)
-            - config.base_height
-            * base_height_scale
-            * (base_height - self.target_base_height_m).square()
+            - config.base_height * base_height_scale * (base_height - target_height).square()
             - config.vertical_velocity
             * vertical_velocity_scale
             * state.base_velocity[:, 2].square()
@@ -786,6 +806,8 @@ class Go2VelocityTracking:
             if config.feet_stumble_climb_only:
                 climb_mask = self._climb_terrain_mask
                 stumble = stumble & climb_mask if climb_mask is not None else False
+                if climb_command is not None:
+                    stumble = stumble & climb_command
             reward -= config.feet_stumble * stumble
         if config.stand_still:
             stopping = (self.commands == 0).all(dim=-1)
@@ -793,7 +815,6 @@ class Go2VelocityTracking:
             settled = self._zero_motion_steps >= self._stand_delay_steps
             unsupported = (~contact).to(action.dtype).mean(dim=-1)
             speed = (state.joint_vel / 4.0).square().mean(dim=-1)
-            nominal_height = abs(self.target_base_height_m - STANDING_HEIGHT_TARGET_M) <= 0.025
             posture = (state.joint_pos - self._nominal_qpos).square().mean(dim=-1)
             reward -= (
                 config.stand_still * settled * (unsupported + speed + posture * nominal_height)

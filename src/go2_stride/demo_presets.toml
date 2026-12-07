@@ -1,4 +1,29 @@
-default = "forward-stop"
+# When a new core policy is frozen for #409 or #411, update its preset and
+# description, move the corresponding alias below, and review the default.
+# The default selects the recommended release for the zero-argument demo.
+default = "perceptive-terrain-command"
+
+[aliases]
+perceptive = "perceptive-terrain-command"
+proprioceptive = "proprioceptive-run-rough"
+
+[presets.perceptive-terrain-command]
+release_tag = "go2-perceptive-terrain-commands"
+asset = "perception-terrain-command-results.tar.gz"
+checkpoint = "perception-terrain-command-control/policy-0100.pt"
+sha256 = "852a387c94ce5d8094fe238e6a59f0a5874caebc894269b337437d8163987e94"
+terrain = "flat"
+split = "rough-development"
+description = "Forward height perception, height commands, and speeds up to 2.0 m/s. Development policy with limits on obstacle crossing and stopping on terrain."
+
+[presets.proprioceptive-run-rough]
+release_tag = "go2-proprioceptive-kinematic-height"
+asset = "go2-proprioceptive-run-rough.pt"
+checkpoint = "go2-proprioceptive-run-rough.pt"
+sha256 = "45cd2f51e9d83db1f1745b4927ecc08c5275d19da6a6b925267f3d1fe8856aa4"
+terrain = "flat"
+split = "rough-development"
+description = "Proprioceptive development policy with height commands and running. Complex terrain and full crouch tracking remain in development."
 
 [presets.four-layout-run]
 release_tag = "go2-four-layout-running"

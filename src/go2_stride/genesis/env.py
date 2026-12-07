@@ -187,10 +187,10 @@ class VelocityTrackingConfig:
             if not minimum:
                 continue
             if self.command_ranges is None:
-                raise ValueError(f"A minimum {name} command needs an explicit symmetric range")
+                raise ValueError(f"A minimum {name} command needs an explicit range")
             low, high = self.command_ranges[axis]
-            if low != -high or high < minimum:
-                raise ValueError(f"The {name} command range must be symmetric and span the minimum")
+            if low > -minimum or high < minimum:
+                raise ValueError(f"The {name} command range must span both signs of the minimum")
 
 
 @dataclass(frozen=True)
@@ -588,8 +588,12 @@ class Go2VelocityTracking:
             for axis, minimum in enumerate(floors):
                 if minimum:
                     signed_unit = 2 * unit[:, axis] - 1
-                    commands[:, axis] = signed_unit * (self.command_high[axis] - minimum)
-                    commands[:, axis] += torch.where(signed_unit < 0, -minimum, minimum)
+                    negative = signed_unit < 0
+                    magnitude = torch.where(
+                        negative, -self.command_low[axis], self.command_high[axis]
+                    )
+                    commands[:, axis] = signed_unit * (magnitude - minimum)
+                    commands[:, axis] += torch.where(negative, -minimum, minimum)
         if self.config.command_ranges is None or self.config.mix_command_axes:
             # Modes are forward-only, lateral-only, yaw-only, stop, and combined.
             draw = torch.randint(self._command_mode_total, (self.num_envs, 1), device=self.device)

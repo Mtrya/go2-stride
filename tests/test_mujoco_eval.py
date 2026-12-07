@@ -19,7 +19,7 @@ from go2_stride.mujoco.eval import (
     route_completed,
 )
 from go2_stride.mujoco.terrain import generate_terrain
-from go2_stride.rl.policy import ActorCritic, save_policy
+from go2_stride.rl.policy import ActorCritic, PolicyConfig, save_policy
 
 
 def _standing_policy() -> ActorCritic:
@@ -207,3 +207,52 @@ def test_evaluation_reports_first_torso_contact_on_raised_terrain(tmp_path) -> N
     assert result.finite
     assert len(samples) == result.completed_steps < result.total_steps
     assert result.survival_time_s == samples[-1].sim_time_s
+
+
+def test_checkpoint_accepts_high_speed_and_crouch_schedule(tmp_path) -> None:
+    control = ControlConfig(forward_speed_limit_m_s=2.0, base_height_range_m=(0.16, 0.30))
+    probes = ((0.2, -0.15), (0.2, 0.15))
+    policy = ActorCritic(
+        PolicyConfig(
+            actor_obs_size=control.proprioceptive_size + len(probes),
+            forward_height_probes_m=probes,
+            forward_height_encoder_sizes=(8,),
+        )
+    )
+    checkpoint = tmp_path / "height-aware.pt"
+    save_policy(checkpoint, policy, control)
+    terrain = tmp_path / "rough"
+    generate_terrain(terrain, "rough", "rough-development")
+    schedule = tmp_path / "commands.json"
+    schedule.write_text(
+        json.dumps(
+            [
+                asdict(CommandSegment(0.04, 0, 0, 0, 0.16)),
+                asdict(CommandSegment(0.04, 2.0, 0.5, -1.5)),
+            ]
+        )
+    )
+    metrics, trajectory = (tmp_path / name for name in ("metrics.json", "trace.csv"))
+    assert (
+        main(
+            [
+                str(checkpoint),
+                "--terrain-dir",
+                str(terrain),
+                "--schedule",
+                str(schedule),
+                "--metrics-out",
+                str(metrics),
+                "--trajectory-out",
+                str(trajectory),
+            ]
+        )
+        == 0
+    )
+    with trajectory.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert json.loads(metrics.read_text())["completed_steps"] == len(rows) == 4
+    assert [float(row["cmd_base_height_m"]) for row in rows] == [0.16] * 2 + [0.27] * 2
+    assert [float(row["cmd_vx_m_s"]) for row in rows] == [0.0] * 2 + [2.0] * 2
+    for row in rows:
+        assert float(row["meas_base_height_m"]) == pytest.approx(float(row["base_z_m"]))

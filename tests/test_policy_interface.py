@@ -70,6 +70,22 @@ def test_observation_and_action_match_between_training_and_evaluation(scales) ->
     )
 
 
+def test_height_command_extends_both_observation_packers() -> None:
+    control = ControlConfig(forward_speed_limit_m_s=2.0, base_height_range_m=(0.16, 0.30))
+    velocity = np.array([2.0, -0.5, 1.5], dtype=np.float32)
+    quaternion = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    joints = np.asarray(control.nominal_joint_pos_rad, dtype=np.float32)
+    zeros = np.zeros(ACTION_SIZE, dtype=np.float32)
+    frame = (velocity, quaternion, np.zeros(3, dtype=np.float32), joints, zeros, zeros)
+    observed = observation_numpy(*frame, control, target_base_height_m=0.16)
+    trained = observation_torch(*(torch.from_numpy(x) for x in frame), control, 0.16)
+    assert observed.dtype == np.float32
+    assert observed.shape == (46,)
+    np.testing.assert_array_equal(observed, trained.numpy())
+    np.testing.assert_array_equal(observed[:3], velocity)
+    assert observed[45] == pytest.approx(0.16)
+
+
 def test_checkpoint_recreates_asymmetric_policy_and_control(tmp_path) -> None:
     config = PolicyConfig(critic_obs_size=OBSERVATION_SIZE + 7, hidden_sizes=(16, 8))
     policy = ActorCritic(config)

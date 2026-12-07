@@ -25,7 +25,13 @@ from go2_stride.mujoco.eval import (
     save_trajectory_csv,
 )
 from go2_stride.mujoco.policy import load_mujoco_policy
-from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, generate_terrain
+from go2_stride.mujoco.terrain import (
+    KINDS,
+    ROUGH_KINDS,
+    STANDARD_KINDS,
+    TERRAIN_SETS,
+    generate_terrain,
+)
 
 MANIFEST = Path(__file__).resolve().parents[1] / "configs" / "demo" / "presets.toml"
 REPOSITORY = "Mtrya/go2-stride"
@@ -187,7 +193,7 @@ def command_schedule(rows: list[dict], period_s: float) -> tuple[CommandSegment,
             raise ValueError("The session trace must contain three finite command axes per tick")
         if not isclose(float(row["sim_time_s"]), index * period_s, abs_tol=1e-7, rel_tol=0):
             raise ValueError("The session trace is missing a control tick")
-        commands.append(command)
+        commands.append((*command, row.get("target_base_height_m")))
     return tuple(
         CommandSegment(period_s * sum(1 for _ in group), *command)
         for command, group in groupby(commands)
@@ -297,7 +303,8 @@ def main(argv: list[str] | None = None) -> int:
             source = f"{REPOSITORY}@{preset.release_tag} ({preset.checkpoint})"
             start = args.terrain or preset.terrain
             print(preset.description)
-        order = [start, *(terrain for terrain in KINDS if terrain != start)]
+        kinds = KINDS if args.split.startswith("rough-") or start in ROUGH_KINDS else STANDARD_KINDS
+        order = [start, *(terrain for terrain in kinds if terrain != start)]
         recipes = [terrain_recipe(terrain, args.split) for terrain in order]
         scene_dirs = [prepare_scene(cache, recipe) for recipe in recipes]
         print(f"Policy: {source}")

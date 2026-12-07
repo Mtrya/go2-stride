@@ -6,7 +6,7 @@ from math import isfinite
 import torch
 from torch.distributions import Normal, kl_divergence
 
-from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE
+from go2_stride.interface import ACTION_SIZE
 from go2_stride.rl.policy import ActorCritic, PolicyConfig, squashed_entropy
 from go2_stride.rl.symmetry import Go2SagittalReflection
 
@@ -179,11 +179,11 @@ class PPO:
         self.reflection = reflection
         if reflection is not None and (
             policy.config.actor_history != "none"
-            or policy.config.actor_obs_size != OBSERVATION_SIZE
+            or policy.config.actor_obs_size != reflection.actor_size
             or policy.config.critic_obs_size != reflection.critic_size
             or policy.config.action_size != ACTION_SIZE
         ):
-            raise ValueError("Sagittal augmentation requires the Go2 proprioceptive MLP layout")
+            raise ValueError("Sagittal augmentation requires a matching Go2 MLP layout")
         groups = [{"params": policy.parameters()}]
         if config.actor_learning_rate_multiplier != 1.0:
             groups = [

@@ -53,6 +53,7 @@ class ControlConfig:
     observation_scales: ObservationScales = field(default_factory=ObservationScales)
     forward_speed_limit_m_s: float = COMMAND_LIMITS[0]
     base_height_range_m: tuple[float, float] | None = None
+    kinematic_height_error: bool = False
     joint_names: ClassVar[tuple[str, ...]] = GO2_JOINT_NAMES
 
     def __post_init__(self) -> None:
@@ -85,6 +86,8 @@ class ControlConfig:
             if not 0 < low < STANDING_HEIGHT_TARGET_M <= high or not isfinite(high):
                 raise ValueError("Height range must include crouching and the standing target")
             object.__setattr__(self, "base_height_range_m", (low, high))
+        if self.kinematic_height_error and self.base_height_range_m is None:
+            raise ValueError("Kinematic height error requires a base height command")
 
     @property
     def command_max(self) -> tuple[float, float, float]:
@@ -92,7 +95,11 @@ class ControlConfig:
 
     @property
     def proprioceptive_size(self) -> int:
-        return OBSERVATION_SIZE + int(self.base_height_range_m is not None)
+        return (
+            OBSERVATION_SIZE
+            + int(self.base_height_range_m is not None)
+            + int(self.kinematic_height_error)
+        )
 
 
 def _world_to_base(quat_wxyz, vector_world, cross):
@@ -116,6 +123,25 @@ def world_to_base_torch(quat_wxyz: torch.Tensor, vector_world: torch.Tensor) -> 
     return _world_to_base(quat_wxyz, vector_world, cross)
 
 
+def _go2_foot_depths(joint_pos_rad, gravity, front_rear, left_right, sin, cos):
+    """Project the four collision sphere bottoms onto the base-frame gravity axis."""
+    # Offsets in the pinned Go2 geometry, in FL, FR, RL, RR order.
+    abduction = joint_pos_rad[..., 0::3]
+    thigh = joint_pos_rad[..., 1::3]
+    calf = thigh + joint_pos_rad[..., 2::3]
+    foot_x = 0.1934 * front_rear - 0.213 * (sin(thigh) + sin(calf)) - 0.002 * cos(calf)
+    leg_y = 0.0955 * left_right
+    leg_z = -0.213 * (cos(thigh) + cos(calf)) + 0.002 * sin(calf)
+    foot_y = 0.0465 * left_right + leg_y * cos(abduction) - leg_z * sin(abduction)
+    foot_z = leg_y * sin(abduction) + leg_z * cos(abduction)
+    return (
+        gravity[..., 0, None] * foot_x
+        + gravity[..., 1, None] * foot_y
+        + gravity[..., 2, None] * foot_z
+        + 0.022
+    )
+
+
 def observation_numpy(
     command: np.ndarray,
     base_quat_wxyz: np.ndarray,
@@ -137,7 +163,15 @@ def observation_numpy(
         target = np.broadcast_to(
             np.asarray(target_base_height_m, dtype=command.dtype), command.shape[:-1]
         )
-        height = (np.clip(target, *control.base_height_range_m)[..., None],)
+        target = np.clip(target, *control.base_height_range_m)
+        height = (target[..., None],)
+        if control.kinematic_height_error:
+            front_rear = np.asarray((1, 1, -1, -1), dtype=joint_pos_rad.dtype)
+            left_right = np.asarray((1, -1, 1, -1), dtype=joint_pos_rad.dtype)
+            depths = _go2_foot_depths(
+                joint_pos_rad, gravity, front_rear, left_right, np.sin, np.cos
+            )
+            height += ((target - depths.max(axis=-1))[..., None],)
     return np.concatenate(
         (
             np.clip(command, low, high) * np.asarray(scales.command, dtype=command.dtype),
@@ -171,7 +205,15 @@ def observation_torch(
     if control.base_height_range_m is not None:
         target = torch.as_tensor(target_base_height_m, dtype=command.dtype, device=command.device)
         target = target.broadcast_to(command.shape[:-1])
-        height = (target.clamp(*control.base_height_range_m).unsqueeze(-1),)
+        target = target.clamp(*control.base_height_range_m)
+        height = (target.unsqueeze(-1),)
+        if control.kinematic_height_error:
+            front_rear = joint_pos_rad.new_tensor((1, 1, -1, -1))
+            left_right = joint_pos_rad.new_tensor((1, -1, 1, -1))
+            depths = _go2_foot_depths(
+                joint_pos_rad, gravity, front_rear, left_right, torch.sin, torch.cos
+            )
+            height += ((target - depths.amax(dim=-1)).unsqueeze(-1),)
     return torch.cat(
         (
             command.clamp(low, high) * command.new_tensor(scales.command),

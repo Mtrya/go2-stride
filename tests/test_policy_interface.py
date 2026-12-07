@@ -1,3 +1,4 @@
+import mujoco
 import numpy as np
 import pytest
 import torch
@@ -14,6 +15,7 @@ from go2_stride.interface import (
     world_to_base_numpy,
     world_to_base_torch,
 )
+from go2_stride.mujoco.sim import Go2MuJoCoSim
 from go2_stride.rl.policy import ActorCritic, PolicyConfig, RunningMeanStd, load_policy, save_policy
 
 
@@ -84,6 +86,35 @@ def test_height_command_extends_both_observation_packers() -> None:
     np.testing.assert_array_equal(observed, trained.numpy())
     np.testing.assert_array_equal(observed[:3], velocity)
     assert observed[45] == pytest.approx(0.16)
+
+
+def test_kinematic_height_error_matches_the_pinned_foot_geometry() -> None:
+    control = ControlConfig(base_height_range_m=(0.16, 0.30), kinematic_height_error=True)
+    sim = Go2MuJoCoSim()
+    base_joint = sim.model.body_jntadr[sim.model.body("base").id]
+    root = sim.model.jnt_qposadr[base_joint]
+    feet = [sim.model.geom(name).id for name in ("FL", "FR", "RL", "RR")]
+    raw_quaternions = np.array([[1.0, 0.0, 0.0, 0.0], [0.96, 0.2, -0.1, 0.12]])
+    quaternions = raw_quaternions / np.linalg.norm(raw_quaternions, axis=-1, keepdims=True)
+    nominal = np.asarray(control.nominal_joint_pos_rad)
+    joint_positions = np.stack((nominal, nominal + np.linspace(-0.28, 0.27, ACTION_SIZE)))
+    targets = np.array([0.16, 0.27])
+    expected = []
+    for quaternion, joints, target in zip(quaternions, joint_positions, targets, strict=True):
+        sim.reset_to_standing(dict(zip(control.joint_names, joints, strict=True)))
+        sim.data.qpos[root + 3 : root + 7] = quaternion
+        mujoco.mj_kinematics(sim.model, sim.data)
+        lowest_foot = (sim.data.geom_xpos[feet, 2] - sim.model.geom_size[feet, 0]).min()
+        expected.append(target - (sim.data.qpos[root + 2] - lowest_foot))
+    zeros = np.zeros((2, ACTION_SIZE))
+    inputs = (np.zeros((2, 3)), quaternions, np.zeros((2, 3)), joint_positions, zeros, zeros)
+    evaluated = observation_numpy(*inputs, control, targets)
+    trained = observation_torch(
+        *(torch.from_numpy(value) for value in inputs), control, torch.from_numpy(targets)
+    )
+    assert evaluated.shape == (2, OBSERVATION_SIZE + 2)
+    np.testing.assert_allclose(evaluated[:, -1], expected, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(trained.numpy(), evaluated, rtol=0, atol=1e-12)
 
 
 def test_checkpoint_recreates_asymmetric_policy_and_control(tmp_path) -> None:

@@ -48,7 +48,7 @@ class PolicyConfig:
         if scale != 1.0 and len(probes) < 2:
             raise ValueError("Forward height contrast requires at least two probes")
         if probes:
-            if self.proprioceptive_size not in (OBSERVATION_SIZE, OBSERVATION_SIZE + 1):
+            if not OBSERVATION_SIZE <= self.proprioceptive_size <= OBSERVATION_SIZE + 2:
                 raise ValueError("The actor input must have one height per forward probe")
             if any(
                 len(probe) != 2 or not all(map(isfinite, probe)) or probe[0] <= 0

@@ -25,7 +25,7 @@ class Go2SagittalReflection:
         # Command y/yaw, axial angular x/z, then polar gravity y.
         self._body_signs = tensor.new_tensor([1, -1, -1, -1, 1, -1, 1, -1, 1])
         self._linear_signs = tensor.new_tensor([1, -1, 1])
-        self._height_command_size = control.proprioceptive_size - OBSERVATION_SIZE
+        self._height_feature_size = control.proprioceptive_size - OBSERVATION_SIZE
         self._actor_probe_order = self._mirror_probes(actor_probes, tensor.device)
         self._critic_probe_order = self._mirror_probes(critic_probes, tensor.device)
         self.actor_size = control.proprioceptive_size + len(actor_probes)
@@ -46,13 +46,13 @@ class Go2SagittalReflection:
         return values.index_select(-1, self._joint_order) * self._joint_signs
 
     def actor(self, observations: torch.Tensor) -> torch.Tensor:
-        body, positions, velocities, previous_action, target_height, heights = observations.split(
+        body, positions, velocities, previous_action, body_height, heights = observations.split(
             (
                 9,
                 ACTION_SIZE,
                 ACTION_SIZE,
                 ACTION_SIZE,
-                self._height_command_size,
+                self._height_feature_size,
                 len(self._actor_probe_order),
             ),
             dim=-1,
@@ -63,7 +63,7 @@ class Go2SagittalReflection:
                 self.joints(positions),
                 self.joints(velocities),
                 self.joints(previous_action),
-                target_height,
+                body_height,
                 heights.index_select(-1, self._actor_probe_order),
             ),
             dim=-1,

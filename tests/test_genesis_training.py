@@ -211,3 +211,40 @@ def test_slow_forward_touchdown_reward_is_independent_of_forward_limit(forward_l
         torch.testing.assert_close(reward[2], reward[3])
     finally:
         gs.destroy()
+
+
+def test_flat_forward_gait_maximum_only_gates_the_extra_straight_rewards():
+    gs = pytest.importorskip("genesis")
+    from dataclasses import replace
+
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.interface import ControlConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            6,
+            ControlConfig(forward_speed_limit_m_s=2.0),
+            VelocityTrackingConfig(
+                diagonal_contact=0.10,
+                flat_forward_diagonal_bonus=0.35,
+                flat_forward_front_hind_penalty=0.25,
+                flat_forward_gait_max_m_s=1.10,
+            ),
+        )
+        env.commands.zero_()
+        env.commands[:, 0] = torch.tensor((0.90, 1.10, 1.80, 0.90, 1.80, -0.90))
+        diagonal, front = (True, False, False, True), (True, True, False, False)
+        contact = torch.tensor((diagonal, diagonal, diagonal, front, front, diagonal))
+        torch.testing.assert_close(
+            env._contact_gait_reward(contact),
+            torch.tensor((0.45, 0.45, 0.10, -0.25, 0.0, 0.10)),
+        )
+
+        env.config = replace(env.config, flat_forward_gait_max_m_s=None)
+        torch.testing.assert_close(
+            env._contact_gait_reward(contact),
+            torch.tensor((0.45, 0.45, 0.45, -0.25, -0.25, 0.10)),
+        )
+    finally:
+        gs.destroy()

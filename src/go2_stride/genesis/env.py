@@ -43,6 +43,7 @@ class VelocityTrackingConfig:
     command_anchor: tuple[float, float, float] = (0.0, 0.0, 0.0)
     command_anchor_fraction: float = 0.0
     base_height_target_m: float = 0.25
+    flat_posture_anchor_fraction: float = 0.0
     stand_still: float = 0.0
     hip_pos: float = 0.0
     hip_pos_lateral_scale: float = 0.5
@@ -80,6 +81,8 @@ class VelocityTrackingConfig:
     turn_entry_order: str = "stop-last"
 
     def __post_init__(self) -> None:
+        if not 0 <= self.flat_posture_anchor_fraction <= 1:
+            raise ValueError("Flat posture anchor fraction must be within [0, 1]")
         if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
             raise ValueError("Linear tracking squared-error scale must be finite and positive")
         if not isfinite(self.flat_sprint_tracking) or self.flat_sprint_tracking < 0:
@@ -210,6 +213,8 @@ class Go2VelocityTracking:
             and config.command_ranges[0][1] > control.forward_speed_limit_m_s
         ):
             raise ValueError("Training commands exceed the configured forward speed limit")
+        if config.flat_posture_anchor_fraction and control.base_height_range_m is None:
+            raise ValueError("Flat posture anchors require a base height command range")
         self.config = config
         self.control = control
         self.num_envs = num_envs
@@ -552,6 +557,25 @@ class Go2VelocityTracking:
         if self.control.base_height_range_m is not None:
             low, high = self.control.base_height_range_m
             target = torch.empty_like(self._height_commands_m).uniform_(low, high)
+            fraction = self.config.flat_posture_anchor_fraction
+            if fraction:
+                straight = (commands[:, 1:] == 0).all(dim=-1)
+                stopped = commands[:, 0] == 0
+                eligible = straight & (commands[:, 0] >= 0) & (commands[:, 0] <= 0.50)
+                if self.terrain is not None:
+                    eligible = eligible & ~self.terrain.crossing
+                rank = (target - low) / (high - low)
+                crouch = torch.where(stopped, max(low, 0.16), max(low, 0.18))
+                anchor = torch.where(rank < fraction * 0.5, crouch, STANDING_HEIGHT_TARGET_M)
+                # Draw the anchors from the existing sample so command RNG stays aligned.
+                remaining = (
+                    low + (rank - fraction) / (1 - fraction) * (high - low)
+                    if fraction < 1
+                    else target
+                )
+                target = torch.where(
+                    eligible, torch.where(rank < fraction, anchor, remaining), target
+                )
             if self.config.stand_still:
                 changed_height = mask & (target != self._height_commands_m)
                 self._zero_motion_steps.masked_fill_(changed_height, 0)

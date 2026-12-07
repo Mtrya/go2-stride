@@ -125,6 +125,45 @@ def _batch_task(*, terrain: bool):
     return task
 
 
+def test_flat_posture_anchors_keep_velocity_and_leave_crossings_unchanged(monkeypatch):
+    control = _batch_task(terrain=True)
+    treatment = _batch_task(terrain=True)
+    for task in (control, treatment):
+        task.control = replace(task.control, base_height_range_m=(0.16, 0.30))
+        task._height_commands_m = torch.full((4,), 0.27)
+        task.terrain.crossing[3] = True
+        task.terrain.crossing_commands[3, 0] = 0.40
+        task.commands.zero_()
+    treatment.config = replace(treatment.config, flat_posture_anchor_fraction=0.60)
+    # Stop, slow forward, turning and a slow command that terrain overrides.
+    velocity_draw = torch.tensor(
+        [[0.5, 0.5, 0.5], [0.75, 0.5, 0.5], [0.75, 0.5, 0.75], [0.75, 0.5, 0.5]]
+    )
+    monkeypatch.setattr(torch, "rand_like", lambda _: velocity_draw)
+    mask = torch.ones(4, dtype=torch.bool)
+    for seed in range(8):
+        with torch.random.fork_rng():
+            torch.manual_seed(seed)
+            reference = torch.rand(4)
+            torch.manual_seed(seed)
+            control._sample_commands(mask)
+            after_control = torch.rand(4)
+            torch.manual_seed(seed)
+            treatment._sample_commands(mask)
+            torch.testing.assert_close(torch.rand(4), after_control, rtol=0, atol=0)
+        torch.testing.assert_close(treatment.commands, control.commands, rtol=0, atol=0)
+        anchors = torch.tensor([0.16, 0.18])
+        expected = torch.where(
+            reference[:2] < 0.30,
+            anchors,
+            torch.where(reference[:2] < 0.60, 0.27, 0.16 + (reference[:2] - 0.60) / 0.40 * 0.14),
+        )
+        torch.testing.assert_close(treatment.target_base_height_m[:2], expected)
+        torch.testing.assert_close(
+            treatment.target_base_height_m[2:], control.target_base_height_m[2:], rtol=0, atol=0
+        )
+
+
 def test_hip_position_cost_changes_only_the_moving_reward_rows():
     baseline = _batch_task(terrain=False)
     treatment = _batch_task(terrain=False)

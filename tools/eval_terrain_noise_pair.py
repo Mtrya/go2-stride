@@ -19,15 +19,7 @@ from go2_stride.mujoco.policy import load_mujoco_policy
 from go2_stride.mujoco.sim import Go2MuJoCoSim
 from go2_stride.mujoco.terrain import generate_terrain
 from go2_stride.mujoco.video import FollowVideo
-
-COURSES = (
-    ("stairs", 0.34, {}),
-    ("obstacles", 0.50, {"obstacle_height_m": 0.125}),
-    ("rough", 0.50, {}),
-    ("rubble", 0.50, {}),
-)
-WAITS_S = (0.0, 0.3, 0.6, 0.9)
-MASK_DURATIONS_S = (0.0, 0.12, 0.30)
+from tools.terrain_noise_protocol import COURSES, MASK_DURATIONS_S, WAITS_S, case_label
 
 
 class ApproachMask:
@@ -133,7 +125,7 @@ def evaluate(checkpoint: Path, output: Path, scene_cache: Path) -> dict:
         for wait_s in WAITS_S:
             full = None
             for mask_s in MASK_DURATIONS_S:
-                label = f"{kind}-wait-{wait_s:g}-mask-{mask_s:g}"
+                label = case_label(kind, wait_s, mask_s)
                 body, feet, metrics = replay(
                     policy,
                     control,
@@ -149,11 +141,8 @@ def evaluate(checkpoint: Path, output: Path, scene_cache: Path) -> dict:
                     full = body, feet
                 else:
                     start = step_count(wait_s + 0.6, control.period_s)
-                    prefix = min(start, len(body), len(full[0]))
-                    if (
-                        body[:prefix] != full[0][:prefix]
-                        or feet[: 4 * prefix] != full[1][: 4 * prefix]
-                    ):
+                    prefix = min(start, len(body))
+                    if body[:start] != full[0][:start] or feet[: 4 * start] != full[1][: 4 * start]:
                         raise RuntimeError(f"Nonmatching pre-mask trajectory in {label}")
                     metrics["matched_prefix_frames"] = prefix
                 results[label] = metrics

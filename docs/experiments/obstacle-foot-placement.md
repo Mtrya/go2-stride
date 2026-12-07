@@ -50,12 +50,16 @@ uniform-130 的 0.75 m/s 在约 1.62 s 摔倒，未记录到顶面接触。0.50 
 
 从同一个 700 次起点、种子 1 续训。每组使用 1024 个环境、24 步展开、200 次更新，合计 4,915,200 条原始转移。两组配置唯一差异是处理组的 `obstacle_top_slip = 0.10`。用同一原生 MuJoCo 环境比较两份最终权重，先看 mixed-115 和 mixed-125 的两档速度，再看 uniform-130 和固定 #372 开发集。预留地形留到最终验收。两组 CUDA 结果仍待交付。
 
+两组都记录累计的障碍环境控制步、顶面支撑足步、连续同足同顶面间隔、对应的球心水平速度平方和实际扣减。对照组的扣减为零，其余覆盖计数仍会记录。按相邻日志行差分可得到单次更新的计数。先检查短跑能否写出这些字段，正式运行再以命中量和实际扣减解释效果。短跑中机器人可能尚未碰到障碍。
+
 ```bash
 uv sync --locked --extra genesis
 for arm in control top-slip; do
   recipe="configs/obstacle-foot-placement-$arm.toml"
   out="runs/433-$arm"
   uv run --locked python tools/check_init_policy.py "$recipe" "$checkpoint"
+  uv run --locked --extra genesis go2-genesis-train --device cuda \
+    --config "$recipe" --init-policy "$checkpoint" --iterations 2 --output "$out-smoke"
   uv run --locked --extra genesis go2-genesis-train --device cuda \
     --config "$recipe" --init-policy "$checkpoint" --output "$out"
   uv run --locked python tools/eval_acceptance.py "$out/policy-0200.pt" \

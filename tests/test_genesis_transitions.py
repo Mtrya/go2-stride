@@ -127,12 +127,17 @@ def _batch_task(*, terrain: bool):
     return task
 
 
-def test_obstacle_top_slip_penalizes_only_consecutive_support_on_the_same_box():
+@pytest.mark.parametrize("weight", (0.0, 0.1))
+def test_obstacle_top_slip_penalizes_only_consecutive_support_on_the_same_box(weight):
     from go2_stride.genesis.terrain import TerrainCurriculum
 
     control = _batch_task(terrain=True)
     treatment = _batch_task(terrain=True)
-    treatment.config = replace(treatment.config, obstacle_top_slip=0.1)
+    treatment.config = replace(
+        treatment.config, obstacle_top_slip=weight, log_obstacle_top_slip=True
+    )
+    treatment._obstacle_top_counts = torch.zeros(3, dtype=torch.long)
+    treatment._obstacle_top_sums = torch.zeros(2)
     treatment._obstacle_indices = torch.tensor([0, 2])
     treatment._foot_radii_m = torch.full((4,), 0.02)
     treatment._previous_obstacle_top = torch.tensor([[0, 1, 0, -1], [0, -1, -1, -1]])
@@ -158,7 +163,17 @@ def test_obstacle_top_slip_penalizes_only_consecutive_support_on_the_same_box():
     action = torch.zeros(4, 12)
     baseline = control.step(action).reward
     outcome = treatment.step(action).reward
-    torch.testing.assert_close(outcome, baseline - torch.tensor([0.1, 0, 0.1, 0]))
+    torch.testing.assert_close(outcome, baseline - torch.tensor([weight, 0, weight, 0]))
+    assert treatment.obstacle_top_slip_metrics() == pytest.approx(
+        {
+            "obstacle_steps": 2,
+            "top_support_foot_steps": 3,
+            "same_top_foot_intervals": 2,
+            "same_top_speed_sq_sum_m2_s2": 2.0,
+            "applied_penalty_sum": 2.0 * weight,
+        },
+        rel=2e-6,
+    )
     # Row 2 times out. Its contact history must not carry into the new episode.
     assert treatment._previous_obstacle_top.tolist() == [[0, 0, -1, -1], [-1, -1, -1, -1]]
 

@@ -407,6 +407,8 @@ def main(argv: list[str] | None = None) -> int:
                     metrics["min_sampled_abs_vx_m_s"] = minimum if isfinite(minimum) else None
                 if env.terrain is not None:
                     metrics["terrain"] = env.terrain.metrics(sampled_commands)
+                if environment.log_obstacle_top_slip:
+                    metrics["obstacle_top_slip"] = env.obstacle_top_slip_metrics()
                 if environment.pure_yaw_stance_min_rad_s is not None:
                     metrics["pure_yaw_stance"] = env.pure_yaw_stance_metrics()
                     # The Gaussian's standard deviation is shared across rollout states.

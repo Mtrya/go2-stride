@@ -30,6 +30,7 @@ class TerrainCurriculumConfig:
     obstacle_heights_m: tuple[float, ...] = (0.012, 0.030, 0.055)
     crossing_speed_m_s: float = 0.5
     crossing_pause_s: float = 0.0
+    maneuver_fraction: float = 0.0
     flat_envs_per_group: int = 1
     stair_exit_clearance_m: float = 0.0
     stair_crossing_speed_m_s: float | None = None
@@ -79,6 +80,8 @@ class TerrainCurriculumConfig:
             raise ValueError("Obstacle crossing speeds must increase within the forward limit")
         if not isfinite(self.crossing_pause_s) or self.crossing_pause_s < 0:
             raise ValueError("The crossing pause must be finite and nonnegative")
+        if not 0 <= self.maneuver_fraction <= 1:
+            raise ValueError("The terrain maneuver fraction must be between zero and one")
         if type(self.obstacle_layouts_per_level) is not int or self.obstacle_layouts_per_level < 1:
             raise ValueError("Use at least one obstacle layout per terrain level")
         if type(self.flat_envs_per_group) is not int or self.flat_envs_per_group < 1:
@@ -103,7 +106,7 @@ class TerrainCurriculum:
     def __init__(self, scene, num_envs: int, config: TerrainCurriculumConfig, seed: int) -> None:
         self.num_levels = len(config.ramp_angles_deg)
         template, _ = TERRAIN_SETS[config.course_split]
-        self.course_start_x_m = template.start_x_m
+        self.start_x_m = template.start_x_m
         self.kinds = KINDS if config.rough_heights_m else STANDARD_KINDS
         group = (0,) * config.flat_envs_per_group + tuple(range(1, len(self.kinds)))
         group_kinds = torch.tensor(group, device=gs.device)

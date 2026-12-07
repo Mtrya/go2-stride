@@ -1,5 +1,4 @@
 import csv
-import importlib.util
 import json
 import os
 import shutil
@@ -13,6 +12,7 @@ from pathlib import Path
 import pytest
 import torch
 
+from go2_stride import demo as demo_module
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
 from go2_stride.interface import ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity
@@ -26,20 +26,16 @@ SCRIPT = Path(__file__).resolve().parents[1] / "tools" / "demo.py"
 
 
 @pytest.fixture
-def demo(monkeypatch):
-    spec = importlib.util.spec_from_file_location("go2_demo", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, module)
-    spec.loader.exec_module(module)
-    return module
+def demo():
+    return demo_module
 
 
 def test_demo_lists_and_loads_a_checked_release_member_offline(demo, monkeypatch, tmp_path, capsys):
     default, presets = demo.load_presets(demo.MANIFEST)
-    assert default == "forward-stop"
+    assert default == "perceptive-terrain-command"
     assert {"flat-walking", "forward-stop", "rough-pilot"} <= presets.keys()
     assert demo.main(["--list"]) == 0
-    assert "default -> forward-stop" in capsys.readouterr().out
+    assert "latest -> perceptive-terrain-command" in capsys.readouterr().out
 
     checkpoint = tmp_path / "source.pt"
     save_policy(checkpoint, ActorCritic(), ControlConfig())
@@ -68,6 +64,21 @@ def test_demo_lists_and_loads_a_checked_release_member_offline(demo, monkeypatch
     assert isinstance(policy, ActorCritic)
 
 
+def test_default_demo_smokes_the_requested_terrain_first(demo, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(demo, "default_cache_root", lambda: tmp_path / "cache")
+    default, presets = demo.load_presets(demo.MANIFEST)
+    assert presets[default] == presets["perceptive"]
+    checkpoint = tmp_path / "demo-smoke.pt"
+    save_policy(checkpoint, ActorCritic(), ControlConfig())
+    monkeypatch.setattr(demo, "preset_checkpoint", lambda preset, cache: checkpoint)
+    assert demo.main(["--terrain", "slope", "--smoke-steps", "2"]) == 0
+    output = capsys.readouterr().out
+    assert output.index("ramp: 2 finite control steps") < output.index(
+        "flat: 2 finite control steps"
+    )
+    assert "rough: 2 finite control steps" in output
+
+
 @pytest.mark.parametrize("video", [False, True], ids=["headless", "video"])
 def test_demo_assembles_four_scenes_and_replays_local_commands(demo, monkeypatch, tmp_path, video):
     cache_root = tmp_path / "cache"
@@ -83,12 +94,12 @@ def test_demo_assembles_four_scenes_and_replays_local_commands(demo, monkeypatch
     episodes = ((0, 0), (0, 1), (1, 0), (1, 0), (2, 0), (3, 0))
     scene_dirs = []
 
-    def run_local_controller(args):
+    def run_local_controller(checkpoint, args):
         paths = [Path(args[i + 1]) for i, arg in enumerate(args) if arg == "--terrain-dir"]
         scene_dirs.extend(paths)
         assert [p.name for p in paths] == ["ramp", "flat", "stairs", "obstacles"]
         models = [Go2MuJoCoSim(path / "scene.xml") for path in paths]
-        policy, control = load_policy(args[0])
+        policy, control = load_policy(checkpoint)
         for scene_index, reset in episodes:
             player = MuJoCoPolicy(models[scene_index], policy, control)
             player.reset()
@@ -107,7 +118,7 @@ def test_demo_assembles_four_scenes_and_replays_local_commands(demo, monkeypatch
         path.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
         return 0
 
-    monkeypatch.setattr(demo.teleop, "main", run_local_controller)
+    monkeypatch.setattr(demo, "live_demo", run_local_controller)
     assert (
         demo.main(
             ["--checkpoint", str(checkpoint), "--terrain", "ramp", "--session-dir", str(session)]

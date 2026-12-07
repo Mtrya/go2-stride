@@ -100,13 +100,28 @@ def replay(policy, control, scene, output, mask=None, *, video=False):
     )
 
 
-def compare(baseline, masked, start, period):
+def front_foot_peaks(feet, start_tick, frame_count):
+    window = feet[4 * start_tick : 4 * (start_tick + frame_count)]
+    return {
+        name: max((sample.center_z_m for sample in window if sample.foot == name), default=None)
+        for name in ("FL", "FR")
+    }
+
+
+def compare(baseline, masked, start, duration, period):
     body, feet, full_metrics = baseline
     changed, changed_feet, masked_metrics = masked
     start_tick = step_count(start, period)
     prefix = min(start_tick, len(body), len(changed))
     assert body[:prefix] == changed[:prefix]
     assert feet[: 4 * prefix] == changed_feet[: 4 * prefix]
+    # Samples are recorded after each action, so the first masked result is at start_tick.
+    mask_frames = min(
+        step_count(duration, period),
+        len(body) - prefix,
+        len(changed) - prefix,
+        masked_metrics["masked_frames"],
+    )
     contacts = [
         record["first_contact_s"]
         for record in (full_metrics, masked_metrics)
@@ -131,6 +146,11 @@ def compare(baseline, masked, start, period):
         "max_pre_contact_front_foot_xz_delta_m": (
             np.max(np.abs(deltas), axis=0).tolist() if deltas else None
         ),
+        "paired_mask_window_frames": mask_frames,
+        "mask_window_front_foot_peak_center_z_m": {
+            "full": front_foot_peaks(feet, start_tick, mask_frames),
+            "masked": front_foot_peaks(changed_feet, start_tick, mask_frames),
+        },
     }
 
 
@@ -163,7 +183,7 @@ def main():
                     (start, duration),
                     video=args.video and start == 0.92,
                 )
-                cases[label] = masked[2] | compare(full, masked, start, control.period_s)
+                cases[label] = masked[2] | compare(full, masked, start, duration, control.period_s)
         reports[name] = cases
         print(f"GO2_GPU_EVAL {name}", flush=True)
     (args.output / "summary.json").write_text(json.dumps(reports, indent=2, allow_nan=False) + "\n")

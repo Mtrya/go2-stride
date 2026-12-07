@@ -111,3 +111,11 @@ uv run --locked python tools/eval_acceptance.py proprioception-run/policy-0300.p
 两支从同一权重继续 100 次后，针对机身高度使用 22 和 80 的误差权重，完整开发验收为 4/17 和 5/17。静止起身 RMSE 为 89.2／87.9 mm，低姿行走为 74.5／67.6 mm，四项合格线均为 35 mm。高权重支在 Genesis 和 MuJoCo 的实测站姿分别约 0.181 m，在 0.18 m 低姿行走指令下均约 0.246 m。两支均保留三项静止、六向，独立后退及换向的各运动阶段均达标。 [完整权重、配方和两种仿真回放](https://github.com/Mtrya/go2-stride/releases/tag/go2-proprioceptive-height-tracking)
 
 用通过姿态各主要分段的前视方向训练第 50 次权重，在同一 MuJoCo 状态接手高权重纯本体的输出。静止支从 0.181 m 起身至 0.252 m，行走支从 0.251 m 降到 0.207 m 并以 0.346 m/s 继续前进，两支均无机身触地。下一轮把纯本体实际到访的状态与前视接管后的恢复状态一起用于两支配对标签。参考支使用前视动作，控制支使用初始纯本体动作，同享观测、初始化、PPO 配方和标签权重。冻结教师自身回放的观测可能难以覆盖学生实际会到达的状态，本轮通过实际到访状态检验这个区别。 [Ross 等，DAgger](https://proceedings.mlr.press/v15/ross11a.html)
+
+### 到访状态参考与连续起伏验收
+
+控制和恢复支共享 1,600 帧本体观测，从同一权重各继续 100 次。恢复支前视动作标签的 MSE 从 0.267 降到 0.020。静止起身和低姿行走的 RMSE 为 75／69 mm，控制为 86／71 mm，仍超出 35 mm 判据。两支皆保有三项静止、六向组合、独立 −0.50／−0.75 m/s 后退和前后换向。 [权重、动作参考、整套回放](https://github.com/Mtrya/go2-stride/releases/tag/go2-proprioceptive-posture-reference)
+
+恢复支达到 6/17，控制为 4/17。新增通过的是连续起伏地形与横向推力。起伏路的地形中停步、两侧斜行、重新起步和末端站停均过阈值。控制也抵达终点，但左斜行前向 RMSE 为 0.156 m/s，高于 0.150 判据；恢复支为 0.066 m/s。录像完整记录 695 个控制步。起伏路恢复支的观察只来自本体。 [全程起伏回放](https://github.com/Mtrya/go2-stride/releases/download/go2-proprioceptive-posture-reference/proprio-posture-recovery-rough.mp4)
+
+末权重在 2.0 m/s 分段前向 RMSE 为 0.418 m/s，0.9 m/s 仍只有一组对角支撑（0%／22%）。下一阶段保留同一姿态参考和原采样范围，将 12% 前向锚点从 1.8 m/s 调到 0.9 m/s，检查直接的中速暴露能否建立另一组支撑。1.8／2.0 m/s、六向、停步和连续起伏路线继续按原规程复测。

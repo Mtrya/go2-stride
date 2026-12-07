@@ -21,6 +21,7 @@ class TerrainParameters:
     width_m: float = 2.0
     ramp_run_m: float = 1.2
     ramp_angle_deg: float = 8.0
+    ramp_platform_m: float = 2.0
     stair_count: int = 4
     stair_rise_m: float = 0.045
     stair_tread_m: float = 0.24
@@ -209,7 +210,9 @@ def terrain_course(
             (run / (2 * math.cos(angle)), params.width_m / 2, half_thickness),
             -angle,
         )
-        platform = _platform("stride_ramp_platform", x + run, 2.0, rise, params.width_m)
+        platform = _platform(
+            "stride_ramp_platform", x + run, params.ramp_platform_m, rise, params.width_m
+        )
         return [ramp, platform], x + run + 0.2
     if kind == "stairs":
         boxes = []

@@ -1,98 +1,117 @@
 # Go2 Stride
 
-Unitree Go2 locomotion training in Genesis World and sim2sim verification in MuJoCo. See [GOAL.md](GOAL.md) for project objectives and acceptance criteria.
+Reinforcement-learning locomotion for the Unitree Go2. A self-implemented PPO trains policies in Genesis World, and the same checkpoints drive fixed-sequence evaluation and interactive teleoperation in MuJoCo — every result is a sim2sim check of one set of weights. Two policy lines share the whole stack: a purely proprioceptive core, and a perceptive line that fuses forward terrain-height sensing into the same actor.
 
-Run configurations, measurements, and results are in [docs/experiments](docs/experiments/). Source papers, method comparisons, and their implications for Go2 are in [docs/research](docs/research/README.md).
+Project deliverables and acceptance criteria are in [GOAL.md](GOAL.md). Every training and evaluation run is documented with its configuration, measurements, and results in [docs/experiments](docs/experiments/); source papers and method notes are in [docs/research](docs/research/README.md).
 
-## Try the Demo
+## Try the current policy
 
-Run this command on a desktop to try the current recommended development policy in MuJoCo.
+Run this on a desktop with the GitHub CLI signed in to this repository:
 
 ```sh
 uv run --locked go2-demo
 ```
 
-The first launch uses your existing GitHub CLI login to fetch the checkpoint from this repository. Later launches reuse the verified checkpoint and scenes. Maintainers update the strategy pointers in [demo_presets.toml](src/go2_stride/demo_presets.toml). [GitHub CLI](https://cli.github.com/)
+The first launch fetches the current recommended policy from a GitHub release and verifies its SHA-256; later launches reuse the cached checkpoint and scenes. The terminal prints the policy's source, digest, command limits, and controls before the MuJoCo viewer opens. Common switches:
 
 ```sh
-uv run --locked go2-demo --policy proprioceptive
+uv run --locked go2-demo --policy proprioceptive      # the proprioceptive line
 uv run --locked go2-demo --policy perceptive --terrain rough
-uv run --locked go2-demo --list
+uv run --locked go2-demo --list                       # available policies and scenes
 ```
 
-For a local policy, use `--checkpoint /path/to/policy.pt`. For a headless check, add `--smoke-steps 20`.
+Maintainers roll the `latest`, `proprioceptive`, and `perceptive` pointers in [demo_presets.toml](src/go2_stride/demo_presets.toml) whenever a stronger main policy is released, so the zero-argument command always runs the current recommendation. A local checkpoint works with `--checkpoint /path/to/policy.pt`, and `--record runs/my-demo` saves the live session for offline replay:
 
-Use Tab or gamepad Y to cycle through flat ground, ramp, stairs, and obstacles. Set the first scene with `--terrain`, or use `--split held-out` for an independent display scene. The terminal prints the current checkpoint source and controls. [Full control mapping](#live-driving-in-mujoco)
+```sh
+uv run --locked go2-demo --replay runs/my-demo --no-video
+```
 
-Add `--session-dir runs/my-demo` to save the applied commands and measured velocities, the checkpoint, and scene settings. Replay a session into `runs/my-demo/replay` with `uv run python tools/demo.py --replay runs/my-demo`. Replay can run offline once the Menagerie assets are cached. Each reset or terrain switch starts a separate episode; replay retains every recorded command, including those after a fall. Each episode produces an MP4, a velocity CSV, and a `*-feet.csv` with FL/FR/RL/RR world centers and contacts at the same control timestamps. The `metrics.json` entry links both CSVs and records the actual generated `scenario`, with `protocol: custom`, and the existing `route_completed` observation. Stairs and obstacles also include `obstacle_clearance` as described below. A route not completed during free driving is an observation, not an operator failure. On headless Linux set `MUJOCO_GL=egl`. Use `--no-video` to export both CSVs and metrics without rendering.
+On a headless machine, `--smoke-steps 20` runs a short real-simulation check instead of opening the viewer.
 
-## Environment Setup
+Drive with `W/S` (forward), `A/D` (lateral), `Q/E` (turn), `1`–`4` (forward gears), `Shift` (precision), `Space` (stop), `C` (crouch when supported), `R` (reset), and `Tab` (cycle terrain), or a gamepad. The full mapping is in [Live teleoperation](#live-teleoperation).
+
+## What the policies do today
+
+Both lines are measured on a fixed 17-case MuJoCo acceptance suite that separates true four-foot standing from a merely still body, route completion from obstacle clearance, and requested commands from measured tracking ([criteria and baseline](docs/experiments/acceptance-baseline.md), [suite entry](tools/README.md#run-the-mujoco-acceptance-suite)).
+
+- **Proprioceptive core** (commands, IMU, joint state, previous action; the critic may use privileged state): true four-foot standing on command, walk to diagonal trot, running with stop (top-gear forward RMSE 0.269 m/s), six-direction combined commands, stops after lateral and yaw motion, and the continuous rough-terrain route — 7/17 development cases. It falls at the standard ramp dismount after completing the route (passes with an extended landing platform); crouch tracking, high stairs and obstacles, push and friction perturbations, and extreme inputs remain open. [Rough-route crossing video](https://github.com/Mtrya/go2-stride/releases/download/go2-proprioceptive-kinematic-height/proprio-full-run-rough-accepted.mp4)
+- **Perceptive line** (35 forward height probes plus an independent elevation encoder fused into the same actor): with live probes it clears 120 mm stairs in 3 of 4 fixed tread-and-speed conditions, while the same weights with occluded probes clear 0 of 4 and fall; before first contact it repositions the front feet by 71–104 mm forward and 34–48 mm vertically, and swapping only the forward-probe tensor moves the joint targets by up to 0.226 rad. 8/17 development cases. [120 mm stair ascent video](https://github.com/Mtrya/go2-stride/releases/download/go2-perceptive-120mm-stairs/perception-fixed-high-120-overview.mp4)
+
+The remaining gaps toward the [GOAL.md](GOAL.md) deliverables — full-height crouch tracking, the ramp dismount, high-obstacle clearance beyond 120 mm stairs, stops in the middle of rough terrain, and perturbation robustness — are under active training; the pointers above move as stronger weights land.
+
+## Method
+
+- **One shared interface.** `go2_stride.interface` packs the command, body angular velocity, projected gravity, joint positions and velocities, and the previous action in a fixed order for both simulators, with shared control limits and observation scales. Training and deployment cannot drift apart.
+- **Self-implemented PPO.** Sampling, GAE-style advantage estimation, and the clipped-update loop live in `go2_stride.rl`; no RL framework is used.
+- **Terrain curriculum in Genesis.** Courses span flat ground, ramps, stairs, discrete obstacles, continuous undulations, and blocky rubble, with per-level promotion and failure logging; every course's seed and parameters are recorded so MuJoCo can regenerate the same geometry.
+- **Perceptive forward-height sensing.** The perceptive actor reads terrain height at a grid of points ahead of the base through an independent encoder, so the actor adjusts foot placement before the first terrain contact rather than reacting to it.
+- **MuJoCo sim2sim verification.** Fixed-sequence evaluation, an interactive viewer, and procedural terrain generation with development, exploration, and held-out splits; the held-out splits are reserved for final validation and are never used for tuning.
+
+## Research tracks
+
+- **Streaming control.** At a matched training budget, a 96-dim GRU actor beats both a stateless MLP and a 6-frame sliding window on steady-speed tracking (median error 0.047 vs 0.127 m/s), clears slope and stair courses the window fails, recovers from lateral pushes with the smallest deviation, and runs a control step in ~103 µs on CPU. [Comparison](docs/experiments/multiaxis-history-comparison.md) · [State-of-the-art review](docs/research/streaming-control/state-and-optimization-review.md)
+- **Pre-contact causal analysis.** Real-versus-occluded forward probes on the same weights isolate what perception buys before the first terrain contact: front-foot height differences of 28.9 mm (stairs) and 39.0 mm (obstacles) ahead of contact, and a fall on 140 mm stairs that appears only when the probes are occluded. [Analysis](docs/experiments/pre-contact-gait-adjustment.md) · [Perception notes](docs/research/perceptive-locomotion/forward-height-and-fusion.md)
+
+## Install
 
 This repository uses [uv](https://docs.astral.sh/uv/) with Python 3.13.
 
-```bash
+```sh
 uv sync
 ```
 
-## Unitree Go2 Model Source
+The MuJoCo entry points use the official Unitree Go2 MJCF model from [google-deepmind/mujoco_menagerie](https://github.com/google-deepmind/mujoco_menagerie), pinned to one commit and fetched into `~/.cache/go2-stride` on first use (override with `GO2_STRIDE_CACHE_DIR`). On Ubuntu, headless rendering needs `ffmpeg libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0`; set `MUJOCO_GL=egl` without a desktop session.
 
-The MuJoCo verification entry point uses the official Unitree Go2 MJCF model (`unitree_go2/scene.xml` and `unitree_go2/go2.xml`) from [google-deepmind/mujoco_menagerie](https://github.com/google-deepmind/mujoco_menagerie), pinned to commit `79a68d43c43bf2a2b281495be4c0fe7759506db2` (BSD-3-Clause, see upstream `unitree_go2/LICENSE`).
+## Verify
 
-On first run, `go2_stride.assets` performs a sparse checkout of `unitree_go2/` at that exact commit into `~/.cache/go2-stride/` (override with `GO2_STRIDE_CACHE_DIR`).
-
-## Local Verification Commands
-
-Run the headless Unitree Go2 MuJoCo standing smoke check (500 steps = 1.0 s at `dt = 0.002 s`):
-
-```bash
-uv run go2-mujoco-smoke --steps 500
-```
-
-Run the test suite and linter:
-
-```bash
+```sh
+uv run --locked go2-mujoco-smoke --steps 500   # 1 s standing, no policy
 uv run ruff check .
-uv run pytest -v
+uv run pytest -q
 ```
 
-## Evaluate a Go2 Policy in MuJoCo
+## Train (Genesis)
 
-Run a saved checkpoint on a fixed sequence that starts from rest, changes forward speed, combines forward, lateral, and turning commands, and returns to rest.
+GPU training runs on a CUDA runtime such as Colab; a CPU smoke test checks the full train-and-evaluate path locally:
 
-```bash
-uv run go2-mujoco-eval policy.pt --metrics-out metrics.json --trajectory-out trajectory.csv
+```sh
+uv sync --locked --extra genesis
+uv run --locked --extra genesis go2-genesis-train --device cuda --output /tmp/go2-run
+uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 2 \
+  --rollout-steps 8 --iterations 1 --output /tmp/go2-smoke
+uv run --locked go2-mujoco-eval /tmp/go2-smoke/policy-0001.pt
 ```
 
-Pass `--scene` to use a different Go2 MJCF scene and `--schedule` to supply a JSON list of segments. Each segment has `duration_s`, `vx_m_s`, `vy_m_s`, and `wz_rad_s` fields. The three commands are in the body frame, with forward, left, and positive rotation about the body's +Z axis. The lateral and yaw limits are ±0.5 m/s and ±1.5 rad/s. Reverse is bounded at −1.0 m/s, and the checkpoint sets the forward limit. Each segment duration must be a multiple of the checkpoint's control period. The evaluator records the commanded and measured velocities on each control step and reports per-axis RMSE and time to the first fall or end of the run. A torso contact with the terrain or a tilt beyond 60° counts as a fall. Use `--no-stop-on-fall` to record the rest of the run.
+Each run records its effective settings in `config.json`, metrics in `training.jsonl`, and checkpoints as `policy-NNNN.pt`. A TOML file passed to `--config` overrides the training, environment, control, policy, and PPO settings; the terrain and perceptive curricula start from published checkpoints with `--init-policy` (validate first with `tools/check_init_policy.py`, see [tools/README.md](tools/README.md)). Recurrent actors (GRU/SSM) and sliding-window history are available via `--actor-history`.
 
-A height-aware checkpoint accepts an optional `target_base_height_m` in each segment and defaults to 0.27 m when the field is omitted. The trajectory CSV reports the target and the measured base height above the surface directly below the body. The encoder receives the commanded height after the previous-action field and before any forward probes.
+## Evaluate in MuJoCo
 
-Use `save_policy` from `go2_stride.rl.policy` to write a checkpoint with its network dimensions and control settings. The shared observation functions in `go2_stride.interface` pack the command, body angular velocity, projected gravity, joint position offsets, joint velocities, and previous action in that order. Joint fields use `GO2_JOINT_NAMES`. Training can give the critic additional inputs through `PolicyConfig.critic_obs_size`. When recording an episode timeout in `RolloutBuffer`, evaluate the critic on the final observation before resetting the environment.
-
-### Terrain scenarios and foot trajectories
-
-Generate `flat`, `ramp`, `stairs`, `obstacles`, `rough` (continuous seeded undulations), or `rubble` (irregular blocks with depressions and gaps) from the pinned Go2 model. Each scene directory includes the model assets, resolved terrain parameters and seed, and a regular and an extreme command sequence. Use `--split rough-development` for the 120 mm stairs, up to 130 mm obstacles and rough courses. Reserve `--split rough-held-out` for final validation. It uses a separate seed and different ramp, stair, obstacle and roughness dimensions. Use `--split held-out` to replay the earlier lower-difficulty protocol. `--seed` and `--parameters` allow additional procedural cases. Pass `--parameters` a JSON file containing overrides for the fields of `TerrainParameters`.
-
-```bash
-uv run go2-mujoco-terrain stairs /tmp/go2-heldout-stairs --split held-out
-MUJOCO_GL=egl uv run go2-mujoco-eval /path/to/policy.pt --terrain-dir /tmp/go2-heldout-stairs --protocol regular --metrics-out /tmp/go2-stairs-metrics.json --trajectory-out /tmp/go2-stairs-tracking.csv --foot-trajectory-out /tmp/go2-stairs-feet.csv --video-out /tmp/go2-stairs.mp4
+```sh
+uv run --locked go2-mujoco-eval policy.pt \
+  --metrics-out metrics.json --trajectory-out trajectory.csv
 ```
 
-The reported route is complete when the base reaches the forward finish position while staying inside the scene's lateral bounds. The result also records survival, falls, and tracking error. `--protocol extreme` holds a maximum forward command before applying full combined input. The foot CSV records each collision sphere's world position and contact with another object at the same control timestamps as the velocity CSV. Video export and its integration test use FFmpeg and an off-screen OpenGL context. On Ubuntu, install `ffmpeg libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0` for headless rendering.
+The default sequence starts from rest, changes speed, combines forward, lateral, and turning commands, and returns to rest; commands are bounded at ±0.5 m/s lateral, ±1.5 rad/s yaw, −1.0 m/s reverse, and the checkpoint's forward limit. `--schedule` accepts a JSON list of `{duration_s, vx_m_s, vy_m_s, wz_rad_s, target_base_height_m}` segments; durations must be multiples of the control period. The evaluator reports per-axis RMSE, fall time, and foot trajectories; a torso contact or a tilt beyond 60° counts as a fall.
 
-For generated stairs or obstacles, `obstacle_clearance.last_obstacle_far_x_m` gives the furthest tread or obstacle edge along world +X. For stairs this is where the landing begins. The `first_all_feet_clear_s` field records the first control sample at which every foot sphere's trailing edge is strictly beyond that edge. It is `null` if no sample meets the criterion. Read it alongside `route_completed` and `fell`.
+Procedural terrains come with fixed development and held-out splits:
 
-Add `--track-obstacle-contact` to include `first_obstacle_contact` in the JSON metrics. The evaluator checks the starting pose and each physics step (2 ms for the pinned Go2 scene) for zero or negative separation between the robot and a world geometry whose name starts with `stride_`. The record gives the simulation time, the terrain geometry, and the robot body and geometry. The value is `null` if the robot never touched a named piece of terrain. For a pre-contact comparison, use only foot CSV rows with timestamps strictly before the recorded time.
-
-## Live driving in MuJoCo
-
-Use a desktop session with OpenGL. The same checkpoint, joint controller, and three-axis command limits apply in the live viewer and fixed evaluation.
-
-```bash
-uv run go2-mujoco-teleop /path/to/policy.pt --terrain-dir /tmp/go2-flat --terrain-dir /tmp/go2-heldout-stairs --trace-out /tmp/go2-drive.jsonl
+```sh
+uv run --locked go2-mujoco-terrain stairs /tmp/go2-stairs --split held-out
+uv run --locked go2-mujoco-eval policy.pt --terrain-dir /tmp/go2-stairs \
+  --metrics-out /tmp/stairs-metrics.json --trajectory-out /tmp/stairs-speed.csv \
+  --foot-trajectory-out /tmp/stairs-feet.csv --video-out /tmp/stairs.mp4
 ```
 
-Generate each terrain directory with `go2-mujoco-terrain`. Omit both directories to start on the default flat scene. The terminal displays the active terrain, commanded and measured `(vx, vy, wz)`, fall status, and reset count. The trace records the command passed to the policy and the resulting measured state on each step.
+`--split held-out` and `--split rough-held-out` are reserved for final validation; use the development splits for iteration. Route completion requires reaching the finish within the lateral bounds, and stairs/obstacles additionally require all four feet clear of the last obstacle edge.
+
+## Live teleoperation
+
+```sh
+uv run --locked go2-mujoco-teleop policy.pt \
+  --terrain-dir /tmp/go2-flat --terrain-dir /tmp/go2-stairs --trace-out /tmp/drive.jsonl
+```
+
+Omit the terrain directories to start on the default flat scene, or let `go2-demo` assemble them. The terminal shows the active terrain, commanded and measured `(vx, vy, wz)`, fall status, and resets; the trace records every command and measured state.
 
 | Input | Keyboard | Gamepad |
 | --- | --- | --- |
@@ -106,93 +125,10 @@ Generate each terrain directory with `go2-mujoco-terrain`. Omit both directories
 | Switch among the specified terrains | Tab | Y |
 | Exit | Escape | Close the viewer |
 
-The viewer starts in gear 3. Gears set the forward command only. Shift gives the precision command on each keyboard axis. The three axes can be used simultaneously. Held keyboard movement keys take precedence over the sticks. The gamepad steers when those keys are released. Choose another controller slot with `--gamepad 2`.
+## Documentation
 
-To package an experimental reverse-action blend, use two stateless proprioceptive Go2 checkpoints with the same control settings. The resulting file contains both actors and can be opened directly by the evaluation command and the live viewer.
-
-```bash
-uv run --locked python -m go2_stride.mujoco.policy terrain.pt reverse.pt reverse-blend.pt
-uv run --locked go2-mujoco-eval reverse-blend.pt --trajectory-out replay.csv
-uv run --locked go2-mujoco-teleop reverse-blend.pt
-```
-
-## Train on flat ground in Genesis
-
-Install the training extra and run the PPO baseline on a CUDA runtime such as Colab:
-
-```bash
-uv sync --locked --extra genesis
-uv run --locked --extra genesis go2-genesis-train --device cuda --output /tmp/go2-flat
-```
-
-Check the complete training and checkpoint path with two environments and one PPO update on CPU:
-
-```bash
-uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 2 --rollout-steps 8 --iterations 1 --output /tmp/go2-smoke
-uv run --locked go2-mujoco-eval /tmp/go2-smoke/policy-0001.pt
-```
-
-Choose a new output directory for each run. The trainer records the effective settings and model comparison in `config.json`, training metrics in `training.jsonl`, and checkpoints as `policy-NNNN.pt`. An optional TOML file passed to `--config` can override the `[training]`, `[environment]`, `[control]`, `[policy]`, and `[ppo]` settings.
-
-Set `[control.observation_scales]` to enable fixed scaling in Genesis and MuJoCo. The following
-multipliers follow the [Genesis Go2 training example](https://github.com/Genesis-Embodied-AI/genesis-world/blob/main/examples/locomotion/go2_train.py).
-
-```toml
-[control.observation_scales]
-command = [2.0, 2.0, 0.25]
-ang_vel = 0.25
-dof_pos = 1.0
-dof_vel = 0.05
-lin_vel = 2.0
-
-[policy]
-hidden_sizes = [256, 128, 64]
-normalize_observations = true
-```
-
-`lin_vel` applies to the critic's privileged base velocity. Optional running normalization keeps
-separate actor and critic statistics and updates them after each PPO rollout and optimization.
-MuJoCo uses the statistics saved in the checkpoint. Historical checkpoints load with identity
-scaling and running normalization disabled. Keep the checkpoint's observation settings when
-resuming training.
-
-For slopes, stairs and obstacles, add the `[terrain]` settings from `configs/rough-terrain-curriculum.toml` and start from a walking checkpoint. The command below loads the published flat-ground policy from the extracted [flat-ground release](https://github.com/Mtrya/go2-stride/releases/tag/flat-ground-walking).
-
-For a #126-series scaled checkpoint, `configs/rough-terrain-curriculum.toml` (and the other pre-scaling terrain configs) will not work: `go2-genesis-train --init-policy` requires the checkpoint's observation scales and actor settings to match the config exactly. Use `configs/rough-terrain-scaled-curriculum.toml`, which inherits them from the published scaled flat-ground weights while keeping the established terrain course. Verify any candidate first with `uv run --locked python tools/check_init_policy.py <config> <checkpoint.pt>`; see [tools/README.md](tools/README.md). The command distribution and reward settings for the next terrain training run are still a #26 decision.
-
-```bash
-uv run --locked --extra genesis go2-genesis-train --device cuda --config configs/rough-terrain-curriculum.toml --init-policy /path/to/retain-forward/policy-0200.pt --output /tmp/go2-rough
-```
-
-The training log reports crossings and failures by terrain and level. See the [complex-terrain experiment record](docs/experiments/rough-terrain-curriculum.md) for the initial course schedule and CPU check.
-
-
-### Height commands and rough terrain in Genesis
-
-`configs/rough-terrain-height-control.toml` configures a pure-proprioceptive actor with a 2.0 m/s forward limit, 0.16–0.30 m base-height targets, and both types of rough terrain. Run a short check on a Colab GPU to generate a checkpoint and the exact terrain recipes. Download that checkpoint and open it in the six-terrain demo.
-
-```bash
-uv run --locked --extra genesis go2-genesis-train --config configs/rough-terrain-height-control.toml --device cuda --num-envs 8 --iterations 1 --rollout-steps 4 --output /tmp/go2-height-smoke
-uv run --locked python tools/demo.py --checkpoint /tmp/go2-height-smoke/policy-0001.pt --terrain rough --split rough-development
-```
-
-Genesis records the seed and parameters for every training course in `config.json`. Use the corresponding terrain name, seed and parameter overrides with `go2-mujoco-terrain` to replay that geometry. Genesis uses a single height field for all rough lanes. MuJoCo rotates the height field so the two simulators split cells along the same diagonal. [Genesis terrain](https://genesis-world.readthedocs.io/en/latest/user_guide/physics/terrain.html) · [MuJoCo height fields](https://mujoco.readthedocs.io/en/stable/XMLreference.html#asset-hfield)
-
-
-For the streaming control comparison, add `--actor-history ssm --history-size 96` to a proprioceptive training command. The Actor keeps a 96-value recurrent state, updates its diagonal dynamics per control step, and resets state at episode boundaries. Genesis PPO and MuJoCo use the same update. [Input-dependent state-space discretization](https://arxiv.org/html/2312.00752#S3.SS2)
-
-## Forward terrain height observations
-
-The forward-height experiment appends 12 ideal terrain readings to the 45 proprioceptive observations. Each probe specifies a forward and left offset in meters from the Go2 base. Both simulators rotate these offsets by the base heading and measure the vertical distance down from the base to the terrain. MuJoCo casts rays against the static collision geometry, so custom scenes need terrain collision groups separate from the robot and visual geometry. The checkpoint stores the probe positions and loads through the usual MuJoCo evaluator or live viewer. The standard proprioceptive configurations have an empty probe list.
-
-```bash
-uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 4 --rollout-steps 8 --iterations 1 --config configs/rough-terrain-forward-height.toml --output /tmp/go2-forward-height-smoke
-uv run --locked go2-mujoco-eval /tmp/go2-forward-height-smoke/policy-0001.pt
-```
-
-For a matched experiment, start both arms from the same proprioceptive window checkpoint. Use
-`--init-policy CHECKPOINT --actor-history window --history-size 6` for both arms, with the
-checkpoint's actual window length. In the forward-height arm, use the forward-height configuration
-and add `--init-forward-height`. The new probe weights start at zero in both actor and critic.
-
-The optional Genesis integration test compares readings on flat ground and at a stair approach with the same body roll and heading in both simulators. [MuJoCo ray casting API](https://mujoco.readthedocs.io/en/latest/APIreference/APIfunctions.html#mj-ray)
+- [GOAL.md](GOAL.md) — deliverables and acceptance criteria
+- [docs/experiments](docs/experiments/) — configuration, measurements, and results for every run
+- [docs/research](docs/research/README.md) — source-paper notes by research question
+- [tools/README.md](tools/README.md) — acceptance suite, paired pre-contact comparison, push-recovery scoring, and other analysis tools
+- [Releases](https://github.com/Mtrya/go2-stride/releases) — published weights (with SHA-256), configs, logs, and videos for every experiment

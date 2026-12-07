@@ -21,3 +21,22 @@ uv run --locked python tools/probe_height_response.py \
 | 教师参考 100 | 2.62 | 2.93 | 2.81 |
 
 上表为逐帧 RMS 差的中位数。蹲下和起身使用 0.16／0.27 m，低姿走使用 0.18／0.27 m。四份发布权重在 22,400 个配对状态中的最大单关节目标差为 14.80 mrad。固定状态诊断衡量单步动作响应，蹲起、触地和速度仍按 [#372 的闭环规程](https://github.com/Mtrya/go2-stride/issues/372) 评估。[原始回放复核](https://github.com/Mtrya/go2-stride/issues/410#issuecomment-7488147663)
+
+## 从低姿启动的闭环对照
+
+此前闭环从默认站姿开始。为区分“没有从站姿降下去”和“已经处在低位也不会保持”，用 [已发布的纯本体 Demo 权重](https://github.com/Mtrya/go2-stride/releases/tag/go2-proprio-height-cpu-baseline) 在平地开发场景从同一 0.180 m 低姿启动。速度和转向指令都为零。通过 MuJoCo 正向计算将初始四足触地间隙对齐至 −0.1 mm，清零关节和机身速度及上一动作，确认初始没有足外触地或关节触限。[MuJoCo 正向计算接口](https://mujoco.readthedocs.io/en/stable/APIreference/APIfunctions.html#mj-forward)
+
+四路重放各 3 s。策略两路只改变高度指令。另两路用相同的模型、初始状态、控制周期和 PD 增益，分别保持初始关节目标，以及在该目标上将大腿伸展 0.15 rad、小腿伸展 0.30 rad，以补偿承重后的下沉。该偏移是本次平地对照的固定关节偏移。逐步轨迹、初始关节状态和独立脚本见 [低姿启动发布包](https://github.com/Mtrya/go2-stride/releases/tag/go2-410-crouched-reset)。实测使用 MuJoCo 4.1.0 WASM CPU，源码为 `88066627473e829f73bac4a40f9c288796abf3c1`，Demo 权重 SHA-256 为 `45cd2f51e9d83db1f1745b4927ecc08c5275d19da6a6b925267f3d1fe8856aa4`。解包后，Linux 原生 MuJoCo 可从同一版本工作树运行脚本：
+
+```sh
+uv run --locked python /path/to/run_crouched_reset.py /path/to/go2-proprioceptive-run-rough.pt outputs/crouched-reset
+```
+
+| 分支 | 首秒均高 / mm | 末秒均高 / mm | 足外触地帧 |
+| --- | ---: | ---: | ---: |
+| 保持初始关节目标 | 130.84 | 125.67 | 0 |
+| 固定关节目标加伸展偏移 | 188.31 | 186.99 | 0 |
+| 策略，0.18 m 指令 | 256.43 | 229.58 | 2 |
+| 策略，0.27 m 指令 | 257.82 | 229.18 | 2 |
+
+四路各完成 150 个控制步，都没有摔倒或关节触限。策略两路在 0.14 和 0.16 s 出现足外触地，末秒均高只差 0.40 mm。固定伸展偏移能在相同平地模型和控制增益下稳定保持约 0.187 m。这支持把当前权重的低姿问题继续作为学习目标检查，即使直接给定低姿，策略也会离开该高度。此对照只覆盖平地原地保持，蹲起和低姿行走仍按 #372 原规程评估。

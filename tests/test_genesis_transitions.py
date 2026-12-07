@@ -7,6 +7,11 @@ import pytest
 import torch
 
 from go2_stride.genesis.env import Go2VelocityTracking, State, VelocityTrackingConfig
+from go2_stride.genesis.perception_noise import (
+    HeightScanNoise,
+    HeightScanNoiseConfig,
+    TerrainEntryRandomization,
+)
 from go2_stride.genesis.terrain_rewards import climb_posture_scales, climb_terrain_mask
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScales
 
@@ -54,6 +59,8 @@ def _batch_task(*, terrain: bool):
     task._stair_indices = None
     task._forward_probes = torch.tensor([[0.25, 0.0]]) if terrain else None
     task._forward_height_contrast_scale = 1.0
+    task._height_scan_noise = None
+    task._terrain_entry = None
     task.base_qpos_xyz = (0, 1, 2)
     task.initial_qpos = torch.tensor(
         [0.0, 0.0, 0.27, 1.0, 0.0, 0.0, 0.0, *task.control.nominal_joint_pos_rad]
@@ -160,6 +167,37 @@ def test_climb_reward_preserves_flat_when_foot_hits_a_wall():
     actual = treatment.step(action).reward
     torch.testing.assert_close(actual[:2], expected[:2], rtol=0, atol=0)
     assert (actual[2:] < expected[2:]).all()
+
+
+def test_noise_changes_only_actor_heights():
+    task = _batch_task(terrain=True)
+    clean_actor, clean_critic = task.observations()
+    task._height_scan_noise = HeightScanNoise(
+        HeightScanNoiseConfig(large_std_m=0.12), task.num_envs, task.device, seed=1
+    )
+    task._height_scan_noise.mode.fill_(2)
+    actor, critic = task.observations()
+    width = task.control.proprioceptive_size
+    torch.testing.assert_close(actor[:, :width], clean_actor[:, :width])
+    assert not torch.equal(actor[:, width:], clean_actor[:, width:])
+    torch.testing.assert_close(critic, clean_critic)
+    torch.testing.assert_close(task.observations(perturb_actor=False)[0], clean_actor)
+
+
+def test_delayed_crossing_starts_between_regular_command_updates():
+    task = _batch_task(terrain=True)
+    eligible = torch.tensor([True, True, False, False])
+    task.terrain.crossing[:2] = True
+    task._terrain_entry = TerrainEntryRandomization(eligible, 3, 0.1, seed=1)
+    task._terrain_entry.wait_steps[:2] = torch.tensor([1, 3])
+    task._terrain_entry.offset_m[:2] = torch.tensor([0.10, -0.05])
+    task.episode_steps.copy_(torch.tensor([1, 1, 1, 1]))
+    task._sample_commands(torch.zeros_like(eligible))
+    torch.testing.assert_close(task.commands[0], task.terrain.crossing_commands[0])
+    torch.testing.assert_close(task.commands[1], torch.zeros_like(task.commands[1]))
+    task.episode_steps.fill_(3)
+    task._sample_commands(torch.zeros_like(eligible))
+    torch.testing.assert_close(task.commands[1], task.terrain.crossing_commands[1])
 
 
 def test_slip_cost_uses_consecutive_support_and_clears_on_reset():

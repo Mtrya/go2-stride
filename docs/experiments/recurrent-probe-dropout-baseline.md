@@ -14,3 +14,14 @@
 | 1.70 s，0.30 s | 85 | 98 | 34.1 mm | 46.8 mm | 16.02 s |
 
 完整前视于 11.24 s 清阶，持续遮挡未清阶。短时遮挡在同一个固定场景也能改变首碰前动作，且通过结果随遮挡起点和时长变化。递推配对需要保留这些条件的逐项结果。当前四支回放只覆盖一个无状态权重，递推策略的训练收益仍待配对验证。
+
+## 递推配对预检
+
+从 [#361 发布包](https://github.com/Mtrya/go2-stride/releases/tag/go2-recurrent-terrain-occlusion) 取出原始 `encoded-gru-80mm.toml` 与 `train-encoded-gru/policy-0300.pt`。在项目目录用以下命令核对权重哈希、续训兼容性和两份训练配置。预检无需加载 Genesis 或 MuJoCo。
+
+```sh
+uv run --locked python tools/run_probe_dropout_pair.py \
+  /path/to/encoded-gru-80mm.toml \
+  /path/to/train-encoded-gru/policy-0300.pt \
+  outputs/probe-dropout-configs --prepare-only
+```

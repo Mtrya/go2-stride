@@ -1,6 +1,9 @@
-import pytest
+from types import SimpleNamespace
+
 import torch
 
+from go2_stride.genesis.env import Go2VelocityTracking
+from go2_stride.interface import ControlConfig
 from go2_stride.perception import mask_forward_scan
 
 
@@ -15,12 +18,6 @@ def test_probe_mask_replaces_only_selected_scan_values() -> None:
 
 
 def test_probe_dropout_keeps_proprioception_and_critic_inputs() -> None:
-    pytest.importorskip("genesis")
-    from types import SimpleNamespace
-
-    from go2_stride.genesis.env import Go2VelocityTracking
-    from go2_stride.interface import ControlConfig
-
     env = Go2VelocityTracking.__new__(Go2VelocityTracking)
     env.control = ControlConfig()
     env.config = SimpleNamespace(base_height_target_m=0.25)

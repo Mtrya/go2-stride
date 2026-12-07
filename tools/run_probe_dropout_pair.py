@@ -1,12 +1,16 @@
-"""Train the #368 comparison on CUDA in an existing Go2 environment."""
+"""Prepare or train the #368 comparison with the published starting checkpoint."""
 
 import argparse
 import json
 import subprocess
 import sys
+from hashlib import file_digest
 from pathlib import Path
 
-from go2_stride.genesis.continuation import continuation_report
+from go2_stride.genesis.continuation import continuation_report, read_settings
+from go2_stride.genesis.env import VelocityTrackingConfig
+
+STARTING_CHECKPOINT_SHA256 = "33d078f68df2d43cd479121d51a2e3e6740fcb7be56a57a4fed8c59bc2e6f2e2"
 
 
 def main():
@@ -14,7 +18,14 @@ def main():
     parser.add_argument("config", type=Path)
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--prepare-only", action="store_true", help="Validate and write paired configs"
+    )
     args = parser.parse_args()
+    with args.checkpoint.open("rb") as checkpoint:
+        digest = file_digest(checkpoint, "sha256").hexdigest()
+    if digest != STARTING_CHECKPOINT_SHA256:
+        parser.error("Use the published #361 encoded GRU checkpoint at update 300")
     text = args.config.read_text(encoding="utf-8")
     if text.count("[environment]") != 1 or "forward_probe_dropout_probability" in text:
         parser.error("Use the published unmasked configuration")
@@ -33,6 +44,11 @@ def main():
             encoding="utf-8",
         )
         configs[name] = config
+        VelocityTrackingConfig(**read_settings(config)["environment"])
+
+    if args.prepare_only:
+        print(f"Validated the #361 checkpoint and prepared paired configs in {args.output}")
+        return
 
     runs = [("smoke", "dropout", 1, 32, 8)]
     runs.extend((f"{arm}-seed-{seed}", arm, seed, 128, 300) for seed in (1, 2) for arm in configs)

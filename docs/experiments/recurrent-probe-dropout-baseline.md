@@ -84,6 +84,8 @@ Weiyi Wang 在 Colab Tesla T4 上用提交 `a660f4c` 运行四组续训。两组
 
 ## 三条代表性录像的复跑命令
 
+三条 Go2 三维回放已使用 MuJoCo 4.1.0 WASM CPU 的逐步关节姿态和官方 Go2 网格渲染。三支的首碰、清阶、结束步数、摔倒和通过判定与原生轨迹归档相同，机身和四足球心的最大单坐标差低于 4 μm。两条失败分别在清阶后的 9.54 s 和 10.54 s 结束。 [三段 MP4、姿态和复跑脚本](https://github.com/Mtrya/go2-stride/releases/tag/go2-368-wasm-3d-replays)
+
 从 [配对发布包](https://github.com/Mtrya/go2-stride/releases/tag/go2-probe-dropout-368-pair) 解出权重。在已配置原生 MuJoCo 和 FFmpeg 的 Linux 环境中执行。每次保留同一场景的完整前视 CSV 及遮挡对照 CSV，只给选定的遮挡回放渲染录像。
 
 ```sh

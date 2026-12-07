@@ -338,6 +338,7 @@ def evaluate_case(
     *,
     video: bool,
     flat_forward_height: bool,
+    video_all: bool = False,
 ) -> dict:
     missing = _missing_capability(case, control)
     if missing:
@@ -506,13 +507,13 @@ def evaluate_case(
                     "fall_s": rollout.survival_time_s if rollout.fell else None,
                 }
             )
-    if video and (reasons or case.extreme) and trajectory:
+    if video and (video_all or reasons or case.extreme) and trajectory:
         evaluate_policy_in_mujoco(
             policy,
             control,
             schedule,
             scene,
-            video_out=output / "failure.mp4",
+            video_out=output / ("rollout.mp4" if video_all else "failure.mp4"),
             flat_forward_height=flat_forward_height,
             lateral_push=case.push,
             friction_scale=case.friction_scale,
@@ -540,7 +541,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--case", choices=cases("dev"), action="append", help="Repeat to select multiple cases"
     )
-    parser.add_argument("--no-video", action="store_true", help="Skip rendering failed cases")
+    video_options = parser.add_mutually_exclusive_group()
+    video_options.add_argument("--no-video", action="store_true", help="Skip rendering videos")
+    video_options.add_argument(
+        "--video-all", action="store_true", help="Render every executed case, including passes"
+    )
     parser.add_argument(
         "--flat-forward-height",
         action="store_true",
@@ -564,6 +569,7 @@ def main(argv: list[str] | None = None) -> int:
             args.split,
             video=not args.no_video,
             flat_forward_height=args.flat_forward_height,
+            video_all=args.video_all,
         )
         reasons = results[name]["reasons"]
         print(f"{name}: {'FAIL ' + ', '.join(reasons) if reasons else 'PASS'}", flush=True)

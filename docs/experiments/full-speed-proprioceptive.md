@@ -64,6 +64,10 @@ uv run --locked python tools/eval_acceptance.py proprioception-run/policy-0300.p
 
 下一轮在平地只给前进、后退和停止，比较随机初始化与方向扩训第 100 次初始化，两支共享配置、种子、初始 Critic、探索方差和 200 次更新预算。续训支移植原平均动作网络及其观测归一化，平地 Critic 在两支重新初始化。评估从静止接入 −0.50 和 −0.75 m/s、前后换向、归零与四足完整摆动。已有 [#48](https://github.com/Mtrya/go2-stride/issues/48) 的固定后退锚点压低了前漂但未获得持续后退，而 [#182](https://github.com/Mtrya/go2-stride/issues/182) 的平地从零策略在较早接口下实现了 −0.50 m/s 后退。配对检验可区分当前控制接口下的后退能否学会，以及初始化是否影响这个结果。
 
+### 平地纵向运动对照
+
+随机与续训 Actor 各在 Colab T4 完成 200 次更新、4,915,200 条转移。纯后退占 35.41%／35.39%。末权重从静止执行 −0.50 与 −0.75 m/s 的前向中位速度，随机支为 +0.018／+0.005 m/s，续训支约 −0.0004／−0.0003 m/s。前进转后退时，两支同样接近零。续训支最终保留完整前向运动，换向前后的 +0.60 m/s 窗分别达到 +0.701／+0.700 m/s；随机支亦未建立前向步态。两支共同的短课程未解决后退。 [初始权重、日志、轨迹与迁移脚本](https://github.com/Mtrya/go2-stride/releases/tag/go2-proprioceptive-longitudinal-replay)
+
 ### 已有后退步态的迁移起点
 
 独立复跑了 [#275 联合 PPO](https://github.com/Mtrya/go2-stride/releases/tag/joint-terrain-ppo-t4) 的第 900 次权重。原地接入 −0.50／−0.75 m/s、前进后接入 −0.75 m/s 三个窗口的前向中位速度为 −0.576／−0.676／−0.694 m/s，四足各完成至少 12 次完整摆动。三个窗口均通过速度判据，初始和运动后站停仍有抬脚。

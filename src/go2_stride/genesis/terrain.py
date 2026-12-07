@@ -305,10 +305,21 @@ class TerrainCurriculum:
         return base_pos[:, 2:3] - self.height_at(probes)
 
     def route_status(self, base_pos: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        offset_y_m = (base_pos[:, 1] - self.origin_y()).abs()
-        outside = offset_y_m > self._route_half_width_m[self.kind]
+        outside = self._route_lateral_offset_m(base_pos) > self._route_half_width_m[self.kind]
         crossed = (base_pos[:, 0] >= self._finish_x[self._physical_course, self.level]) & ~outside
         return self.crossing & crossed, self.crossing & outside
+
+    def _route_lateral_offset_m(self, base_pos: torch.Tensor) -> torch.Tensor:
+        return (base_pos[:, 1] - self.origin_y()).abs()
+
+    def obstacle_lane_centering_cost(
+        self, base_pos: torch.Tensor, commands: torch.Tensor
+    ) -> torch.Tensor:
+        obstacles = self.kind == KINDS.index("obstacles")
+        straight_ahead = (commands[:, 0] > 0) & (commands[:, 1:] == 0).all(dim=-1)
+        half_width_m = self._route_half_width_m[self.kind]
+        lateral_fraction = self._route_lateral_offset_m(base_pos) / half_width_m
+        return torch.where(obstacles & straight_ahead, lateral_fraction.clamp(max=1).square(), 0)
 
     def advance(self, done: torch.Tensor, success: torch.Tensor, outside: torch.Tensor) -> None:
         failure = done & self.crossing & ~success

@@ -462,6 +462,38 @@ def test_command_modes_resample_on_flat_without_changing_crossing_commands() -> 
         gs.destroy()
 
 
+def test_obstacle_lane_cost_respects_explicit_steering_and_other_terrain() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            5 * len(KINDS),
+            ControlConfig(),
+            VelocityTrackingConfig(obstacle_lane_centering=0.5),
+            TerrainCurriculumConfig(flat_envs_per_group=1),
+        )
+        base_pos = env.robot.get_pos().clone()
+        base_pos[:, 1] += 0.175
+        commands = torch.tensor([0.50, 0.0, 0.0]).expand(env.num_envs, -1).clone()
+        forward, lateral, turning, reverse, stopped = (
+            (env.terrain.kind == KINDS.index("obstacles")).nonzero().flatten().unbind()
+        )
+        commands[lateral, 1] = 0.25
+        commands[turning, 2] = 0.40
+        commands[reverse, 0] = -0.50
+        commands[stopped] = 0
+        centered_only = env.terrain.obstacle_lane_centering_cost(base_pos, commands)
+        expected = torch.zeros(env.num_envs)
+        expected[forward] = 0.25
+        torch.testing.assert_close(centered_only, expected)
+        assert env.step(torch.zeros(env.num_envs, ACTION_SIZE)).reward.isfinite().all()
+    finally:
+        gs.destroy()
+
+
 def test_obstacle_speed_groups_keep_their_commands_and_route_counts() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

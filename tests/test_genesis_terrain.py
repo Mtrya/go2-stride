@@ -321,6 +321,58 @@ def test_platform_starts_keep_their_level_and_bookkeeping_after_reset() -> None:
         gs.destroy()
 
 
+def test_fixed_maximum_stairs_restart_at_ground_and_keep_counting() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+    from go2_stride.robot import GO2_STANDING_BASE_POS_M
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            12,
+            ControlConfig(),
+            VelocityTrackingConfig(),
+            TerrainCurriculumConfig(
+                stair_exit_clearance_m=0.75,
+                stair_platform_start_fraction=0.34,
+                stair_fixed_max_fraction=0.34,
+            ),
+        )
+        terrain = env.terrain
+        stairs = KINDS.index("stairs")
+        fixed, regular, platform = (terrain.kind == stairs).nonzero(as_tuple=True)[0].tolist()
+        assert terrain.level[[fixed, regular, platform]].tolist() == [2, 0, 2]
+        assert env.state.base_pos[fixed, 0].item() == 0
+        assert env.state.base_pos[platform, 0].item() > 0
+        assert terrain.metrics()["level_counts"][stairs] == [1, 0, 1]
+
+        x, y, z = env.robot.get_link("base").joints[0].qs_idx_local[:3]
+        qpos = env.robot.get_qpos().clone()
+        qpos[[fixed, regular], x] = 4.41
+        qpos[[fixed, regular], z] = GO2_STANDING_BASE_POS_M[2]
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        outcome = env.step(torch.zeros(env.num_envs, ACTION_SIZE))
+        assert outcome.truncated[[fixed, regular]].all()
+        assert not outcome.terminated[[fixed, regular]].any()
+        assert terrain.level[[fixed, regular, platform]].tolist() == [2, 1, 2]
+        assert terrain.metrics()["crossings"][stairs] == [1, 0, 1]
+
+        qpos = env.robot.get_qpos().clone()
+        qpos[[fixed, regular], y] += 1.2
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        outcome = env.step(torch.zeros(env.num_envs, ACTION_SIZE))
+        assert outcome.terminated[[fixed, regular]].all()
+        assert not outcome.fell[[fixed, regular]].any()
+        assert terrain.level[[fixed, regular, platform]].tolist() == [2, 0, 2]
+        assert terrain.metrics()["failures"][stairs] == [0, 1, 1]
+        assert env.state.base_pos[fixed, 0].item() == 0
+        assert env.state.base_pos[fixed, 1] == terrain.origin_y()[fixed]
+        assert env.state.base_pos[platform, 0].item() > 0
+    finally:
+        gs.destroy()
+
+
 def test_command_modes_resample_on_flat_without_changing_crossing_commands() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

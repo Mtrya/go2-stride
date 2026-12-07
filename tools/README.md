@@ -17,7 +17,7 @@ For the [#409 forward-height comparison](https://github.com/Mtrya/go2-stride/iss
 uv run --locked python tools/compare_perceptive_acceptance.py dev-live dev-masked dev-proprio dev-comparison
 ```
 
-The comparison checks checkpoint identity, input mode, and matching scene parameters and commands. It records each verdict and, for stairs and discrete obstacles, aligns the feet before the earlier contact in each pair. Foot positions are expressed as world-axis offsets from the base position. A missing contact or incomplete trace is recorded in the summary. Use the held-out split after freezing the final checkpoints.
+The comparison checks checkpoint identity, input mode, and matching scene parameters and commands. It records each verdict and, for stairs and discrete obstacles, aligns the feet before the earlier contact in each pair. The aligned CSV expresses foot positions as world-axis offsets from the base. The summary also records each front foot's peak world height and the world position and time of its first sampled landing after losing support. A landing outside the common pre-contact window or without contact telemetry is recorded as null. A missing obstacle contact or incomplete trace is recorded in the summary. Use the held-out split after freezing the final checkpoints.
 
 ## Compare foot motion before obstacle contact
 

@@ -3,9 +3,12 @@
 import argparse
 import csv
 import json
+from itertools import islice
 from pathlib import Path
 
-from compare_pre_contact import compare
+from compare_pre_contact import FEET, POSITION, compare
+
+FRONT_FEET = ("FL", "FR")
 
 
 def load_report(directory):
@@ -15,6 +18,27 @@ def load_report(directory):
 def trace_ends_before(path, time_s):
     with path.open(encoding="utf-8", newline="") as stream:
         return not any(float(row["sim_time_s"]) >= time_s - 1e-9 for row in csv.DictReader(stream))
+
+
+def front_foot_metrics(path, frames):
+    peaks = {foot: None for foot in FRONT_FEET}
+    landings = dict.fromkeys(FRONT_FEET)
+    previous_contact = dict.fromkeys(FRONT_FEET)
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in islice(csv.DictReader(stream), frames * len(FEET)):
+            foot = row["foot"]
+            if foot not in peaks:
+                continue
+            height = float(row["center_z_m"])
+            peaks[foot] = height if peaks[foot] is None else max(height, peaks[foot])
+            touching = row.get("contact")
+            if previous_contact[foot] == "False" and touching == "True" and landings[foot] is None:
+                landings[foot] = {name: float(row[name]) for name in ("sim_time_s", *POSITION)}
+            previous_contact[foot] = touching
+    return {
+        foot: {"peak_center_z_m": peaks[foot], "first_support_landing": landings[foot]}
+        for foot in FRONT_FEET
+    }
 
 
 def compare_feet(case, arm, real, control, entries, output):
@@ -30,6 +54,8 @@ def compare_feet(case, arm, real, control, entries, output):
     contact = min(events, key=lambda event: event["sim_time_s"])
     real_trace = real / case / "velocity.csv"
     control_trace = control / case / "velocity.csv"
+    real_feet = real / case / "feet.csv"
+    control_feet = control / case / "feet.csv"
     if any(trace_ends_before(path, contact["sim_time_s"]) for path in (real_trace, control_trace)):
         return {"unavailable": "rollout_ended_before_contact", "first_obstacle_contact": contact}
     prefix = output / f"{case}-real-vs-{arm}"
@@ -39,18 +65,23 @@ def compare_feet(case, arm, real, control, entries, output):
     detail = compare(
         metrics,
         real_trace,
-        real / case / "feet.csv",
+        real_feet,
         control_trace,
-        control / case / "feet.csv",
+        control_feet,
         aligned,
         body_relative=True,
     )
     with aligned.open(encoding="utf-8", newline="") as stream:
-        rows = [row for row in csv.DictReader(stream) if row["foot"] in ("FL", "FR")]
+        rows = [row for row in csv.DictReader(stream) if row["foot"] in FRONT_FEET]
     detail["output"] = aligned.name
     detail["max_abs_front_foot_delta_m"] = {
         axis: max((abs(float(row[f"delta_{axis}_m"])) for row in rows), default=None)
         for axis in "xz"
+    }
+    frames = detail["pre_contact_control_steps"]
+    detail["front_feet_world"] = {
+        "real": front_foot_metrics(real_feet, frames),
+        arm: front_foot_metrics(control_feet, frames),
     }
     return detail
 

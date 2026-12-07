@@ -1,6 +1,6 @@
 # 前视高度输入与本体融合
 
-[Issue #64](https://github.com/Mtrya/go2-stride/issues/64) 核对第一轮感知对照的视野与融合假设。探针时间、接触时间和样本数见 [前视可用窗口实验](../../experiments/forward-probe-visibility.md)。
+[Issue #64](https://github.com/Mtrya/go2-stride/issues/64) 核对第一轮感知对照的视野与融合假设。探针时间、接触时间和样本数见 [前视可用窗口实验](../../experiments/forward-probe-visibility.md)。后续针对高障碍瓶颈的网格、编码与奖励设计核对见 [高程网格、编码融合与高障碍越障奖励设计](grid-encoder-and-obstacle-rewards.md)（[#402](https://github.com/Mtrya/go2-stride/issues/402)）。
 
 | 原方法和设置 | 对 Go2 Stride 的影响 |
 | --- | --- |

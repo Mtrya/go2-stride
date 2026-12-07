@@ -119,3 +119,9 @@ uv run --locked python tools/eval_acceptance.py proprioception-run/policy-0300.p
 恢复支达到 6/17，控制为 4/17。新增通过的是连续起伏地形与横向推力。起伏路的地形中停步、两侧斜行、重新起步和末端站停均过阈值。控制也抵达终点，但左斜行前向 RMSE 为 0.156 m/s，高于 0.150 判据；恢复支为 0.066 m/s。录像完整记录 695 个控制步。起伏路恢复支的观察只来自本体。 [全程起伏回放](https://github.com/Mtrya/go2-stride/releases/download/go2-proprioceptive-posture-reference/proprio-posture-recovery-rough.mp4)
 
 末权重在 2.0 m/s 分段前向 RMSE 为 0.418 m/s，0.9 m/s 仍只有一组对角支撑（0%／22%）。下一阶段保留同一姿态参考和原采样范围，将 12% 前向锚点从 1.8 m/s 调到 0.9 m/s，检查直接的中速暴露能否建立另一组支撑。1.8／2.0 m/s、六向、停步和连续起伏路线继续按原规程复测。
+
+### 中速锚点与已有双侧步态检查点
+
+将 12% 前进锚点由 1.8 调到 0.9 m/s，保留姿态参考再训练 300 次。六个检查点的 0.9 m/s 独占对角支撑仍为一组 0%、另一组 20–33%。第 100／300 次全套开发验收为 4/17 和 3/17，末权重连续起伏仍通过，2.0 m/s 前向 RMSE 升到 0.506 m/s。第 100 次单独通过持续大杆量测试，极端路线摔倒前保留了三轴命令方向响应。平地配对速度差为 +0.634、+0.144 m/s 和 +0.197 rad/s。 [权重、完整轨迹和步态复核](https://github.com/Mtrya/go2-stride/releases/tag/go2-proprioceptive-trot-anchor)
+
+独立从 [#314 发布](https://github.com/Mtrya/go2-stride/releases/tag/sagittal-ppo-flat-gait-t4) 回读第 1,000 次纯本体检查点。0.90 m/s 连续六秒中两组独占支撑为 16%／20%，前向 RMSE 为 0.048 m/s；静止仍抬脚。沿用原后退迁移方式，把高度输入以首层零列接入 Actor 与 Critic。128 组固定输入的动作和值输出最大误差均为零，MuJoCo 常规走到小跑的两组支撑仍均达标（17.3%／18.7%），静止仍未通过。下一轮在已修复触地门槛的同一配方对比这份双侧步态起点与当前真静止、连续起伏的起点。

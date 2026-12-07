@@ -72,6 +72,26 @@ flat-ground observations and network settings, so a #126-series checkpoint can
 be continued into the 9-level terrain curriculum. The instrumented regression is
 in `tests/test_scaled_terrain_continuation.py`.
 
+## Configure a dense terrain-height encoder
+
+Use these settings in the `[policy]` section of a Genesis training
+configuration. Remove any existing `forward_height_probes_m` setting.
+
+```toml
+[policy]
+forward_height_grid_m = { x = [-0.4, -0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1], y = [-0.45, -0.35, -0.25, -0.15, -0.05, 0.05, 0.15, 0.25, 0.35, 0.45] }
+forward_height_encoder = "cnn"
+forward_height_encoder_sizes = [8, 16, 24]
+```
+
+The axes are in meters relative to the Go2 base. Each row has one forward
+offset, with its lateral offsets ordered from right to left. The first two
+encoder sizes are convolution channels. The last is the number of height
+features fused with proprioception. Start the CNN from fresh weights.
+
+`go2-mujoco-eval`, `go2-mujoco-teleop` and `go2-demo --checkpoint` read the
+height grid and encoder settings from the resulting checkpoint.
+
 ## Diagnose single-axis tracking on flat ground
 
 ```bash

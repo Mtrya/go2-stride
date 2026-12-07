@@ -17,7 +17,7 @@ from go2_stride.interface import COMMAND_MIN, ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z, step_count
 from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
 from go2_stride.mujoco.policy import ActionBlendPolicy, load_mujoco_policy
-from go2_stride.mujoco.sim import Go2MuJoCoSim, ObstacleContact
+from go2_stride.mujoco.sim import Go2MuJoCoSim, ObstacleContact, StepTelemetry
 from go2_stride.mujoco.video import FollowVideo
 from go2_stride.rl.policy import ActorCritic
 
@@ -85,6 +85,20 @@ class FootSample:
     center_y_m: float
     center_z_m: float
     contact: bool
+    clearance_m: float | None = None
+
+
+@dataclass(frozen=True)
+class MotionSample:
+    """Body and joint diagnostics sampled with the foot contacts."""
+
+    sim_time_s: float
+    joint_speed_rms_rad_s: float
+    roll_rate_rad_s: float
+    pitch_rate_rad_s: float
+    nonfoot_terrain_contact: bool
+    joints_at_limit: int
+    actuator_torque_nm: tuple[float, ...]
 
 
 @dataclass(frozen=True)
@@ -94,12 +108,15 @@ class ObstacleClearance:
 
 
 @dataclass(frozen=True)
-class LateralPush:
+class PlanarPush:
     start_s: float
     duration_s: float
     force_n: float
+    world_axis: str = "y"
 
     def forces(self, period_s: float, total_steps: int) -> np.ndarray:
+        if self.world_axis not in ("x", "y"):
+            raise ValueError("Push axis must be world x or y")
         if not all(map(isfinite, (self.start_s, self.duration_s, self.force_n))):
             raise ValueError("Push start, duration and force must be finite")
         start = 0 if self.start_s == 0 else step_count(self.start_s, period_s)
@@ -109,6 +126,9 @@ class LateralPush:
         forces = np.zeros(total_steps)
         forces[start:end] = self.force_n
         return forces
+
+
+LateralPush = PlanarPush
 
 
 @dataclass(frozen=True)
@@ -141,6 +161,9 @@ def evaluate_policy_in_mujoco(
     obstacle_contacts: list[ObstacleContact] | None = None,
     obstacle_clearance: list[ObstacleClearance] | None = None,
     lateral_push: LateralPush | None = None,
+    motion_samples: list[MotionSample] | None = None,
+    friction_scale: float = 1.0,
+    flat_forward_height: bool = False,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Run deterministic policy rollout in headless MuJoCo over ``schedule``."""
     if not schedule:
@@ -156,7 +179,10 @@ def evaluate_policy_in_mujoco(
         if target is not None and (bounds is None or not bounds[0] <= target <= bounds[1]):
             raise ValueError("Schedule height command exceeds the checkpoint's capabilities")
     sim = Go2MuJoCoSim(scene_path=scene_path, track_obstacle_contact=obstacle_contacts is not None)
-    controller = MuJoCoPolicy(sim, policy, control)
+    if not isfinite(friction_scale) or friction_scale <= 0:
+        raise ValueError("Friction scale must be finite and positive")
+    sim.model.geom_friction[:, 0] *= friction_scale
+    controller = MuJoCoPolicy(sim, policy, control, flat_forward_height=flat_forward_height)
     segment_steps = [step_count(segment.duration_s, control.period_s) for segment in schedule]
     commands = np.repeat(
         [(segment.vx_m_s, segment.vy_m_s, segment.wz_rad_s) for segment in schedule],
@@ -182,6 +208,8 @@ def evaluate_policy_in_mujoco(
             forces,
             obstacle_clearance,
             measure_height=bounds is not None,
+            motion_samples=motion_samples,
+            push_axis=lateral_push.world_axis if lateral_push is not None else "y",
         )
     if obstacle_contacts is not None and sim.first_obstacle_contact is not None:
         obstacle_contacts.append(sim.first_obstacle_contact)
@@ -199,12 +227,17 @@ def _rollout(
     obstacle_clearance: list[ObstacleClearance] | None,
     *,
     measure_height: bool,
+    motion_samples: list[MotionSample] | None,
+    push_axis: str,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     sim = controller.sim
-    height_sensor = MuJoCoHeightSensor(sim, ((0.0, 0.0),)) if measure_height else None
+    measure_feet = foot_samples is not None and motion_samples is not None
+    terrain_sensor = (
+        MuJoCoHeightSensor(sim, ((0.0, 0.0),)) if measure_height or measure_feet else None
+    )
     telemetry = controller.telemetry
     foot_geoms = {}
-    if foot_samples is not None or obstacle_clearance is not None:
+    if foot_samples is not None or obstacle_clearance is not None or motion_samples is not None:
         foot_geoms = {name: sim.model.geom(name).id for name in ("FL", "FR", "RL", "RR")}
     far_edge_x_m = None
     first_all_feet_clear_s = None
@@ -226,7 +259,7 @@ def _rollout(
         if not finite:
             break
         if forces is not None:
-            sim.set_base_lateral_force(forces[tick])
+            sim.set_base_planar_force(forces[tick], axis=push_axis)
         try:
             telemetry = controller.step(cmd, target_base_height_m=targets[tick])
         except FloatingPointError:
@@ -254,8 +287,8 @@ def _rollout(
                 base_z_m=base_z,
                 proj_gravity_z=up,
                 cmd_base_height_m=controller.target_base_height_m if measure_height else None,
-                meas_base_height_m=float(height_sensor.measure(telemetry)[0])
-                if height_sensor is not None
+                meas_base_height_m=float(terrain_sensor.measure(telemetry)[0])
+                if measure_height
                 else None,
             )
         )
@@ -263,11 +296,19 @@ def _rollout(
         if video is not None:
             video.write(sim.data, final_pos)
         torso_contact = False
-        refreshed_positions = first_fall_s is None or foot_samples is not None
+        refreshed_positions = (
+            first_fall_s is None or foot_samples is not None or motion_samples is not None
+        )
         if refreshed_positions:
             torso_contact = sim.base_has_external_contact()
         if foot_samples is not None:
-            foot_samples.extend(_foot_samples(sim, foot_geoms, telemetry.sim_time_s))
+            foot_samples.extend(
+                _foot_samples(
+                    sim, foot_geoms, telemetry.sim_time_s, terrain_sensor if measure_feet else None
+                )
+            )
+        if motion_samples is not None:
+            motion_samples.append(_motion_sample(sim, foot_geoms, telemetry))
         if far_edge_x_m is not None and first_all_feet_clear_s is None:
             data = sim.data
             if not refreshed_positions:
@@ -325,6 +366,7 @@ def _foot_samples(
     sim: Go2MuJoCoSim,
     foot_geoms: dict[str, int],
     sim_time_s: float,
+    terrain_sensor: MuJoCoHeightSensor | None,
 ) -> list[FootSample]:
     """Read foot sphere centers and contacts after the simulator refreshes collisions."""
     touching = set()
@@ -334,10 +376,52 @@ def _foot_samples(
         if contact.dist <= 0 and min(first, second) >= 0:
             if geom_roots[first] != geom_roots[second]:
                 touching.update((first, second))
+    ids = list(foot_geoms.values())
+    centers = sim.data.geom_xpos[ids]
+    clearances = [None] * len(ids)
+    if terrain_sensor is not None:
+        ground = terrain_sensor.surface_heights(centers[:, :2], ray_z_m=centers[:, 2].max() + 1.0)
+        clearances = (centers[:, 2] - sim.model.geom_size[ids, 0] - ground).tolist()
     return [
-        FootSample(sim_time_s, name, *map(float, sim.data.geom_xpos[geom_id]), geom_id in touching)
-        for name, geom_id in foot_geoms.items()
+        FootSample(sim_time_s, name, *map(float, center), geom_id in touching, clearance)
+        for (name, geom_id), center, clearance in zip(
+            foot_geoms.items(), centers, clearances, strict=True
+        )
     ]
+
+
+def _motion_sample(
+    sim: Go2MuJoCoSim, foot_geoms: dict[str, int], telemetry: StepTelemetry
+) -> MotionSample:
+    roots = sim.model.body_rootid[sim.model.geom_bodyid]
+    feet = foot_geoms.values()
+    nonfoot_contact = False
+    for contact in sim.data.contact:
+        first, second = contact.geom
+        if contact.dist > 0 or min(first, second) < 0:
+            continue
+        if roots[second] == 0:
+            first, second = second, first
+        if roots[first] == 0 and roots[second] != 0 and second not in feet:
+            nonfoot_contact = True
+            break
+
+    joint_at_limit = 0
+    for name, angle in telemetry.joint_pos_rad.items():
+        joint_id = sim.joint_name_to_id[name]
+        if sim.model.jnt_limited[joint_id]:
+            lower, upper = sim.model.jnt_range[joint_id]
+            joint_at_limit += int(angle - lower <= 0.015 or upper - angle <= 0.015)
+    joint_velocity = np.fromiter(telemetry.joint_vel_rad_s.values(), dtype=np.float64)
+    return MotionSample(
+        sim_time_s=telemetry.sim_time_s,
+        joint_speed_rms_rad_s=float(np.sqrt(np.mean(joint_velocity**2))),
+        roll_rate_rad_s=float(telemetry.base_angular_vel_rad_s[0]),
+        pitch_rate_rad_s=float(telemetry.base_angular_vel_rad_s[1]),
+        nonfoot_terrain_contact=nonfoot_contact,
+        joints_at_limit=joint_at_limit,
+        actuator_torque_nm=tuple(map(float, telemetry.actuator_ctrl_nm)),
+    )
 
 
 def evaluate_checkpoint_in_mujoco(
@@ -351,6 +435,8 @@ def evaluate_checkpoint_in_mujoco(
     obstacle_contacts: list[ObstacleContact] | None = None,
     obstacle_clearance: list[ObstacleClearance] | None = None,
     lateral_push: LateralPush | None = None,
+    motion_samples: list[MotionSample] | None = None,
+    flat_forward_height: bool = False,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Load a checkpoint from disk and evaluate it in headless MuJoCo."""
     policy, control = load_mujoco_policy(checkpoint_path)
@@ -363,6 +449,8 @@ def evaluate_checkpoint_in_mujoco(
         foot_samples=foot_samples,
         video_out=video_out,
         lateral_push=lateral_push,
+        motion_samples=motion_samples,
+        flat_forward_height=flat_forward_height,
         obstacle_contacts=obstacle_contacts,
         obstacle_clearance=obstacle_clearance,
     )
@@ -374,6 +462,10 @@ def save_trajectory_csv(path: str | Path, samples: list[TrajectorySample]) -> Pa
 
 def save_foot_trajectory_csv(path: str | Path, samples: list[FootSample]) -> Path:
     return _save_csv(path, samples, FootSample)
+
+
+def save_motion_trajectory_csv(path: str | Path, samples: list[MotionSample]) -> Path:
+    return _save_csv(path, samples, MotionSample)
 
 
 def route_completed(
@@ -426,6 +518,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Report the first contact with a named piece of generated terrain.",
     )
+    parser.add_argument(
+        "--flat-forward-height",
+        action="store_true",
+        help="Flatten the actor's forward heights to the ground height under the base",
+    )
     parser.add_argument("--video-out", type=Path, help="Optional path to write an MP4 follow view.")
     parser.add_argument(
         "--lateral-push",
@@ -476,8 +573,11 @@ def main(argv: list[str] | None = None) -> int:
         lateral_push=lateral_push,
         obstacle_contacts=obstacles,
         obstacle_clearance=clearance,
+        flat_forward_height=args.flat_forward_height,
     )
     result = asdict(summary)
+    if args.flat_forward_height:
+        result["flat_forward_height"] = True
     if lateral_push is not None:
         result["lateral_push"] = asdict(lateral_push)
     if obstacles is not None:

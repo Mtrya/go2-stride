@@ -72,6 +72,26 @@ flat-ground observations and network settings, so a #126-series checkpoint can
 be continued into the 9-level terrain curriculum. The instrumented regression is
 in `tests/test_scaled_terrain_continuation.py`.
 
+## Configure a dense terrain-height encoder
+
+Use these settings in the `[policy]` section of a Genesis training
+configuration. Remove any existing `forward_height_probes_m` setting.
+
+```toml
+[policy]
+forward_height_grid_m = { x = [-0.4, -0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1], y = [-0.45, -0.35, -0.25, -0.15, -0.05, 0.05, 0.15, 0.25, 0.35, 0.45] }
+forward_height_encoder = "cnn"
+forward_height_encoder_sizes = [8, 16, 24]
+```
+
+The axes are in meters relative to the Go2 base. Each row has one forward
+offset, with its lateral offsets ordered from right to left. The first two
+encoder sizes are convolution channels. The last is the number of height
+features fused with proprioception. Start the CNN from fresh weights.
+
+`go2-mujoco-eval`, `go2-mujoco-teleop` and `go2-demo --checkpoint` read the
+height grid and encoder settings from the resulting checkpoint.
+
 ## Diagnose single-axis tracking on flat ground
 
 ```bash
@@ -117,3 +137,60 @@ uv run --locked python tools/eval_terrain_candidate.py \
 ```
 
 Use a fresh output directory for each run; the tool refuses to overwrite an existing one.
+
+## Train turns and stops on rough terrain
+
+In a Genesis training config, set `maneuver_fraction = 0.15` in the existing
+`[terrain]` section to select 15% of ramp, rough and rubble episodes for a
+maneuver. The default is zero. Selected robots follow the normal crossing
+command until their bases reach 0.15 m past the terrain entrance. They stop
+for 1.2 s, then take two 0.8 s oblique sections with opposite yaw and lateral
+commands. The sections use 80% and 120% of the nominal crossing speed,
+capped at 1.0 m/s, before resuming the nominal crossing. The first turn
+direction is sampled at each reset. Start with these commands on
+`rough-development` to include rough and rubble.
+
+With the option enabled, each rollout records
+`terrain.maneuver_command_steps` in `training.jsonl`. The counts are split
+by terrain and show how many robot control steps sampled each part of the
+maneuver. Check these before interpreting policy performance.
+
+For the development comparison, use the two files from the
+[published comparison archive](https://github.com/Mtrya/go2-stride/releases/download/go2-perceptive-terrain-commands/perception-terrain-command-results.tar.gz).
+Start from `full-speed-perceptive-terrain-command-control.toml` and remove
+`obstacle_start_hold_s`, `terrain_command_mix` and `posture_command_sampling`
+from its `[environment]` section. Save two copies as `control.toml` and
+`maneuver.toml`. The only difference is `maneuver_fraction = 0.15` under
+`[terrain]` in the second file. The initial weight is
+`perception-terrain-command-control/policy-0100.pt` from the same archive.
+Its SHA-256 is `852a387c94ce5d8094fe238e6a59f0a5874caebc894269b337437d8163987e94`.
+
+```sh
+weight=perception-terrain-command-control/policy-0100.pt
+for arm in control maneuver; do
+    uv run --locked python tools/check_init_policy.py "$arm.toml" "$weight" || exit
+done
+```
+
+After both compatibility checks pass, run both arms with the same two seeds,
+128 environments, 24 steps per rollout and 150 updates. These commands use
+fresh output directories and require the installed Genesis extra.
+
+```sh
+for seed in 1 2; do
+    for arm in control maneuver; do
+        run="runs/terrain-maneuver/$arm-$seed"
+        uv run --locked --extra genesis go2-genesis-train --device cuda \
+            --config "$arm.toml" --init-policy "$weight" --seed "$seed" \
+            --num-envs 128 --rollout-steps 24 --iterations 150 --output "$run" || exit
+        uv run --locked python tools/eval_acceptance.py "$run/policy-0150.pt" "$run/dev" \
+            --split dev --case ramp --case rough --case rubble --case stairs \
+            --case obstacles --case stand --case running-stop || exit
+    done
+done
+```
+
+Compare on-terrain stops, oblique tracking, route completion and falls for
+`ramp`, `rough` and `rubble`. Use `stairs`, `obstacles`, `stand` and
+`running-stop` to check for regressions in other capabilities. Retain the
+training logs, trajectory CSVs and follow-view videos for each seed.

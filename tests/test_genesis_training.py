@@ -2,6 +2,7 @@
 
 import json
 
+import numpy as np
 import pytest
 import torch
 
@@ -74,3 +75,82 @@ def test_new_height_target_restarts_the_standing_settle_window() -> None:
         assert not env.commands.any()
     finally:
         gs.destroy()
+
+
+@pytest.mark.parametrize("perceptive", (False, True))
+def test_height_aware_actor_references_use_the_checkpoint_input_width(tmp_path, perceptive):
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.actor_reference import read_actor_reference
+    from go2_stride.genesis.continuation import build_model_settings, read_settings
+    from go2_stride.genesis.train import main as train
+    from go2_stride.mujoco.control import MuJoCoPolicy
+    from go2_stride.mujoco.sim import Go2MuJoCoSim
+    from go2_stride.rl.policy import ActorCritic, save_policy
+
+    config_text = """[training]
+num_envs = 4
+iterations = 1
+rollout_steps = 8
+
+[control]
+base_height_range_m = [0.16, 0.30]
+
+[ppo]
+minibatch_size = 16
+"""
+    if perceptive:
+        config_text += """
+[policy]
+forward_height_probes_m = [[0.20, 0.0], [0.40, 0.0]]
+forward_height_encoder_sizes = [8, 4]
+"""
+    recipe = tmp_path / "training.toml"
+    recipe.write_text(config_text)
+    settings = build_model_settings(
+        read_settings(recipe), terrain_probe_count=0, actor_history=None, history_size=None
+    )
+    initial = ActorCritic(settings.policy_config)
+    checkpoint = tmp_path / "initial.pt"
+    save_policy(checkpoint, initial, settings.control)
+    controller = MuJoCoPolicy(Go2MuJoCoSim(), initial, settings.control)
+    observations = []
+    capture = initial.actor.register_forward_pre_hook(
+        lambda _module, args: observations.append(args[0].numpy().copy())
+    )
+    actions = []
+    try:
+        for height_m in (0.27, 0.27, 0.16, 0.16, 0.27, 0.27):
+            controller.step(np.zeros(3), target_base_height_m=height_m)
+            actions.append(controller._previous_action.copy())
+    finally:
+        capture.remove()
+    reference_path = tmp_path / "sample.npz"
+    np.savez(reference_path, observations=observations, actions=actions)
+    with pytest.raises(ValueError, match="expected 45 inputs"):
+        read_actor_reference(reference_path)
+    reference_recipe = tmp_path / "references.json"
+    reference_recipe.write_text(
+        json.dumps({"posture": {"file": reference_path.name, "batch_size": 3, "weight": 0.2}})
+    )
+    output = tmp_path / "training"
+    assert (
+        train(
+            [
+                "--device",
+                "cpu",
+                "--config",
+                str(recipe),
+                "--output",
+                str(output),
+                "--init-policy",
+                str(checkpoint),
+                "--actor-reference-recipe",
+                str(reference_recipe),
+            ]
+        )
+        == 0
+    )
+    metrics = json.loads((output / "training.jsonl").read_text())
+    assert np.isfinite(metrics["posture_reference_mse"])
+    provenance = json.loads((output / "config.json").read_text())
+    assert provenance["actor_reference"]["banks"]["posture"]["frames"] == len(observations)

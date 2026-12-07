@@ -159,10 +159,11 @@ def main(argv: list[str] | None = None) -> int:
     if fixed_reference_requested and (
         args.init_policy is None
         or policy_config.actor_history != "none"
-        or policy_config.actor_obs_size != OBSERVATION_SIZE
         or left_yaw_supervision_coef
     ):
         parser.error("Fixed actor references require an MLP checkpoint and zero online supervision")
+    if args.left_yaw_reference_dir is not None and policy_config.actor_obs_size != OBSERVATION_SIZE:
+        parser.error("Left-yaw reference archives require 45-input proprioceptive observations")
     if left_yaw_supervision_coef and (
         args.init_policy is None
         or policy_config.actor_history != "none"

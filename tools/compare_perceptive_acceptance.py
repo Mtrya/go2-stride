@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 from itertools import islice
+from math import isfinite
 from pathlib import Path
 
 from compare_pre_contact import FEET, POSITION, compare
@@ -18,6 +19,37 @@ def load_report(directory):
 def trace_ends_before(path, time_s):
     with path.open(encoding="utf-8", newline="") as stream:
         return not any(float(row["sim_time_s"]) >= time_s - 1e-9 for row in csv.DictReader(stream))
+
+
+def clearance_in_lane(path, scenario, clearance):
+    """Check the first all-foot clearance against the first base lane exit."""
+    if clearance is None:
+        return None
+    clear_s = clearance["first_all_feet_clear_s"]
+    width = float(scenario["route_half_width_m"])
+    if not isfinite(width) or width <= 0:
+        raise ValueError(f"{path}: invalid route half-width")
+    exit_s = None
+    clear_sample_exists = False
+    last_time = 0.0
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            time = float(row["sim_time_s"])
+            y = float(row["base_y_m"])
+            if not isfinite(time) or time <= last_time or not isfinite(y):
+                raise ValueError(f"{path}: invalid trajectory timestamp or lateral position")
+            if exit_s is None and abs(y) > width:
+                exit_s = time
+            if clear_s is not None and abs(time - clear_s) <= 1e-9:
+                clear_sample_exists = True
+            last_time = time
+    if clear_s is not None and not clear_sample_exists:
+        raise ValueError(f"{path}: missing trajectory frame at first all-foot clearance")
+    return {
+        "first_lane_exit_s": exit_s,
+        "all_feet_clear_in_lane": clear_s is not None
+        and (exit_s is None or clear_s < exit_s - 1e-9),
+    }
 
 
 def front_foot_metrics(path, frames):
@@ -131,6 +163,12 @@ def compare_reports(real, masked, proprio, output):
         }
         pre_contact = {}
         if case in ("stairs", "obstacles"):
+            for arm, result in entries.items():
+                verdicts[arm]["clearance_order"] = clearance_in_lane(
+                    directories[arm] / case / "velocity.csv",
+                    result.get("scenario"),
+                    result.get("clearance"),
+                )
             for arm in ("masked", "proprio"):
                 pre_contact[arm] = compare_feet(case, arm, real, directories[arm], entries, output)
         comparisons[case] = {"verdicts": verdicts, "pre_contact": pre_contact}

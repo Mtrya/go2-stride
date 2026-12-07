@@ -19,6 +19,10 @@ uv run --locked python tools/compare_perceptive_acceptance.py dev-live dev-maske
 
 The comparison checks checkpoint identity, input mode, and matching scene parameters and commands. It records each verdict and, for stairs and discrete obstacles, aligns the feet before the earlier contact in each pair. The aligned CSV expresses foot positions as world-axis offsets from the base. The summary also records each front foot's peak world height and the world position and time of its first sampled landing after losing support. A landing outside the common pre-contact window or without contact telemetry is recorded as null. A missing obstacle contact or incomplete trace is recorded in the summary. Use the held-out split after freezing the final checkpoints.
 
+For stairs and obstacles the comparison also reports the first lane exit and
+whether the first all-foot clearance occurred earlier. The acceptance verdict
+comes from the original evaluator.
+
 ## Verify a perceptive training checkpoint
 
 For the frozen [#409 development run](https://github.com/Mtrya/go2-stride/issues/409), review

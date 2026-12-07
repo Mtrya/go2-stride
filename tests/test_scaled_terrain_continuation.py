@@ -22,6 +22,7 @@ from go2_stride.genesis.continuation import (
     read_settings,
 )
 from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE, ControlConfig
+from go2_stride.perception import HEIGHT_PROBES_M
 from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
 
 REPO = Path(__file__).resolve().parents[1]
@@ -30,7 +31,7 @@ SCALED_CONFIG = CONFIGS / "rough-terrain-scaled-curriculum.toml"
 LEGACY_CONFIG = CONFIGS / "rough-terrain-curriculum.toml"
 CHECK_TOOL = REPO / "tools" / "check_init_policy.py"
 
-TERRAIN_PROBE_COUNT = 12  # go2_stride.genesis.terrain.HEIGHT_PROBES_M (4 x 3 grid)
+TERRAIN_PROBE_COUNT = len(HEIGHT_PROBES_M)
 
 
 @pytest.fixture
@@ -115,3 +116,14 @@ def test_check_init_policy_cli(reference_checkpoint):
     status, report = _run_tool(LEGACY_CONFIG, reference_checkpoint)
     assert status == 1
     assert report["compatible"] is False
+
+
+def test_check_init_policy_cli_accepts_a_terrain_checkpoint(tmp_path: Path) -> None:
+    settings = read_settings(SCALED_CONFIG)
+    model = build_model_settings(settings, terrain_probe_count=TERRAIN_PROBE_COUNT)
+    checkpoint = tmp_path / "terrain.pt"
+    save_policy(checkpoint, ActorCritic(model.policy_config), model.control)
+    status, report = _run_tool(SCALED_CONFIG, checkpoint)
+    assert status == 0
+    assert report["compatible"]
+    assert report["policy"]["critic_obs_size"] == model.policy_config.critic_obs_size

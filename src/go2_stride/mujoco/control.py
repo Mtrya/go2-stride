@@ -15,7 +15,7 @@ from go2_stride.interface import (
     world_to_base_numpy,
 )
 from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
-from go2_stride.mujoco.policy import ReverseBlendPolicy
+from go2_stride.mujoco.policy import ActionBlendPolicy
 from go2_stride.mujoco.sim import Go2MuJoCoSim, StepTelemetry
 from go2_stride.perception import scale_height_contrast
 from go2_stride.rl.policy import ActorCritic
@@ -43,7 +43,7 @@ class MuJoCoPolicy:
     """Keep the actor state and previous action across accepted control ticks."""
 
     def __init__(
-        self, sim: Go2MuJoCoSim, policy: ActorCritic | ReverseBlendPolicy, control: ControlConfig
+        self, sim: Go2MuJoCoSim, policy: ActorCritic | ActionBlendPolicy, control: ControlConfig
     ) -> None:
         forward_probes = policy.config.forward_height_probes_m
         if (

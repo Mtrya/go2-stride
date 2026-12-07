@@ -60,6 +60,23 @@ def test_blend_rejects_mismatched_control(tmp_path):
     assert not bundle.exists()
 
 
+def test_forward_speed_bundle_keeps_the_faster_limit_and_smooth_transition(tmp_path):
+    base_path, fast_path, bundle = [tmp_path / name for name in ("base.pt", "fast.pt", "mix.pt")]
+    control = ControlConfig(observation_scales=ObservationScales(command=(2.0, 1.0, 1.0)))
+    fast_control = replace(control, forward_speed_limit_m_s=1.5)
+    base, fast = constant_policy(-2), constant_policy(1)
+    save_policy(base_path, base, control)
+    save_policy(fast_path, fast, fast_control)
+    assert package([str(base_path), str(fast_path), str(bundle), "--forward-speed"]) == 0
+    policy, recovered = load_mujoco_policy(bundle)
+    assert recovered == fast_control
+    observation = torch.zeros(OBSERVATION_SIZE)
+    for vx, weight in ((-1.0, 0), (0.35, 0), (0.475, 0.5), (0.60, 1), (1.50, 1)):
+        observation[0] = 2 * vx
+        mean, _ = policy.actor_step(observation, policy.initial_actor_state())
+        torch.testing.assert_close(mean.tanh(), base(observation).lerp(fast(observation), weight))
+
+
 def test_bundle_runs_through_evaluation_and_live_entry(tmp_path, monkeypatch):
     base, reverse, bundle = [tmp_path / name for name in ("base.pt", "reverse.pt", "mix.pt")]
     save_policy(base, constant_policy(0), ControlConfig())

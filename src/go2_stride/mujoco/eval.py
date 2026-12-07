@@ -15,7 +15,7 @@ import numpy as np
 
 from go2_stride.interface import COMMAND_MIN, ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z, step_count
-from go2_stride.mujoco.policy import ReverseBlendPolicy, load_mujoco_policy
+from go2_stride.mujoco.policy import ActionBlendPolicy, load_mujoco_policy
 from go2_stride.mujoco.sim import Go2MuJoCoSim, ObstacleContact
 from go2_stride.mujoco.video import FollowVideo
 from go2_stride.rl.policy import ActorCritic
@@ -123,7 +123,7 @@ class EvalSummary:
 
 
 def evaluate_policy_in_mujoco(
-    policy: ActorCritic | ReverseBlendPolicy,
+    policy: ActorCritic | ActionBlendPolicy,
     control: ControlConfig,
     schedule: tuple[CommandSegment, ...] = DEFAULT_EVAL_SCHEDULE,
     scene_path: str | Path | None = None,

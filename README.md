@@ -6,7 +6,7 @@ Run configurations, measurements, and results are in [docs/experiments](docs/exp
 
 ## Try the Demo
 
-With GitHub CLI signed in to the repository, open the four-terrain candidate on a desktop with `uv run --locked python tools/demo.py --preset four-layout`. [Independent MuJoCo validation](docs/experiments/four-layout-offline-validation.md)
+With GitHub CLI signed in to the repository, start the four-terrain running demo on a desktop with `uv run --locked python tools/demo.py --preset four-layout-run`. Hold `W` to move forward and press `1`–`4` to select a forward speed. [Gait and terrain validation](docs/experiments/flat-running-speed-gears.md)
 
 Run `uv run python tools/demo.py --list` from the repository root to see the available checkpoints. The default preset is `forward-stop`. Presets and generated scenes are reused from the Go2 Stride cache. For a local policy use `--checkpoint /path/to/policy.pt`. [GitHub CLI](https://cli.github.com/)
 

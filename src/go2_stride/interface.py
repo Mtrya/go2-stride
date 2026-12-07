@@ -16,6 +16,7 @@ from go2_stride.robot import (
 
 ACTION_SIZE = len(GO2_JOINT_NAMES)
 OBSERVATION_SIZE = 3 * 3 + 3 * ACTION_SIZE
+STANDING_HEIGHT_TARGET_M = 0.27
 
 # Forward, left, and turn about base +Z. All three axes can be commanded together.
 COMMAND_LIMITS = (1.0, 0.5, 1.5)  # m/s, m/s, rad/s
@@ -51,6 +52,7 @@ class ControlConfig:
     period_s: float = 0.02
     observation_scales: ObservationScales = field(default_factory=ObservationScales)
     forward_speed_limit_m_s: float = COMMAND_LIMITS[0]
+    base_height_range_m: tuple[float, float] | None = None
     joint_names: ClassVar[tuple[str, ...]] = GO2_JOINT_NAMES
 
     def __post_init__(self) -> None:
@@ -73,13 +75,24 @@ class ControlConfig:
                 f"Forward speed limit must be finite and at least {COMMAND_LIMITS[0]} m/s"
             )
 
-    @property
-    def command_max(self) -> tuple[float, float, float]:
-        return (self.forward_speed_limit_m_s, *COMMAND_LIMITS[1:])
         for name in ("kp_nm_per_rad", "kd_nms_per_rad"):
             value = getattr(self, name)
             if not isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be finite and nonnegative")
+
+        if self.base_height_range_m is not None:
+            low, high = self.base_height_range_m
+            if not 0 < low < STANDING_HEIGHT_TARGET_M <= high or not isfinite(high):
+                raise ValueError("Height range must include crouching and the standing target")
+            object.__setattr__(self, "base_height_range_m", (low, high))
+
+    @property
+    def command_max(self) -> tuple[float, float, float]:
+        return (self.forward_speed_limit_m_s, *COMMAND_LIMITS[1:])
+
+    @property
+    def proprioceptive_size(self) -> int:
+        return OBSERVATION_SIZE + int(self.base_height_range_m is not None)
 
 
 def _world_to_base(quat_wxyz, vector_world, cross):
@@ -111,6 +124,7 @@ def observation_numpy(
     joint_vel_rad_s: np.ndarray,
     previous_action: np.ndarray,
     control: ControlConfig,
+    target_base_height_m: np.ndarray | float = STANDING_HEIGHT_TARGET_M,
 ) -> np.ndarray:
     """Pack command, base gyro, projected gravity, joint offsets, velocities, and action."""
     low = np.asarray(COMMAND_MIN, dtype=command.dtype)
@@ -118,6 +132,12 @@ def observation_numpy(
     gravity = world_to_base_numpy(base_quat_wxyz, np.asarray((0, 0, -1), base_quat_wxyz.dtype))
     nominal = np.asarray(control.nominal_joint_pos_rad, dtype=joint_pos_rad.dtype)
     scales = control.observation_scales
+    height = ()
+    if control.base_height_range_m is not None:
+        target = np.broadcast_to(
+            np.asarray(target_base_height_m, dtype=command.dtype), command.shape[:-1]
+        )
+        height = (np.clip(target, *control.base_height_range_m)[..., None],)
     return np.concatenate(
         (
             np.clip(command, low, high) * np.asarray(scales.command, dtype=command.dtype),
@@ -126,6 +146,7 @@ def observation_numpy(
             (joint_pos_rad - nominal) * scales.dof_pos,
             joint_vel_rad_s * scales.dof_vel,
             previous_action,
+            *height,
         ),
         axis=-1,
     )
@@ -139,12 +160,18 @@ def observation_torch(
     joint_vel_rad_s: torch.Tensor,
     previous_action: torch.Tensor,
     control: ControlConfig,
+    target_base_height_m: torch.Tensor | float = STANDING_HEIGHT_TARGET_M,
 ) -> torch.Tensor:
     """Pack the same fields as observation_numpy, on the training device."""
     low = command.new_tensor(COMMAND_MIN)
     high = command.new_tensor(control.command_max)
     gravity = world_to_base_torch(base_quat_wxyz, base_quat_wxyz.new_tensor((0, 0, -1)))
     scales = control.observation_scales
+    height = ()
+    if control.base_height_range_m is not None:
+        target = torch.as_tensor(target_base_height_m, dtype=command.dtype, device=command.device)
+        target = target.broadcast_to(command.shape[:-1])
+        height = (target.clamp(*control.base_height_range_m).unsqueeze(-1),)
     return torch.cat(
         (
             command.clamp(low, high) * command.new_tensor(scales.command),
@@ -154,6 +181,7 @@ def observation_torch(
             * scales.dof_pos,
             joint_vel_rad_s * scales.dof_vel,
             previous_action,
+            *height,
         ),
         dim=-1,
     )

@@ -8,7 +8,7 @@ import torch
 from go2_stride.interface import (
     ACTION_SIZE,
     COMMAND_MIN,
-    OBSERVATION_SIZE,
+    STANDING_HEIGHT_TARGET_M,
     ControlConfig,
     joint_targets_numpy,
     observation_numpy,
@@ -47,7 +47,7 @@ class MuJoCoPolicy:
     ) -> None:
         forward_probes = policy.config.forward_height_probes_m
         if (
-            policy.config.actor_obs_size != OBSERVATION_SIZE + len(forward_probes)
+            policy.config.proprioceptive_size != control.proprioceptive_size
             or policy.config.action_size != ACTION_SIZE
         ):
             raise ValueError(
@@ -73,17 +73,32 @@ class MuJoCoPolicy:
         self._previous_action.fill(0)
         self._actor_state = self.policy.initial_actor_state()
         self.command = np.zeros(3)
+        self.target_base_height_m = STANDING_HEIGHT_TARGET_M
         self._ticks = 0
         self.telemetry = self.sim.reset_to_standing(self._nominal_targets, base_pos_m=base_pos_m)
         return self.telemetry
 
     @torch.inference_mode()
-    def step(self, requested_command: np.ndarray) -> StepTelemetry:
+    def step(
+        self, requested_command: np.ndarray, *, target_base_height_m: float | None = None
+    ) -> StepTelemetry:
         command = np.asarray(requested_command, dtype=np.float64)
         if command.shape != (3,) or not np.isfinite(command).all():
             raise ValueError("Expected three finite velocity command components")
         self.command = np.clip(command, COMMAND_MIN, self.command_max)
         control = self._control
+        if target_base_height_m is not None:
+            bounds = control.base_height_range_m
+            if bounds is None:
+                raise ValueError("This checkpoint does not accept a base height command")
+            if (
+                not np.isfinite(target_base_height_m)
+                or not bounds[0] <= target_base_height_m <= bounds[1]
+            ):
+                raise ValueError(f"Base height command must be within {bounds} m")
+        self.target_base_height_m = (
+            STANDING_HEIGHT_TARGET_M if target_base_height_m is None else target_base_height_m
+        )
         state = self.telemetry
         observation = observation_numpy(
             self.command,
@@ -93,6 +108,7 @@ class MuJoCoPolicy:
             np.array([state.joint_vel_rad_s[name] for name in control.joint_names]),
             self._previous_action,
             control,
+            self.target_base_height_m,
         )
         if self._height_sensor is not None:
             heights = self._height_sensor.measure(state)

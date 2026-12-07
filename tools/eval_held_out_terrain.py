@@ -17,10 +17,10 @@ import json
 from pathlib import Path
 
 from go2_stride.mujoco.eval import main as evaluate
-from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, generate_terrain
+from go2_stride.mujoco.terrain import STANDARD_KINDS, TERRAIN_SETS, generate_terrain
 
 # Held-out parameters come only from TERRAIN_SETS["held-out"]. No overrides.
-SCENES = {kind: (kind, {}) for kind in KINDS}
+SCENES = {kind: (kind, {}) for kind in STANDARD_KINDS}
 
 
 def verdict(metrics: dict) -> dict:

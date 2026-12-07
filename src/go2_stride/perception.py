@@ -2,6 +2,8 @@
 
 import torch
 
+HEIGHT_PROBES_M = tuple((x, y) for x in (-0.25, 0.0, 0.25, 0.5) for y in (-0.18, 0.0, 0.18))
+
 
 def scale_height_contrast(heights, scale: float):
     """Scale differences between probes while retaining their common height."""

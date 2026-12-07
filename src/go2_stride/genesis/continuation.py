@@ -14,12 +14,10 @@ import tomllib
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from go2_stride.interface import OBSERVATION_SIZE, ControlConfig
+from go2_stride.interface import ControlConfig
 from go2_stride.rl.policy import PolicyConfig, load_policy
 
-CONFIG_SECTIONS = frozenset(
-    {"training", "environment", "terrain", "control", "policy", "ppo"}
-)
+CONFIG_SECTIONS = frozenset({"training", "environment", "terrain", "control", "policy", "ppo"})
 ALLOWED_POLICY_SETTINGS = frozenset(
     {
         "actor_history",
@@ -76,7 +74,7 @@ def build_model_settings(
         if value is not None
     }
     control = ControlConfig(**settings.get("control", {}))
-    actor_obs_size = OBSERVATION_SIZE + len(
+    actor_obs_size = control.proprioceptive_size + len(
         policy_settings.get("forward_height_probes_m", ())
     )
     flat_policy_config = PolicyConfig(

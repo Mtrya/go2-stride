@@ -16,6 +16,7 @@ from go2_stride.interface import (
     ACTION_SIZE,
     COMMAND_LIMITS,
     COMMAND_MIN,
+    OBSERVATION_SIZE,
     ControlConfig,
     joint_targets_torch,
     observation_torch,
@@ -272,6 +273,8 @@ class Go2VelocityTracking:
             self.command_anchor = self._tensor(config.command_anchor)
         self.down = self._tensor((0, 0, -1))
         self.commands = torch.zeros(num_envs, 3, device=self.device)
+        if control.base_height_range_m is not None:
+            self._height_commands_m = self.commands.new_zeros(num_envs)
         self.previous_action = torch.zeros(num_envs, ACTION_SIZE, device=self.device)
         self.air_time_s = torch.zeros(num_envs, len(self.feet), device=self.device)
         self._lateral_stance_time_s = None
@@ -450,8 +453,18 @@ class Go2VelocityTracking:
                 mask = mask | self.terrain.crossing
             commands = torch.where(self.terrain.crossing[:, None], crossing_command, commands)
         self.commands.copy_(torch.where(mask[:, None], commands, self.commands))
+        if self.control.base_height_range_m is not None:
+            low, high = self.control.base_height_range_m
+            target = torch.empty_like(self._height_commands_m).uniform_(low, high)
+            self._height_commands_m.copy_(torch.where(mask, target, self._height_commands_m))
         if self.config.turn_entry_flat_envs:
             self.turn_entry.apply(self.commands, self.episode_steps)
+
+    @property
+    def target_base_height_m(self) -> torch.Tensor | float:
+        if self.control.base_height_range_m is None:
+            return self.config.base_height_target_m
+        return self._height_commands_m
 
     def observations(self) -> tuple[torch.Tensor, torch.Tensor]:
         state = self.state
@@ -463,6 +476,7 @@ class Go2VelocityTracking:
             state.joint_vel,
             self.previous_action,
             self.control,
+            self.target_base_height_m,
         )
         if self._forward_probes is not None:
             positions = heading_probe_positions_xy(
@@ -619,7 +633,7 @@ class Go2VelocityTracking:
             + config.foot_air_time * touchdown.sum(dim=-1) * moving
             + self._contact_gait_reward(contact)
             - config.upright * gravity[:, :2].square().sum(dim=-1)
-            - config.base_height * (base_height - config.base_height_target_m).square()
+            - config.base_height * (base_height - self.target_base_height_m).square()
             - config.vertical_velocity * state.base_velocity[:, 2].square()
             - config.roll_pitch_rate * state.base_omega[:, :2].square().sum(dim=-1)
             - config.action_rate * (action - self.previous_action).square().sum(dim=-1)
@@ -673,6 +687,10 @@ class Go2VelocityTracking:
         next_critic_obs[:, command_fields] = torch.where(
             done[:, None], next_critic_obs[:, command_fields], next_commands
         )
+        if self.control.base_height_range_m is not None:
+            next_critic_obs[:, OBSERVATION_SIZE] = torch.where(
+                done, next_critic_obs[:, OBSERVATION_SIZE], self._height_commands_m
+            )
         return Transition(
             torch.where(numerical_error, -config.fall, reward),
             next_critic_obs,

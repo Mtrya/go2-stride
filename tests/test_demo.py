@@ -258,7 +258,9 @@ def test_demo_replays_all_commands_after_a_fall_without_changing_the_motion(demo
         replayed = list(csv.DictReader(stream))
     assert len(replayed) == len(rows)
     for actual, original, reference in zip(replayed, rows, trajectory, strict=True):
-        assert {key: float(value) for key, value in actual.items()} == asdict(reference)
+        assert {key: (float(value) if value else None) for key, value in actual.items()} == asdict(
+            reference
+        )
         assert [float(actual[f"cmd_{axis}"]) for axis in ("vx_m_s", "vy_m_s", "wz_rad_s")] == (
             original["command"]
         )

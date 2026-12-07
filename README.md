@@ -51,13 +51,15 @@ Run a saved checkpoint on a fixed sequence that starts from rest, changes forwar
 uv run go2-mujoco-eval policy.pt --metrics-out metrics.json --trajectory-out trajectory.csv
 ```
 
-Pass `--scene` to use a different Go2 MJCF scene and `--schedule` to supply a JSON list of segments. Each segment has `duration_s`, `vx_m_s`, `vy_m_s`, and `wz_rad_s` fields. The three commands are in the body frame, with forward, left, and positive rotation about the body's +Z axis. Their symmetric limits are 1.0 m/s, 0.5 m/s, and 1.5 rad/s. Each segment duration must be a multiple of the checkpoint's control period. The evaluator records the commanded and measured velocities on each control step and reports per-axis RMSE and time to the first fall or end of the run. A torso contact with the terrain or a tilt beyond 60° counts as a fall. Use `--no-stop-on-fall` to record the rest of the run.
+Pass `--scene` to use a different Go2 MJCF scene and `--schedule` to supply a JSON list of segments. Each segment has `duration_s`, `vx_m_s`, `vy_m_s`, and `wz_rad_s` fields. The three commands are in the body frame, with forward, left, and positive rotation about the body's +Z axis. The lateral and yaw limits are ±0.5 m/s and ±1.5 rad/s. Reverse is bounded at −1.0 m/s, and the checkpoint sets the forward limit. Each segment duration must be a multiple of the checkpoint's control period. The evaluator records the commanded and measured velocities on each control step and reports per-axis RMSE and time to the first fall or end of the run. A torso contact with the terrain or a tilt beyond 60° counts as a fall. Use `--no-stop-on-fall` to record the rest of the run.
+
+A height-aware checkpoint accepts an optional `target_base_height_m` in each segment and defaults to 0.27 m when the field is omitted. The trajectory CSV reports the target and the measured base height above the surface directly below the body. The encoder receives the commanded height after the previous-action field and before any forward probes.
 
 Use `save_policy` from `go2_stride.rl.policy` to write a checkpoint with its network dimensions and control settings. The shared observation functions in `go2_stride.interface` pack the command, body angular velocity, projected gravity, joint position offsets, joint velocities, and previous action in that order. Joint fields use `GO2_JOINT_NAMES`. Training can give the critic additional inputs through `PolicyConfig.critic_obs_size`. When recording an episode timeout in `RolloutBuffer`, evaluate the critic on the final observation before resetting the environment.
 
 ### Terrain scenarios and foot trajectories
 
-Generate `flat`, `ramp`, `stairs`, or `obstacles` from the pinned Go2 model. Each scene directory includes the model assets, resolved terrain parameters and seed, and a regular and an extreme command sequence. Use `--split held-out` for the reserved ramp, stair, or obstacle geometry. `--seed` and `--parameters` allow additional procedural cases. Pass `--parameters` a JSON file containing overrides for the fields of `TerrainParameters`.
+Generate `flat`, `ramp`, `stairs`, `obstacles`, `rough` (continuous seeded undulations), or `rubble` (irregular blocks with depressions and gaps) from the pinned Go2 model. Each scene directory includes the model assets, resolved terrain parameters and seed, and a regular and an extreme command sequence. Use `--split rough-development` for the 120 mm stairs, up to 130 mm obstacles and rough courses. Reserve `--split rough-held-out` for final validation. It uses a separate seed and different ramp, stair, obstacle and roughness dimensions. Use `--split held-out` to replay the earlier lower-difficulty protocol. `--seed` and `--parameters` allow additional procedural cases. Pass `--parameters` a JSON file containing overrides for the fields of `TerrainParameters`.
 
 ```bash
 uv run go2-mujoco-terrain stairs /tmp/go2-heldout-stairs --split held-out
@@ -87,6 +89,7 @@ Generate each terrain directory with `go2-mujoco-terrain`. Omit both directories
 | Turn left / right | Hold Q/E | Right stick left / right |
 | Reduce speed | Hold Shift while driving | Move the sticks closer to center |
 | Zero the command | Hold Space | Hold A |
+| Crouch with a height-aware checkpoint | Hold C, release to stand | Hold B, release to stand |
 | Reset to standing | R | X |
 | Switch among the specified terrains | Tab | Y |
 | Exit | Escape | Close the viewer |
@@ -150,6 +153,18 @@ uv run --locked --extra genesis go2-genesis-train --device cuda --config configs
 ```
 
 The training log reports crossings and failures by terrain and level. See the [complex-terrain experiment record](docs/experiments/rough-terrain-curriculum.md) for the initial course schedule and CPU check.
+
+
+### Height commands and rough terrain in Genesis
+
+`configs/rough-terrain-height-control.toml` configures a pure-proprioceptive actor with a 2.0 m/s forward limit, 0.16–0.30 m base-height targets, and both types of rough terrain. Run a short check on a Colab GPU to generate a checkpoint and the exact terrain recipes. Download that checkpoint and open it in the six-terrain demo.
+
+```bash
+uv run --locked --extra genesis go2-genesis-train --config configs/rough-terrain-height-control.toml --device cuda --num-envs 8 --iterations 1 --rollout-steps 4 --output /tmp/go2-height-smoke
+uv run --locked python tools/demo.py --checkpoint /tmp/go2-height-smoke/policy-0001.pt --terrain rough --split rough-development
+```
+
+Genesis records the seed and parameters for every training course in `config.json`. Use the corresponding terrain name, seed and parameter overrides with `go2-mujoco-terrain` to replay that geometry. Genesis uses a single height field for all rough lanes. MuJoCo rotates the height field so the two simulators split cells along the same diagonal. [Genesis terrain](https://genesis-world.readthedocs.io/en/latest/user_guide/physics/terrain.html) · [MuJoCo height fields](https://mujoco.readthedocs.io/en/stable/XMLreference.html#asset-hfield)
 
 ## Forward terrain height observations
 

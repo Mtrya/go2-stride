@@ -58,10 +58,19 @@ def test_generated_scene_has_expected_surfaces_and_advances(tmp_path, kind, spli
         for step in range(params.stair_count):
             mid = start + (step + 0.5) * params.stair_tread_m
             assert _surface_height(sim, mid) == pytest.approx((step + 1) * params.stair_rise_m)
-    else:
+    elif kind == "obstacles":
         for obstacle in range(params.obstacle_count):
             geom = sim.model.geom(f"stride_obstacle_{obstacle}")
             assert _surface_height(sim, *geom.pos[:2]) == pytest.approx(2 * geom.size[2])
+    else:
+        heights = [
+            _surface_height(sim, x, y)
+            for x in (start + 0.45, start + 0.8)
+            for y in (-0.83, -0.13, 0.30, 0.54)
+        ]
+        assert max(heights) <= params.rough_height_m + 1e-7
+        assert np.ptp(heights) >= 0.025
+        assert _surface_height(sim, start - 0.1) == pytest.approx(0.0)
 
     for filename in ("regular.json", "extreme.json"):
         steps = [
@@ -179,9 +188,7 @@ def test_first_obstacle_contact_has_physics_step_resolution(tmp_path) -> None:
 
     checkpoint = _standing_checkpoint(tmp_path)
     schedule = tmp_path / "short.json"
-    schedule.write_text(
-        json.dumps([{"duration_s": 0.1, "vx_m_s": 0, "vy_m_s": 0, "wz_rad_s": 0}])
-    )
+    schedule.write_text(json.dumps([{"duration_s": 0.1, "vx_m_s": 0, "vy_m_s": 0, "wz_rad_s": 0}]))
     metrics, trajectory, feet = (
         tmp_path / name for name in ("metrics.json", "trajectory.csv", "feet.csv")
     )

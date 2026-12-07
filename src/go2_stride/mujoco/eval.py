@@ -15,6 +15,7 @@ import numpy as np
 
 from go2_stride.interface import COMMAND_MIN, ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z, step_count
+from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
 from go2_stride.mujoco.policy import ActionBlendPolicy, load_mujoco_policy
 from go2_stride.mujoco.sim import Go2MuJoCoSim, ObstacleContact
 from go2_stride.mujoco.video import FollowVideo
@@ -29,6 +30,7 @@ class CommandSegment:
     vx_m_s: float
     vy_m_s: float
     wz_rad_s: float
+    target_base_height_m: float | None = None
 
     def __post_init__(self) -> None:
         if not isfinite(self.duration_s) or self.duration_s <= 0:
@@ -41,6 +43,9 @@ class CommandSegment:
         ):
             if not isfinite(value) or value < lower or (axis != "vx_m_s" and value > -lower):
                 raise ValueError(f"Invalid {axis} command: {value}")
+        height = self.target_base_height_m
+        if height is not None and (not isfinite(height) or height <= 0):
+            raise ValueError("Target base height must be finite and positive")
 
 
 DEFAULT_EVAL_SCHEDULE: tuple[CommandSegment, ...] = (
@@ -68,6 +73,8 @@ class TrajectorySample:
     base_y_m: float
     base_z_m: float
     proj_gravity_z: float
+    cmd_base_height_m: float | None = None
+    meas_base_height_m: float | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +150,11 @@ def evaluate_policy_in_mujoco(
             f"Schedule exceeds the checkpoint's forward speed limit of "
             f"{control.forward_speed_limit_m_s:g} m/s"
         )
+    bounds = control.base_height_range_m
+    for segment in schedule:
+        target = segment.target_base_height_m
+        if target is not None and (bounds is None or not bounds[0] <= target <= bounds[1]):
+            raise ValueError("Schedule height command exceeds the checkpoint's capabilities")
     sim = Go2MuJoCoSim(scene_path=scene_path, track_obstacle_contact=obstacle_contacts is not None)
     controller = MuJoCoPolicy(sim, policy, control)
     segment_steps = [step_count(segment.duration_s, control.period_s) for segment in schedule]
@@ -151,12 +163,25 @@ def evaluate_policy_in_mujoco(
         segment_steps,
         axis=0,
     )
+    targets = [
+        segment.target_base_height_m
+        for segment, steps in zip(schedule, segment_steps, strict=True)
+        for _ in range(steps)
+    ]
     forces = None if lateral_push is None else lateral_push.forces(control.period_s, len(commands))
 
     recording = FollowVideo(video_out, sim.model, control.period_s) if video_out else nullcontext()
     with recording as video:
         result = _rollout(
-            controller, commands, stop_on_fall, foot_samples, video, forces, obstacle_clearance
+            controller,
+            commands,
+            targets,
+            stop_on_fall,
+            foot_samples,
+            video,
+            forces,
+            obstacle_clearance,
+            measure_height=bounds is not None,
         )
     if obstacle_contacts is not None and sim.first_obstacle_contact is not None:
         obstacle_contacts.append(sim.first_obstacle_contact)
@@ -166,13 +191,17 @@ def evaluate_policy_in_mujoco(
 def _rollout(
     controller: MuJoCoPolicy,
     commands: np.ndarray,
+    targets: list[float | None],
     stop_on_fall: bool,
     foot_samples: list[FootSample] | None,
     video: FollowVideo | None,
     forces: np.ndarray | None,
     obstacle_clearance: list[ObstacleClearance] | None,
+    *,
+    measure_height: bool,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     sim = controller.sim
+    height_sensor = MuJoCoHeightSensor(sim, ((0.0, 0.0),)) if measure_height else None
     telemetry = controller.telemetry
     foot_geoms = {}
     if foot_samples is not None or obstacle_clearance is not None:
@@ -199,7 +228,7 @@ def _rollout(
         if forces is not None:
             sim.set_base_lateral_force(forces[tick])
         try:
-            telemetry = controller.step(cmd)
+            telemetry = controller.step(cmd, target_base_height_m=targets[tick])
         except FloatingPointError:
             finite = False
             break
@@ -224,6 +253,10 @@ def _rollout(
                 base_y_m=float(final_pos[1]),
                 base_z_m=base_z,
                 proj_gravity_z=up,
+                cmd_base_height_m=controller.target_base_height_m if measure_height else None,
+                meas_base_height_m=float(height_sensor.measure(telemetry)[0])
+                if height_sensor is not None
+                else None,
             )
         )
 

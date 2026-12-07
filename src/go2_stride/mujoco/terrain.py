@@ -28,6 +28,7 @@ class TerrainParameters:
     obstacle_height_m: float = 0.055
     obstacle_spacing_m: float = 0.45
     obstacle_height_min_ratio: float = 0.65
+    rough_height_m: float = 0.12
 
     def __post_init__(self) -> None:
         if any(not math.isfinite(value) or value <= 0 for value in asdict(self).values()):
@@ -58,12 +59,99 @@ EXPLORATION = replace(
     obstacle_height_m=0.080,
     obstacle_height_min_ratio=1.0,
 )
+ROUGH_DEVELOPMENT = replace(
+    DEVELOPMENT,
+    stair_rise_m=0.12,
+    obstacle_height_m=0.13,
+    obstacle_count=6,
+    obstacle_spacing_m=0.35,
+)
+ROUGH_HELD_OUT = replace(
+    ROUGH_DEVELOPMENT,
+    ramp_angle_deg=9.5,
+    stair_rise_m=0.14,
+    stair_tread_m=0.27,
+    obstacle_height_m=0.15,
+    obstacle_spacing_m=0.38,
+    rough_height_m=0.13,
+)
+TRAINING_SPLITS = ("development", "exploration", "rough-development")
 TERRAIN_SETS = {
     "development": (DEVELOPMENT, 103),
     "held-out": (HELD_OUT, 1619),
     "exploration": (EXPLORATION, 2593),
+    "rough-development": (ROUGH_DEVELOPMENT, 4919),
+    "rough-held-out": (ROUGH_HELD_OUT, 7907),
 }
-KINDS = ("flat", "ramp", "stairs", "obstacles")
+STANDARD_KINDS = ("flat", "ramp", "stairs", "obstacles")
+ROUGH_KINDS = ("rough", "rubble")
+KINDS = (*STANDARD_KINDS, *ROUGH_KINDS)
+ROUGH_CELL_M = 0.05
+ROUGH_UNIT_M = 0.001
+ROUGH_LENGTH_M = 2.4
+
+
+def rough_heightfield(kind: str, params: TerrainParameters, seed: int) -> np.ndarray:
+    """Elevation samples in millimeters, indexed by course x then y."""
+    nx = round(ROUGH_LENGTH_M / ROUGH_CELL_M)
+    ny = max(4, round(params.width_m / ROUGH_CELL_M))
+    x, y = np.meshgrid(
+        np.arange(nx + 1) * ROUGH_CELL_M, np.arange(ny + 1) * ROUGH_CELL_M, indexing="ij"
+    )
+    rng = np.random.default_rng(seed)
+    if kind == "rough":
+        heading = rng.uniform(0, 2 * math.pi, size=4)
+        phase = rng.uniform(0, 2 * math.pi, size=4)
+        wavelength = np.array((0.32, 0.48, 0.72, 1.18))
+        angle = x[..., None] * np.cos(heading) + y[..., None] * np.sin(heading)
+        waves = np.cos(2 * math.pi * angle / wavelength + phase)
+        heights = 0.5 + waves @ np.array((0.12, 0.10, 0.16, 0.12))
+    elif kind == "rubble":
+        ix = (x / (5 * ROUGH_CELL_M)).astype(int)
+        iy = (y / (4 * ROUGH_CELL_M)).astype(int)
+        tiles = rng.random((ix.max() + 1, iy.max() + 1))
+        heights = tiles[ix, iy]
+    else:
+        raise ValueError(f"Unknown rough terrain {kind!r}")
+    # Both ends and both sides meet the surrounding ground plane.
+    edge = np.minimum.reduce((x, x.max() - x, y, y.max() - y))
+    heights *= np.clip(edge / 0.15, 0, 1)
+    return np.rint(heights * params.rough_height_m / ROUGH_UNIT_M).astype(np.int16)
+
+
+def _add_heightfield(
+    scene: ET.Element, world: ET.Element, kind: str, params: TerrainParameters, seed: int
+) -> None:
+    samples = rough_heightfield(kind, params, seed)
+    x_half, y_half = tuple((count - 1) * ROUGH_CELL_M / 2 for count in samples.shape)
+    z_max = max(int(samples.max()), 1) * ROUGH_UNIT_M
+    # Local x points along world +y and local y along world -x. The rotation
+    # puts MuJoCo's cell diagonal on the same world diagonal as Genesis.
+    # XML row order is the reverse of the compiled field's row order.
+    asset = ET.SubElement(scene, "asset")
+    ET.SubElement(
+        asset,
+        "hfield",
+        {
+            "name": "stride_rough_heightfield",
+            "size": f"{y_half} {x_half} {z_max} 0.05",
+            "nrow": str(samples.shape[0]),
+            "ncol": str(samples.shape[1]),
+            "elevation": " ".join(map(str, samples.ravel())),
+        },
+    )
+    ET.SubElement(
+        world,
+        "geom",
+        {
+            "name": "stride_rough_surface",
+            "type": "hfield",
+            "hfield": "stride_rough_heightfield",
+            "pos": f"{params.start_x_m + x_half} 0 0",
+            "quat": f"{math.sqrt(0.5)} 0 0 {math.sqrt(0.5)}",
+            "rgba": "0.52 0.53 0.52 1",
+        },
+    )
 
 
 @dataclass(frozen=True)
@@ -104,6 +192,8 @@ def terrain_course(
     x = params.start_x_m
     if kind == "flat":
         return [], 1.2
+    if kind in ROUGH_KINDS:
+        return [], x + ROUGH_LENGTH_M + 0.15
     if kind == "ramp":
         angle = math.radians(params.ramp_angle_deg)
         run = params.ramp_run_m
@@ -212,6 +302,8 @@ def generate_terrain(
     world = scene.getroot().find("worldbody")
     for box in boxes:
         _add_box(world, box)
+    if kind in ROUGH_KINDS:
+        _add_heightfield(scene.getroot(), world, kind, params, seed)
     regular = _regular_schedule(kind, route_goal)
     extreme = (
         CommandSegment(0.6, 0, 0, 0),
@@ -249,7 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("kind", choices=KINDS)
     parser.add_argument("output", type=Path, help="New directory for the scene and schedules")
     parser.add_argument("--split", choices=TERRAIN_SETS, default="development")
-    parser.add_argument("--seed", type=int, help="Override the split's obstacle layout seed")
+    parser.add_argument("--seed", type=int, help="Override the split's terrain seed")
     parser.add_argument("--parameters", type=Path, help="JSON overrides for the terrain dimensions")
     args = parser.parse_args(argv)
     overrides = json.loads(args.parameters.read_text()) if args.parameters else None

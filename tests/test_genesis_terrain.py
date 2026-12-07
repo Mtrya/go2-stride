@@ -8,7 +8,8 @@ import pytest
 import torch
 
 from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE, ControlConfig
-from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, generate_terrain
+from go2_stride.mujoco.terrain import STANDARD_KINDS as KINDS
+from go2_stride.mujoco.terrain import TERRAIN_SETS, generate_terrain
 
 
 def test_stair_clearance_cost_at_the_final_tread() -> None:
@@ -56,7 +57,8 @@ def test_stair_clearance_cost_at_the_final_tread() -> None:
 def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tmp_path) -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
-    from go2_stride.genesis.terrain import HEIGHT_PROBES_M, TerrainCurriculumConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+    from go2_stride.perception import HEIGHT_PROBES_M
 
     stair_exit_clearance_m = 0.45
     gs.init(backend=gs.cpu, seed=1, logging_level="error")

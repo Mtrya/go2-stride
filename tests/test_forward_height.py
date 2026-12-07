@@ -147,3 +147,66 @@ def test_genesis_and_mujoco_agree_on_forward_probes_at_the_same_rolled_pose(
                 assert values.min() < values.max()
     finally:
         gs.destroy()
+
+
+def test_rough_course_probe_rays_match_genesis(tmp_path) -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+    from go2_stride.mujoco.terrain import ROUGH_KINDS
+
+    offsets = tuple((x, y) for x in (0.22, 0.33, 0.54) for y in (-0.19, 0.0, 0.19))
+    local_position = (0.77, 0.17, 0.33)
+    quat = (math.cos(0.2), 0.0, 0.0, math.sin(0.2))
+    control = ControlConfig(base_height_range_m=(0.16, 0.30))
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            len(KINDS),
+            control,
+            VelocityTrackingConfig(command_hold_s=control.period_s),
+            TerrainCurriculumConfig(
+                course_split="rough-development",
+                ramp_angles_deg=(8.0,),
+                stair_rises_m=(0.12,),
+                obstacle_heights_m=(0.13,),
+                rough_heights_m=(0.12,),
+                obstacle_layouts_per_level=2,
+            ),
+            forward_height_probes_m=offsets,
+        )
+        qpos = env.robot.get_qpos().clone()
+        base = env.robot.get_link("base").joints[0].qs_idx_local
+        qpos[:, base] = torch.tensor((*local_position, *quat))
+        qpos[:, base[1]] += env.terrain.origin_y()
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        env.state = env._read_state()
+        actor_obs, _ = env.observations()
+        for kind in ROUGH_KINDS:
+            course = next(row for row in env.terrain.courses if row["terrain"] == kind)
+            scene = generate_terrain(
+                tmp_path / kind,
+                kind,
+                "rough-development",
+                seed=course["seed"],
+                parameter_overrides=course["parameters"],
+            )
+            sim = Go2MuJoCoSim(scene)
+            pose = sim.reset_to_standing(base_pos_m=local_position, base_quat_wxyz=quat)
+            heights = MuJoCoHeightSensor(sim, offsets).measure(pose)
+            assert np.ptp(heights) >= 0.025
+            np.testing.assert_allclose(
+                heights,
+                actor_obs[KINDS.index(kind), control.proprioceptive_size :].numpy(),
+                atol=5e-6,
+            )
+        transition = env.step(torch.zeros(len(KINDS), 12))
+        assert torch.isfinite(transition.reward).all()
+        assert not (transition.terminated | transition.truncated).any()
+        _, next_critic = env.observations()
+        torch.testing.assert_close(
+            transition.next_critic_obs[:, : control.proprioceptive_size],
+            next_critic[:, : control.proprioceptive_size],
+        )
+    finally:
+        gs.destroy()

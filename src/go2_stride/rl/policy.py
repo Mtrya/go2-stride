@@ -48,7 +48,7 @@ class PolicyConfig:
         if scale != 1.0 and len(probes) < 2:
             raise ValueError("Forward height contrast requires at least two probes")
         if probes:
-            if self.actor_obs_size != OBSERVATION_SIZE + len(probes):
+            if self.proprioceptive_size not in (OBSERVATION_SIZE, OBSERVATION_SIZE + 1):
                 raise ValueError("The actor input must have one height per forward probe")
             if any(
                 len(probe) != 2 or not all(map(isfinite, probe)) or probe[0] <= 0
@@ -80,6 +80,10 @@ class PolicyConfig:
             return
         raise ValueError("Use no history, a window of at least two frames, or a positive GRU width")
 
+    @property
+    def proprioceptive_size(self) -> int:
+        return self.actor_obs_size - len(self.forward_height_probes_m)
+
 
 def _mlp(input_size: int, hidden_sizes: tuple[int, ...], output_size: int) -> nn.Sequential:
     layers = []
@@ -91,10 +95,10 @@ def _mlp(input_size: int, hidden_sizes: tuple[int, ...], output_size: int) -> nn
 
 
 def _encode_forward_height(
-    observations: torch.Tensor, height_encoder: nn.Sequential
+    observations: torch.Tensor, proprioceptive_size: int, height_encoder: nn.Sequential
 ) -> torch.Tensor:
-    proprioception = observations[..., :OBSERVATION_SIZE]
-    height_features = height_encoder(observations[..., OBSERVATION_SIZE:])
+    proprioception = observations[..., :proprioceptive_size]
+    height_features = height_encoder(observations[..., proprioceptive_size:])
     return torch.cat((proprioception, height_features), dim=-1)
 
 
@@ -133,12 +137,17 @@ class ForwardProbeActor(nn.Module):
 
     def __init__(self, config: PolicyConfig) -> None:
         super().__init__()
+        self.proprioceptive_size = config.proprioceptive_size
         sizes = config.forward_height_encoder_sizes
         self.height_encoder = _mlp(len(config.forward_height_probes_m), sizes[:-1], sizes[-1])
-        self.network = _mlp(OBSERVATION_SIZE + sizes[-1], config.hidden_sizes, config.action_size)
+        self.network = _mlp(
+            self.proprioceptive_size + sizes[-1], config.hidden_sizes, config.action_size
+        )
 
     def forward(self, observations: torch.Tensor) -> torch.Tensor:
-        return self.network(_encode_forward_height(observations, self.height_encoder))
+        return self.network(
+            _encode_forward_height(observations, self.proprioceptive_size, self.height_encoder)
+        )
 
 
 class WindowActor(nn.Module):
@@ -166,12 +175,13 @@ class RecurrentActor(nn.Module):
     def __init__(self, config: PolicyConfig) -> None:
         super().__init__()
         self.state_shape = (config.history_size,)
+        self.proprioceptive_size = config.proprioceptive_size
         sizes = config.forward_height_encoder_sizes
         input_size = config.actor_obs_size
         self.height_encoder = None
         if sizes:
             self.height_encoder = _mlp(len(config.forward_height_probes_m), sizes[:-1], sizes[-1])
-            input_size = OBSERVATION_SIZE + sizes[-1]
+            input_size = self.proprioceptive_size + sizes[-1]
         self.cell = nn.GRUCell(input_size, config.history_size)
         self.network = _mlp(config.history_size, (96,), config.action_size)
 
@@ -179,7 +189,9 @@ class RecurrentActor(nn.Module):
         self, observation: torch.Tensor, state: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor]:
         if self.height_encoder is not None:
-            observation = _encode_forward_height(observation, self.height_encoder)
+            observation = _encode_forward_height(
+                observation, self.proprioceptive_size, self.height_encoder
+            )
         state = self.cell(observation, state)
         return self.network(state), state
 

@@ -118,8 +118,8 @@ def main(argv: list[str] | None = None) -> int:
             raise
         parser.error("Install the Genesis extra with uv sync --extra genesis.")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
-    from go2_stride.genesis.terrain import HEIGHT_PROBES_M, TerrainCurriculumConfig
-    from go2_stride.mujoco.terrain import KINDS
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+    from go2_stride.perception import HEIGHT_PROBES_M
 
     settings = {} if args.config is None else read_settings(args.config)
     unknown = settings.keys() - CONFIG_SECTIONS
@@ -170,13 +170,9 @@ def main(argv: list[str] | None = None) -> int:
     ):
         parser.error("Left-yaw supervision requires a proprioceptive MLP checkpoint")
     if sagittal_augmentation and (
-        policy_config.actor_history != "none"
-        or policy_config.actor_obs_size != OBSERVATION_SIZE
-        or left_yaw_supervision_coef
+        policy_config.actor_history != "none" or left_yaw_supervision_coef
     ):
-        parser.error(
-            "Sagittal augmentation requires a proprioceptive MLP without online supervision"
-        )
+        parser.error("Sagittal augmentation requires an MLP without online supervision")
     initial_policy = None
     if args.init_window_from_mlp and (
         args.init_policy is None or policy_config.actor_history != "window"
@@ -280,7 +276,10 @@ def main(argv: list[str] | None = None) -> int:
         reflection = None
         if sagittal_augmentation:
             reflection = Go2SagittalReflection(
-                control, policy.log_std, HEIGHT_PROBES_M if terrain is not None else ()
+                control,
+                policy.log_std,
+                HEIGHT_PROBES_M if terrain is not None else (),
+                actor_probes=policy_config.forward_height_probes_m,
             )
         learner = PPO(policy.train(), ppo_config, replays, reflection=reflection)
         left_yaw_supervision = None
@@ -320,7 +319,7 @@ def main(argv: list[str] | None = None) -> int:
             config["actor_reference"] = reference_manifest
         if env.terrain is not None:
             config["terrain"] = asdict(terrain) | {
-                "kind_order": KINDS,
+                "kind_order": env.terrain.kinds,
                 "critic_probe_offsets_xy_m": HEIGHT_PROBES_M,
                 "courses": env.terrain.courses,
             }

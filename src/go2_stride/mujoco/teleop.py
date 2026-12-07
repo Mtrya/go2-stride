@@ -12,7 +12,7 @@ import glfw
 import mujoco
 import numpy as np
 
-from go2_stride.interface import COMMAND_LIMITS, ControlConfig
+from go2_stride.interface import COMMAND_LIMITS, STANDING_HEIGHT_TARGET_M, ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z
 from go2_stride.mujoco.policy import load_mujoco_policy
 from go2_stride.mujoco.sim import Go2MuJoCoSim
@@ -120,6 +120,7 @@ def _drive(
     trace: TextIO | None,
     scene_index: int,
     more_scenes: bool,
+    crouch_height_m: float | None = None,
 ) -> bool:
     """Run one scene; return true when the operator asks to switch terrain."""
     glfw.set_key_callback(window, gear.select)
@@ -142,10 +143,12 @@ def _drive(
             switch = _switch_pressed(window, pad)
             stop = glfw.get_key(window, glfw.KEY_SPACE) == glfw.PRESS
             command, keyboard_active = _keyboard_command(window, gear.speed_m_s)
+            crouch = glfw.get_key(window, glfw.KEY_C) == glfw.PRESS
             down = up = False
             if pad is not None:
                 down = pad.buttons[glfw.GAMEPAD_BUTTON_LEFT_BUMPER] == glfw.PRESS
                 up = pad.buttons[glfw.GAMEPAD_BUTTON_RIGHT_BUMPER] == glfw.PRESS
+                crouch |= pad.buttons[glfw.GAMEPAD_BUTTON_B] == glfw.PRESS
                 stop |= pad.buttons[glfw.GAMEPAD_BUTTON_A] == glfw.PRESS
                 reset |= pad.buttons[glfw.GAMEPAD_BUTTON_X] == glfw.PRESS
                 if not keyboard_active:
@@ -168,6 +171,7 @@ def _drive(
             previous_reset, previous_switch = reset, switch
             if stop or reset:
                 command.fill(0)
+            height_m = crouch_height_m if crouch and not reset else None
             now = monotonic()
             if now < next_tick:
                 sleep(next_tick - now)
@@ -175,7 +179,7 @@ def _drive(
             # Catch up after a slow redraw while limiting a burst after window stalls.
             next_tick = max(next_tick, now - 0.25)
             while next_tick <= now:
-                telemetry = controller.step(command)
+                telemetry = controller.step(command, target_base_height_m=height_m)
                 measured = body_velocity(telemetry)
                 fell = (
                     fell
@@ -191,6 +195,7 @@ def _drive(
                                 "reset": reset_count,
                                 "sim_time_s": telemetry.sim_time_s,
                                 "command": controller.command.tolist(),
+                                "target_base_height_m": height_m,
                                 "measured": measured.tolist(),
                                 "base_pos_m": telemetry.base_pos_m.tolist(),
                                 "fell": fell,
@@ -239,6 +244,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     policy, control = load_mujoco_policy(args.checkpoint)
+    heights = control.base_height_range_m
+    if heights is not None:
+        print(
+            f"Hold C or gamepad B to crouch to {heights[0]:g} m. "
+            f"Release to stand at {STANDING_HEIGHT_TARGET_M:g} m."
+        )
     gear = ForwardGear.for_control(control)
     speeds = ", ".join(f"{i}: {speed:g} m/s" for i, speed in enumerate(gear.speeds, 1))
     print(f"Forward gears ({speeds}). Starts in gear {gear.index + 1}.")
@@ -276,6 +287,7 @@ def main(argv: list[str] | None = None) -> int:
                     trace,
                     index,
                     len(paths) > 1,
+                    heights[0] if heights is not None else None,
                 ):
                     break
                 index = (index + 1) % len(paths)

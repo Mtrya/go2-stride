@@ -60,6 +60,7 @@ class VelocityTrackingConfig:
     diagonal_contact: float = 0.1
     flat_forward_diagonal_bonus: float = 0.0
     flat_forward_front_hind_penalty: float = 0.0
+    flat_forward_gait_max_m_s: float | None = None
     fall: float = 2.0
     friction_ratio: tuple[float, float] = (0.75, 1.25)
     foot_slip: float = 0.0
@@ -85,6 +86,9 @@ class VelocityTrackingConfig:
         for value in (self.flat_forward_diagonal_bonus, self.flat_forward_front_hind_penalty):
             if not isfinite(value) or value < 0:
                 raise ValueError("Forward contact pattern weights must be finite and nonnegative")
+        gait_max = self.flat_forward_gait_max_m_s
+        if gait_max is not None and (not isfinite(gait_max) or gait_max < 0.3):
+            raise ValueError("The flat forward gait maximum must be finite and at least 0.3 m/s")
         if not isfinite(self.stand_still) or self.stand_still < 0:
             raise ValueError("Stand-still weight must be finite and nonnegative")
         if not 0 <= self.terrain_command_mix <= 1:
@@ -610,6 +614,8 @@ class Go2VelocityTracking:
         value = config.diagonal_contact * (diagonal & straight)
         if config.flat_forward_diagonal_bonus or config.flat_forward_front_hind_penalty:
             straight_forward = straight & (vx > 0) & (vy == 0) & (yaw == 0)
+            if config.flat_forward_gait_max_m_s is not None:
+                straight_forward = straight_forward & (vx <= config.flat_forward_gait_max_m_s)
             front_hind = (fl == fr) & (rl == rr) & (fl != rl)
             value = value + config.flat_forward_diagonal_bonus * (straight_forward & diagonal)
             value = value - config.flat_forward_front_hind_penalty * (straight_forward & front_hind)

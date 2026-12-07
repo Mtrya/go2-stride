@@ -9,7 +9,12 @@ import torch
 
 from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE, ControlConfig
 from go2_stride.mujoco.terrain import STANDARD_KINDS as KINDS
-from go2_stride.mujoco.terrain import TERRAIN_SETS, generate_terrain
+from go2_stride.mujoco.terrain import (
+    TERRAIN_SETS,
+    TerrainParameters,
+    generate_terrain,
+    terrain_course,
+)
 
 
 def test_stair_clearance_cost_at_the_final_tread() -> None:
@@ -50,6 +55,60 @@ def test_stair_clearance_cost_at_the_final_tread() -> None:
         env.robot.set_qpos(qpos, zero_velocity=True)
         assert env._hind_clearance_cost(previous, support).item() == 0
         assert env.observations()[0].shape == (len(KINDS), OBSERVATION_SIZE)
+    finally:
+        gs.destroy()
+
+
+def test_obstacle_clearance_cost_detects_a_low_swing_before_the_first_block() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            len(KINDS),
+            ControlConfig(),
+            VelocityTrackingConfig(obstacle_swing_clearance=5),
+            TerrainCurriculumConfig(),
+        )
+        obstacle = KINDS.index("obstacles")
+        env.terrain.level[obstacle] = 2
+        env._reset(torch.ones(len(KINDS), dtype=torch.bool))
+        course = next(
+            course
+            for course in env.terrain.courses
+            if course["terrain"] == "obstacles" and course["level"] == 2
+        )
+        boxes, _ = terrain_course(
+            "obstacles", TerrainParameters(**course["parameters"]), course["seed"]
+        )
+        block = boxes[0]
+        face_x = block.center_m[0] - block.half_size_m[0]
+        top_z = block.center_m[2] + block.half_size_m[2]
+        centers = env._obstacle_foot_centers()
+        target = centers.new_tensor([face_x - 0.09, block.center_m[1], top_z])
+        target[1] += env.terrain.origin_y()[obstacle]
+        qpos = env.robot.get_qpos().clone()
+        base_translation = env.robot.get_link("base").joints[0].qs_idx_local[:3]
+        qpos[obstacle, base_translation] += target - centers[0, 0]
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        centers = env._obstacle_foot_centers()
+        previous = centers.clone()
+        previous[..., 0] -= 0.01
+        support = torch.tensor([[False, True, True, True]])
+        expected = 0.5 * (env._foot_radii_m[0] + 0.01)
+        torch.testing.assert_close(env._obstacle_clearance_cost(previous, support)[0], expected)
+        assert env._obstacle_clearance_cost(previous, torch.ones_like(support)).item() == 0
+        assert env._obstacle_clearance_cost(centers, support).item() == 0
+        env.commands[obstacle, 0] = -0.5
+        assert env._obstacle_clearance_cost(previous, support).item() == 0
+        env.commands[obstacle, 0] = 0.5
+        qpos[obstacle, base_translation[2]] += 0.05
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        assert env._obstacle_clearance_cost(previous, support).item() == 0
+        transition = env.step(torch.zeros(len(KINDS), ACTION_SIZE))
+        assert torch.isfinite(transition.reward).all()
     finally:
         gs.destroy()
 
@@ -427,7 +486,8 @@ def test_obstacle_layouts_match_seeded_collision_geometry_and_balance_speeds(tmp
         assert origins[2] == origins[3]
         assert origins[0] != origins[2]
         courses = [
-            course for course in terrain.courses
+            course
+            for course in terrain.courses
             if course["terrain"] == "obstacles" and course["level"] == 0
         ]
         assert len(courses) == 2

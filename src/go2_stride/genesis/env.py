@@ -187,6 +187,7 @@ class State:
 
 class Go2VelocityTracking:
     _climb_posture_scales: torch.Tensor | None = None
+    _probe_dropout_start: torch.Tensor | None = None
 
     def __init__(
         self,
@@ -333,7 +334,6 @@ class Go2VelocityTracking:
             )
             self._pure_yaw_velocity_sums = torch.zeros(2, 2, device=self.device)
         self.episode_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
-        self._probe_dropout_start = None
         if config.forward_probe_dropout_probability:
             if self._forward_probes is None:
                 raise ValueError("Forward-probe dropout requires forward height probes")

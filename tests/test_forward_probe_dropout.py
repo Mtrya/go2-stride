@@ -38,7 +38,7 @@ def test_probe_dropout_keeps_proprioception_and_critic_inputs() -> None:
         critic_heights=lambda *_: torch.zeros(2, 12),
     )
     env.episode_steps = torch.tensor([10, 16])
-    env._probe_dropout_start = None
+    assert not env.forward_probe_dropout_mask().any()
     reference, critic = env.observations()
 
     env._probe_dropout_start = torch.tensor([10, 10])

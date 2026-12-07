@@ -3,7 +3,7 @@
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass
-from math import hypot
+from math import hypot, sqrt
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,8 @@ def summarize_top_contacts(samples: list[TopContact], period_s: float) -> dict:
     bouts = []
     previous = {}
     counts = Counter()
+    motion_intervals = 0
+    integrated_speed_sq = 0.0
     for sample in samples:
         pair = (sample.foot, sample.obstacle)
         old, bout = previous.get(pair, (None, None))
@@ -55,17 +57,26 @@ def summarize_top_contacts(samples: list[TopContact], period_s: float) -> dict:
                 "start_s": sample.tick * period_s,
                 "duration_s": 0.0,
                 "foot_center_travel_m": 0.0,
+                "foot_center_integrated_speed_sq_m2_s": 0.0,
             }
             bouts.append(bout)
         else:
-            bout["foot_center_travel_m"] += hypot(
-                sample.foot_x_m - old.foot_x_m, sample.foot_y_m - old.foot_y_m
-            )
+            travel_m = hypot(sample.foot_x_m - old.foot_x_m, sample.foot_y_m - old.foot_y_m)
+            speed_sq_integral = travel_m**2 / period_s
+            bout["foot_center_travel_m"] += travel_m
+            bout["foot_center_integrated_speed_sq_m2_s"] += speed_sq_integral
+            integrated_speed_sq += speed_sq_integral
+            motion_intervals += 1
         bout["duration_s"] = (sample.tick - bout["tick"] + 1) * period_s
         previous[pair] = sample, bout
     return {
         "top_contact_bouts": len(bouts),
         "total_foot_contact_s": sum(bout["duration_s"] for bout in bouts),
         "repeat_bouts_same_foot_and_obstacle": sum(count - 1 for count in counts.values()),
+        "foot_center_motion_intervals": motion_intervals,
+        "foot_center_integrated_speed_sq_m2_s": integrated_speed_sq,
+        "foot_center_rms_speed_m_s": (
+            sqrt(integrated_speed_sq / (motion_intervals * period_s)) if motion_intervals else None
+        ),
         "bouts": bouts,
     }

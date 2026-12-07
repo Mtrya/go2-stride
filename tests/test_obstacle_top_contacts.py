@@ -45,3 +45,8 @@ def test_top_contact_bouts_track_foot_obstacle_and_gaps():
     assert report["bouts"][0]["duration_s"] == pytest.approx(0.04)
     assert report["bouts"][0]["foot_center_travel_m"] == pytest.approx(0.05)
     assert report["bouts"][-1]["foot_center_travel_m"] == 0
+    assert report["foot_center_motion_intervals"] == 1
+    assert report["foot_center_integrated_speed_sq_m2_s"] == pytest.approx(0.125)
+    assert report["foot_center_rms_speed_m_s"] == pytest.approx(2.5)
+    assert report["bouts"][0]["foot_center_integrated_speed_sq_m2_s"] == pytest.approx(0.125)
+    assert summarize_top_contacts(samples[:2], 0.02)["foot_center_rms_speed_m_s"] is None

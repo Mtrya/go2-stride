@@ -20,7 +20,7 @@ from go2_stride.genesis.continuation import (
 )
 from go2_stride.genesis.left_yaw_reference import left_yaw_references
 from go2_stride.genesis.left_yaw_supervision import LeftYawSupervision
-from go2_stride.interface import OBSERVATION_SIZE
+from go2_stride.interface import OBSERVATION_SIZE, STANDING_HEIGHT_TARGET_M
 from go2_stride.rl.policy import (
     ActorCritic,
     forward_grid_config,
@@ -49,6 +49,24 @@ def _command_step_counts(commands: torch.Tensor) -> dict[str, int]:
     ).tolist()
     labels = ("stop", "forward", "left", "turn_left", "backward", "right", "turn_right", "combined")
     return dict(zip(labels, counts, strict=True))
+
+
+def _flat_height_step_counts(
+    commands: torch.Tensor, heights_m: torch.Tensor, flat: torch.Tensor
+) -> dict[str, dict[str, int]]:
+    straight = (commands[..., 1:] == 0).all(dim=-1)
+    forward = commands[..., 0]
+    stopped = flat & straight & (forward == 0)
+    slow_forward = flat & straight & (forward > 0) & (forward <= 0.50)
+    groups = torch.stack((stopped, slow_forward))
+    # Keep the bands disjoint and count transitions before augmentation.
+    low = heights_m <= 0.20
+    standing = (heights_m - STANDING_HEIGHT_TARGET_M).abs() <= 0.005
+    counts = torch.stack((groups, groups & low, groups & standing)).sum(dim=(-2, -1)).T
+    return {
+        name: dict(zip(("total", "low", "standing"), values, strict=True))
+        for name, values in zip(("stop", "slow_forward"), counts.tolist(), strict=True)
+    }
 
 
 @dataclass(frozen=True)
@@ -315,13 +333,14 @@ def main(argv: list[str] | None = None) -> int:
             )
         learner = PPO(policy.train(), ppo_config, replays, reflection=reflection)
         left_yaw_supervision = None
-        if left_yaw_supervision_coef:
-            left_yaw_supervision = LeftYawSupervision(policy, control, left_yaw_supervision_coef)
+        if left_yaw_supervision_coef or control.base_height_range_m is not None:
             flat = (
                 torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
                 if env.terrain is None
                 else ~env.terrain.crossing
             )
+        if left_yaw_supervision_coef:
+            left_yaw_supervision = LeftYawSupervision(policy, control, left_yaw_supervision_coef)
         rollout = RolloutBuffer(training.rollout_steps, env.num_envs, policy_config, env.device)
         sampled_commands = env.commands.new_empty((training.rollout_steps, *env.commands.shape))
 
@@ -405,6 +424,10 @@ def main(argv: list[str] | None = None) -> int:
                     vx_magnitudes = sampled_commands[..., 0].abs()
                     minimum = vx_magnitudes.masked_fill(vx_magnitudes == 0, torch.inf).amin().item()
                     metrics["min_sampled_abs_vx_m_s"] = minimum if isfinite(minimum) else None
+                if control.base_height_range_m is not None:
+                    metrics["flat_height_command_steps"] = _flat_height_step_counts(
+                        sampled_commands, rollout.actor_obs[..., OBSERVATION_SIZE], flat
+                    )
                 if env.terrain is not None:
                     metrics["terrain"] = env.terrain.metrics(sampled_commands)
                 if environment.pure_yaw_stance_min_rad_s is not None:

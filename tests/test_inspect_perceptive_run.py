@@ -1,0 +1,93 @@
+"""Regression checks for the #409 training artifact verifier."""
+
+import importlib.util
+import json
+from dataclasses import asdict
+from hashlib import file_digest
+from pathlib import Path
+
+import pytest
+
+from go2_stride.rl.policy import ActorCritic, save_policy
+
+SCRIPT = Path(__file__).resolve().parents[1] / "tools/inspect_perceptive_run.py"
+SPEC = importlib.util.spec_from_file_location("inspect_perceptive_run", SCRIPT)
+inspect = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(inspect)
+
+
+def test_inspector_distinguishes_maneuver_exposure_and_course_progress(tmp_path):
+    recipe = inspect.read_settings(inspect.RECIPE)
+    settings = inspect.build_model_settings(
+        recipe, terrain_probe_count=len(inspect.HEIGHT_PROBES_M)
+    )
+    config = recipe | {
+        "terrain": recipe["terrain"] | {"kind_order": inspect.TERRAIN_ORDER},
+        "policy": asdict(settings.policy_config),
+        "control": asdict(settings.control),
+        "device": "fixture",
+        "genesis_version": "fixture",
+        "torch_version": "fixture",
+    }
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    checkpoint = tmp_path / "policy-0100.pt"
+    save_policy(checkpoint, ActorCritic(settings.policy_config), settings.control)
+    with checkpoint.open("rb") as stream:
+        expected_hash = file_digest(stream, "sha256").hexdigest()
+
+    log = tmp_path / "training.jsonl"
+    rows = []
+    for update in range(1, 101):
+        crossed = int(update >= 60)
+        phases = {kind: dict.fromkeys(inspect.PHASES, 0) for kind in inspect.TERRAIN_ORDER}
+        phases["ramp"]["stop"] = 4 if 40 <= update < 45 else 0
+        phases["ramp"]["first_turn"] = 3 if 42 <= update < 45 else 0
+        rows.append(
+            {
+                "iteration": update,
+                "transitions": update * 3072,
+                "height_scan_noise": {
+                    "scale": min((update - 1) / 50, 1),
+                    "active_modes": [86, 34, 8],
+                },
+                "terrain": {
+                    "level_counts": [[65, 0, 0], [13 - crossed, crossed, 0]]
+                    + [[13, 0, 0]] * 3
+                    + [[11, 0, 0]],
+                    "crossings": [[0, 0, 0], [crossed, 0, 0]] + [[0, 0, 0]] * 4,
+                    "failures": [[0, 0, 0], [update // 10, 0, 0]] + [[0, 0, 0]] * 4,
+                    "maneuver_command_steps": phases,
+                },
+            }
+        )
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    result = inspect.inspect_run(tmp_path, 100, expected_hash.upper())
+    assert result["checkpoint_sha256"] == expected_hash
+    assert result["verified_transitions"] == 307_200
+    assert result["first_maneuver_update"]["ramp"] == {
+        "stop": 40,
+        "first_turn": 42,
+        "second_turn": None,
+        "resumed": None,
+    }
+    assert result["maneuver_command_steps"]["ramp"] == {
+        "stop": 20,
+        "first_turn": 9,
+        "second_turn": 0,
+        "resumed": 0,
+    }
+    assert result["terrain_curriculum"]["ramp"] == {
+        "first_crossing_update": 60,
+        "first_above_entry_update": 60,
+        "level_counts": [12, 1, 0],
+        "crossings": [1, 0, 0],
+        "failures": [10, 0, 0],
+    }
+    assert result["terrain_curriculum"]["rubble"]["first_crossing_update"] is None
+    with pytest.raises(ValueError, match="SHA-256 differs"):
+        inspect.inspect_run(tmp_path, 100, "0" * 64)
+
+    rows[60]["terrain"]["crossings"][1][0] = 0
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    with pytest.raises(ValueError, match="Cumulative ramp events decreased at update 61"):
+        inspect.inspect_run(tmp_path, 100)

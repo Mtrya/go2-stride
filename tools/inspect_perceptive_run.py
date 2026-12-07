@@ -15,10 +15,22 @@ from go2_stride.rl.policy import load_policy
 
 RECIPE = Path(__file__).resolve().parents[1] / "configs/rough-terrain-perceptive-development.toml"
 PHASES = tuple(phase.name.lower() for phase in ManeuverPhase if phase != ManeuverPhase.INACTIVE)
+TERRAIN_ORDER = ("flat", "ramp", "stairs", "obstacles", "rough", "rubble")
 MANEUVER_TERRAINS = ("ramp", "rough", "rubble")
 
 
-def inspect_run(directory: Path, update: int) -> dict:
+def terrain_matrix(metrics: dict, key: str, levels: int, update: int) -> dict:
+    matrix = metrics[key]
+    if (
+        len(matrix) != len(TERRAIN_ORDER)
+        or any(len(row) != levels for row in matrix)
+        or any(type(n) is not int or n < 0 for row in matrix for n in row)
+    ):
+        raise ValueError(f"Invalid terrain {key} matrix at update {update}")
+    return dict(zip(TERRAIN_ORDER, matrix, strict=True))
+
+
+def inspect_run(directory: Path, update: int, expected_sha256: str | None = None) -> dict:
     recipe = read_settings(RECIPE)
     config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
     training = recipe["training"]
@@ -31,9 +43,18 @@ def inspect_run(directory: Path, update: int) -> dict:
     if not 0 < update <= training["iterations"] or update % training["checkpoint_every"]:
         raise ValueError("Choose a saved update from the frozen #409 recipe")
 
-    steps = training["num_envs"] * training["rollout_steps"]
+    num_envs = training["num_envs"]
+    steps = num_envs * training["rollout_steps"]
     ramp_updates = recipe["environment"]["height_scan_noise"]["ramp_updates"]
-    totals = {kind: Counter(dict.fromkeys(PHASES, 0)) for kind in config["terrain"]["kind_order"]}
+    if tuple(config["terrain"]["kind_order"]) != TERRAIN_ORDER:
+        raise ValueError("Unexpected terrain kind order in the run settings")
+    levels = len(recipe["terrain"]["ramp_angles_deg"])
+    totals = {kind: Counter(dict.fromkeys(PHASES, 0)) for kind in TERRAIN_ORDER}
+    first_maneuver = {kind: dict.fromkeys(PHASES) for kind in MANEUVER_TERRAINS}
+    first_crossing = dict.fromkeys(TERRAIN_ORDER)
+    first_above_entry = dict.fromkeys(TERRAIN_ORDER)
+    previous_crossings = {kind: [0] * levels for kind in TERRAIN_ORDER}
+    failure_counts = {kind: [0] * levels for kind in TERRAIN_ORDER}
     noise_modes_seen = [False, False, False]
     with (directory / "training.jsonl").open(encoding="utf-8") as stream:
         for i in range(1, update + 1):
@@ -55,7 +76,25 @@ def inspect_run(directory: Path, update: int) -> dict:
                 raise ValueError(f"Incorrect height noise mode counts at update {i}")
             if noise["scale"] > 0:
                 noise_modes_seen = [seen or n > 0 for seen, n in zip(noise_modes_seen, modes)]
-            coverage = row["terrain"]["maneuver_command_steps"]
+            terrain = row["terrain"]
+            level_counts = terrain_matrix(terrain, "level_counts", levels, i)
+            crossings = terrain_matrix(terrain, "crossings", levels, i)
+            failures = terrain_matrix(terrain, "failures", levels, i)
+            if sum(map(sum, level_counts.values())) != num_envs:
+                raise ValueError(f"Terrain level counts do not cover {num_envs} envs at update {i}")
+            for kind, counts in level_counts.items():
+                if any(counts[1:]) and first_above_entry[kind] is None:
+                    first_above_entry[kind] = i
+                if any(crossings[kind]) and first_crossing[kind] is None:
+                    first_crossing[kind] = i
+                for prior, current in (
+                    (previous_crossings[kind], crossings[kind]),
+                    (failure_counts[kind], failures[kind]),
+                ):
+                    if any(b < a for a, b in zip(prior, current, strict=True)):
+                        raise ValueError(f"Cumulative {kind} events decreased at update {i}")
+            previous_crossings, failure_counts = crossings, failures
+            coverage = terrain["maneuver_command_steps"]
             if coverage.keys() != totals.keys():
                 raise ValueError(f"Unexpected maneuver terrains at update {i}")
             for kind, counts in coverage.items():
@@ -65,10 +104,18 @@ def inspect_run(directory: Path, update: int) -> dict:
                 ):
                     raise ValueError(f"Incorrect {kind} maneuver counts at update {i}")
                 totals[kind].update(counts)
+            for kind, phases in first_maneuver.items():
+                for phase, first in phases.items():
+                    if first is None and coverage[kind][phase]:
+                        phases[phase] = i
             if sum(n for counts in coverage.values() for n in counts.values()) > steps:
                 raise ValueError(f"Maneuver counts exceed the rollout at update {i}")
 
     checkpoint = directory / f"policy-{update:04d}.pt"
+    with checkpoint.open("rb") as stream:
+        digest = file_digest(stream, "sha256").hexdigest()
+    if expected_sha256 is not None and digest != expected_sha256.lower():
+        raise ValueError(f"{checkpoint.name} SHA-256 differs from the expected hash")
     expected = build_model_settings(recipe, terrain_probe_count=len(HEIGHT_PROBES_M))
     policy, control = load_policy(checkpoint)
     for name, actual, target in (
@@ -78,8 +125,6 @@ def inspect_run(directory: Path, update: int) -> dict:
         expected_json = json.loads(json.dumps(asdict(target)))
         if actual != target or config[name] != expected_json:
             raise ValueError(f"Checkpoint or run {name} settings differ from the recipe")
-    with checkpoint.open("rb") as stream:
-        digest = file_digest(stream, "sha256").hexdigest()
     return {
         "device": config["device"],
         "genesis_version": config["genesis_version"],
@@ -90,6 +135,17 @@ def inspect_run(directory: Path, update: int) -> dict:
         "verified_transitions": update * steps,
         "noise_modes_seen_after_ramp_start": noise_modes_seen,
         "maneuver_command_steps": {kind: totals[kind] for kind in MANEUVER_TERRAINS},
+        "first_maneuver_update": first_maneuver,
+        "terrain_curriculum": {
+            kind: {
+                "first_crossing_update": first_crossing[kind],
+                "first_above_entry_update": first_above_entry[kind],
+                "level_counts": level_counts[kind],
+                "crossings": crossings[kind],
+                "failures": failures[kind],
+            }
+            for kind in TERRAIN_ORDER
+        },
     }
 
 
@@ -97,9 +153,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
     parser.add_argument("update", type=int, help="Checkpoint update to verify")
+    parser.add_argument("--expected-sha256", help="Compare with the producer's checkpoint hash")
     args = parser.parse_args()
     try:
-        result = inspect_run(args.run, args.update)
+        result = inspect_run(args.run, args.update, args.expected_sha256)
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2, allow_nan=False))

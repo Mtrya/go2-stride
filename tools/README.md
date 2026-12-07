@@ -33,13 +33,16 @@ For the frozen [#409 development run](https://github.com/Mtrya/go2-stride/issues
 `config.json`, the log prefix through the selected update, and its saved policy together:
 
 ```sh
-uv run --locked python tools/inspect_perceptive_run.py "$RUN_DIR" 100
+uv run --locked python tools/inspect_perceptive_run.py "$RUN_DIR" 100 --expected-sha256 "$HASH"
 ```
 
-The output gives the checkpoint hash, transition count, observed noise modes, and command-step
-counts by terrain. It can run on a separate CPU machine. A zero count means the log shows no
-exposure to that condition through the selected update. Use the development evaluation to
-measure policy behavior.
+Set the optional hash to the producer's published SHA-256. The CPU verifier reports transition
+counts, observed noise modes, maneuver command steps and the first update with each maneuver
+phase. For each terrain it also reports the first crossing and first reported occupancy above the
+entry level, plus the level occupancy and cumulative crossing and failure counts at the selected
+update. A null means the event has no supporting log entry through that update. Maneuver steps
+can begin before a crossing completes, so use the development evaluation to measure policy
+behavior.
 
 ## Compare foot motion before obstacle contact
 

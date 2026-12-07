@@ -332,8 +332,11 @@ def main(argv: list[str] | None = None) -> int:
                 rollout.initial_actor_state = actor_state
                 errors = torch.zeros(3, device=env.device)
                 falls = torch.zeros((), device=env.device, dtype=torch.long)
+                masked_frames = torch.zeros_like(falls)
                 for step in range(training.rollout_steps):
                     with torch.no_grad():
+                        if environment.forward_probe_dropout_probability:
+                            masked_frames += env.forward_probe_dropout_mask().sum()
                         actor_obs, critic_obs = env.observations()
                         sampled_commands[step].copy_(env.commands)
                         sample = learner.sample(actor_obs, critic_obs, actor_state)
@@ -382,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
                     metrics["mean_raw_action_std"] = rollout.stds[0, 0].mean().item()
                 if environment.turn_entry_flat_envs:
                     metrics["turn_entry"] = env.turn_entry.metrics()
+                if environment.forward_probe_dropout_probability:
+                    metrics["masked_forward_probe_frames"] = masked_frames.item()
                 line = json.dumps(metrics, allow_nan=False)
                 log.write(line + "\n")
                 if iteration == 1 or iteration % 10 == 0 or iteration == training.iterations:

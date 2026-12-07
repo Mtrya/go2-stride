@@ -69,8 +69,11 @@ class VelocityTrackingConfig:
     penalize_pure_yaw_stance: bool = False
     turn_entry_flat_envs: int = 0
     turn_entry_order: str = "stop-last"
+    forward_probe_dropout_probability: float = 0.0
 
     def __post_init__(self) -> None:
+        if not 0 <= self.forward_probe_dropout_probability <= 1:
+            raise ValueError("Forward-probe dropout probability must be in [0, 1]")
         if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
             raise ValueError("Linear tracking squared-error scale must be finite and positive")
         if not isfinite(self.flat_sprint_tracking) or self.flat_sprint_tracking < 0:
@@ -303,6 +306,22 @@ class Go2VelocityTracking:
             )
             self._pure_yaw_velocity_sums = torch.zeros(2, 2, device=self.device)
         self.episode_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
+        self._probe_dropout_start = None
+        if config.forward_probe_dropout_probability:
+            if self._forward_probes is None:
+                raise ValueError("Forward-probe dropout requires forward height probes")
+            self._probe_dropout_generator = torch.Generator(device=self.device).manual_seed(
+                terrain_seed
+            )
+            self._probe_dropout_start = torch.full_like(self.episode_steps, self.max_episode_steps)
+            self._probe_dropout_end = self._probe_dropout_start.clone()
+            self._probe_dropout_starts = torch.tensor(
+                [round(t / control.period_s) for t in (0.8, 1.1, 1.4, 1.7, 2.0, 2.2)],
+                device=self.device,
+            )
+            self._probe_dropout_durations = torch.tensor(
+                [max(1, round(t / control.period_s)) for t in (0.12, 0.30)], device=self.device
+            )
         if config.stand_still:
             self._zero_motion_steps = torch.zeros_like(self.episode_steps)
             self._stand_delay_steps = max(1, round(0.24 / control.period_s))
@@ -448,6 +467,20 @@ class Go2VelocityTracking:
         if self.config.foot_slip:
             self._previous_foot_support.masked_fill_(done[:, None], False)
         self.episode_steps.masked_fill_(done, 0)
+        if self._probe_dropout_start is not None:
+            # Keep the dropout draws independent from command sampling and PPO sampling.
+            random = torch.rand(
+                (3, self.num_envs), device=self.device, generator=self._probe_dropout_generator
+            )
+            starts = self._probe_dropout_starts[
+                (random[0] * len(self._probe_dropout_starts)).long()
+            ]
+            ends = starts + self._probe_dropout_durations[(random[1] >= 0.5).long()]
+            active = random[2] < self.config.forward_probe_dropout_probability
+            self._probe_dropout_start.copy_(torch.where(done, starts, self._probe_dropout_start))
+            self._probe_dropout_end.copy_(
+                torch.where(done, torch.where(active, ends, 0), self._probe_dropout_end)
+            )
         if self.config.stand_still:
             self._zero_motion_steps.masked_fill_(done, 0)
 
@@ -502,6 +535,13 @@ class Go2VelocityTracking:
             return self.config.base_height_target_m
         return self._height_commands_m
 
+    def forward_probe_dropout_mask(self) -> torch.Tensor:
+        if self._probe_dropout_start is None:
+            return torch.zeros_like(self.episode_steps, dtype=torch.bool)
+        return (self.episode_steps >= self._probe_dropout_start) & (
+            self.episode_steps < self._probe_dropout_end
+        )
+
     def observations(self) -> tuple[torch.Tensor, torch.Tensor]:
         state = self.state
         actor_obs = observation_torch(
@@ -530,6 +570,14 @@ class Go2VelocityTracking:
         critic_inputs = (actor_obs, state.base_velocity * self.control.observation_scales.lin_vel)
         if self.terrain is not None:
             critic_inputs += (self.terrain.critic_heights(state.base_pos, state.base_quat),)
+        if self._probe_dropout_start is not None:
+            # Match the published flat-ground substitute and preserve privileged critic inputs.
+            height = torch.where(
+                self.forward_probe_dropout_mask()[:, None], state.base_pos[:, 2:3], height
+            )
+            actor_obs = torch.cat(
+                (actor_obs[:, : self.control.proprioceptive_size], height), dim=-1
+            )
         return actor_obs, torch.cat(critic_inputs, dim=-1)
 
     def _hind_foot_centers(self) -> torch.Tensor:

@@ -70,7 +70,7 @@ def test_window_initialized_from_mlp_preserves_actions_and_can_learn_history(tmp
     torch.testing.assert_close(loaded.actor_step(observation, state)[0], mean)
 
 
-@pytest.mark.parametrize(("history", "size"), [("window", 8), ("gru", 56)])
+@pytest.mark.parametrize(("history", "size"), [("window", 8), ("gru", 56), ("ssm", 96)])
 def test_sequence_matches_streaming_with_episode_resets_and_live_checkpoint(
     tmp_path, history, size
 ) -> None:

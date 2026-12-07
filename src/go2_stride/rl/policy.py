@@ -61,7 +61,7 @@ class PolicyConfig:
         encoder_sizes = tuple(self.forward_height_encoder_sizes)
         if any(type(width) is not int or width < 1 for width in encoder_sizes):
             raise ValueError("Forward height encoder layer widths must be positive integers")
-        if encoder_sizes and (not probes or self.actor_history == "window"):
+        if encoder_sizes and (not probes or self.actor_history not in ("none", "gru")):
             raise ValueError("The forward height encoder requires probes and an MLP or GRU actor")
         object.__setattr__(self, "forward_height_encoder_sizes", encoder_sizes)
         window_hidden_sizes = tuple(self.window_hidden_sizes)
@@ -76,9 +76,11 @@ class PolicyConfig:
             return
         if self.actor_history == "window" and self.history_size > 1:
             return
-        if self.actor_history == "gru" and self.history_size > 0:
+        if self.actor_history in ("gru", "ssm") and self.history_size > 0:
             return
-        raise ValueError("Use no history, a window of at least two frames, or a positive GRU width")
+        raise ValueError(
+            "Use no history, a window of at least two frames, or a positive GRU/SSM width"
+        )
 
     @property
     def proprioceptive_size(self) -> int:
@@ -196,6 +198,30 @@ class RecurrentActor(nn.Module):
         return self.network(state), state
 
 
+class DiagonalStateActor(nn.Module):
+    """Keep a fixed-size state with input-dependent discretization at each tick."""
+
+    def __init__(self, config: PolicyConfig) -> None:
+        super().__init__()
+        width = config.history_size
+        self.state_shape = (width,)
+        self.input = nn.Linear(config.actor_obs_size, 3 * width)
+        self.log_rates = nn.Parameter(torch.linspace(log(0.015), log(0.45), width))
+        self.network = _mlp(2 * width, (192,), config.action_size)
+
+    def forward(
+        self, observation: torch.Tensor, state: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        proposal, step_size, gate = self.input(observation).chunk(3, dim=-1)
+        proposal = proposal.tanh()
+        # Integrate a stable diagonal system toward the input-conditioned
+        # equilibrium over a positive step. expm1 keeps small updates accurate.
+        update = -torch.expm1(-softplus(self.log_rates) * softplus(step_size))
+        state = torch.lerp(state, proposal, update)
+        readout = torch.cat((proposal, gate.sigmoid() * state), dim=-1)
+        return self.network(readout), state
+
+
 @torch.no_grad()
 def initialize_window_from_mlp(target: WindowActor, source: nn.Sequential) -> None:
     """Copy the MLP and zero the columns for all frames before the current frame."""
@@ -279,6 +305,8 @@ class ActorCritic(nn.Module):
             self.actor = WindowActor(config)
         elif config.actor_history == "gru":
             self.actor = RecurrentActor(config)
+        elif config.actor_history == "ssm":
+            self.actor = DiagonalStateActor(config)
         elif config.forward_height_encoder_sizes:
             self.actor = ForwardProbeActor(config)
         else:

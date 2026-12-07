@@ -421,6 +421,8 @@ def main(argv: list[str] | None = None) -> int:
                         metrics["terrain"]["maneuver_command_steps"] = maneuver_step_counts(
                             sampled_phases, env.terrain.kind, env.terrain.kinds
                         )
+                    if (edge_stand := env.ramp_edge_stand_metrics()) is not None:
+                        metrics["terrain"]["ramp_edge_stand"] = edge_stand
                 if (noise_metrics := env.perception_noise_metrics()) is not None:
                     metrics["height_scan_noise"] = noise_metrics
                 if environment.pure_yaw_stance_min_rad_s is not None:

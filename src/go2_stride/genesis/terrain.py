@@ -31,6 +31,7 @@ class TerrainCurriculumConfig:
     crossing_speed_m_s: float = 0.5
     crossing_pause_s: float = 0.0
     maneuver_fraction: float = 0.0
+    ramp_edge_stand_fraction: float = 0.0
     flat_envs_per_group: int = 1
     stair_exit_clearance_m: float = 0.0
     stair_crossing_speed_m_s: float | None = None
@@ -82,6 +83,8 @@ class TerrainCurriculumConfig:
             raise ValueError("The crossing pause must be finite and nonnegative")
         if not 0 <= self.maneuver_fraction <= 1:
             raise ValueError("The terrain maneuver fraction must be between zero and one")
+        if not 0 <= self.ramp_edge_stand_fraction <= 1:
+            raise ValueError("The ramp edge stand fraction must be between zero and one")
         if type(self.obstacle_layouts_per_level) is not int or self.obstacle_layouts_per_level < 1:
             raise ValueError("Use at least one obstacle layout per terrain level")
         if type(self.flat_envs_per_group) is not int or self.flat_envs_per_group < 1:
@@ -107,6 +110,9 @@ class TerrainCurriculum:
         self.num_levels = len(config.ramp_angles_deg)
         template, _ = TERRAIN_SETS[config.course_split]
         self.start_x_m = template.start_x_m
+        self.ramp_platform_start_x_m = template.start_x_m + template.ramp_run_m
+        self.ramp_platform_end_x_m = self.ramp_platform_start_x_m + template.ramp_platform_m
+        self.ramp_half_width_m = template.width_m / 2
         self.kinds = KINDS if config.rough_heights_m else STANDARD_KINDS
         group = (0,) * config.flat_envs_per_group + tuple(range(1, len(self.kinds)))
         group_kinds = torch.tensor(group, device=gs.device)
@@ -307,11 +313,36 @@ class TerrainCurriculum:
         probes = heading_probe_positions_xy(base_pos, quat_wxyz, self._probes)
         return base_pos[:, 2:3] - self.height_at(probes)
 
-    def route_status(self, base_pos: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def ramp_edge_visible(
+        self, base_pos: torch.Tensor, probe_positions: torch.Tensor, probe_heights: torch.Tensor
+    ) -> torch.Tensor:
+        base_xy = base_pos[:, :2]
+        base_x = base_xy[:, 0]
+        on_platform = (base_x >= self.ramp_platform_start_x_m) & (
+            base_x < self.ramp_platform_end_x_m
+        )
+        x, y = probe_positions.unbind(dim=-1)
+        in_lane = (y - self.origin_y()[:, None]).abs() <= self.ramp_half_width_m
+        beyond_edge = (x > self.ramp_platform_end_x_m) & in_lane
+        base_height = self.height_at(base_xy[:, None])
+        below_platform = probe_heights < base_height - 0.01
+        return on_platform & (beyond_edge & below_platform).any(dim=-1)
+
+    def route_status(
+        self,
+        base_pos: torch.Tensor,
+        *,
+        ramp_edge_course: tuple[torch.Tensor, torch.Tensor] | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         offset_y_m = (base_pos[:, 1] - self.origin_y()).abs()
         outside = offset_y_m > self._route_half_width_m[self.kind]
-        crossed = (base_pos[:, 0] >= self._finish_x[self._physical_course, self.level]) & ~outside
-        return self.crossing & crossed, self.crossing & outside
+        base_x = base_pos[:, 0]
+        crossed = base_x >= self._finish_x[self._physical_course, self.level]
+        if ramp_edge_course is not None:
+            ramp_edge_stand, ramp_edge_resumed = ramp_edge_course
+            crossed_edge = (base_x >= self.ramp_platform_end_x_m) & ramp_edge_resumed
+            crossed = torch.where(ramp_edge_stand, crossed_edge, crossed)
+        return self.crossing & crossed & ~outside, self.crossing & outside
 
     def advance(self, done: torch.Tensor, success: torch.Tensor, outside: torch.Tensor) -> None:
         failure = done & self.crossing & ~success

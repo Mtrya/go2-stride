@@ -18,7 +18,7 @@ from go2_stride.genesis.perception_noise import (
     TerrainEntryRandomization,
     validate_terrain_entry_offset,
 )
-from go2_stride.genesis.terrain_commands import TerrainManeuvers
+from go2_stride.genesis.terrain_commands import RampEdgeStand, TerrainManeuvers
 from go2_stride.genesis.terrain_rewards import (
     climb_posture_scales,
     climb_terrain_mask,
@@ -223,6 +223,7 @@ class Go2VelocityTracking:
     _climb_posture_scales: torch.Tensor | None = None
     _climb_terrain_mask: torch.Tensor | None = None
     _terrain_maneuvers: TerrainManeuvers | None = None
+    _ramp_edge_stand: RampEdgeStand | None = None
 
     def __init__(
         self,
@@ -254,6 +255,9 @@ class Go2VelocityTracking:
             self._tensor(forward_height_probes_m) if forward_height_probes_m else None
         )
         self._forward_height_contrast_scale = forward_height_contrast_scale
+        if terrain_config is not None and terrain_config.ramp_edge_stand_fraction:
+            if self._forward_probes is None or not any(x > 0 for x, _ in forward_height_probes_m):
+                raise ValueError("Ramp edge stands require forward height probes")
         self._height_scan_noise = None
         if config.height_scan_noise.enabled:
             if self._forward_probes is None:
@@ -329,6 +333,13 @@ class Go2VelocityTracking:
                 control.period_s,
                 terrain_seed,
             )
+        if self.terrain is not None and terrain_config.ramp_edge_stand_fraction:
+            ramp = self.terrain.kind == KINDS.index("ramp")
+            self._ramp_edge_stand = RampEdgeStand(
+                ramp, terrain_config.ramp_edge_stand_fraction, control.period_s, terrain_seed + 3
+            )
+            if self._ramp_edge_stand.stop_steps >= self.max_episode_steps:
+                raise ValueError("Ramp edge stands need time to resume before the episode ends")
         self.robot = self.scene.add_entity(
             gs.morphs.MJCF(
                 file=str(scene_file.with_name("go2.xml")), align=False, visualization=False
@@ -597,6 +608,8 @@ class Go2VelocityTracking:
         self.episode_steps.masked_fill_(done, 0)
         if self._terrain_maneuvers is not None:
             self._terrain_maneuvers.reset(done)
+        if self._ramp_edge_stand is not None:
+            self._ramp_edge_stand.reset(done)
         if self.config.stand_still:
             self._zero_motion_steps.masked_fill_(done, 0)
 
@@ -659,6 +672,27 @@ class Go2VelocityTracking:
                 command_mask = command_mask | self.terrain.crossing
             if self._terrain_maneuvers is not None:
                 command_mask = command_mask | self._terrain_maneuvers.selected
+            edge_stand = self._ramp_edge_stand
+            if edge_stand is not None:
+                ready = crossing_steps >= 0
+                if self.crossing_pause_steps:
+                    ready = ready & (
+                        crossing_steps >= self.command_steps + self.crossing_pause_steps
+                    )
+                state = self.state
+                positions = heading_probe_positions_xy(
+                    state.base_pos, state.base_quat, self._forward_probes
+                )
+                visible = self.terrain.ramp_edge_visible(
+                    state.base_pos, positions, self.terrain.height_at(positions)
+                )
+                edge_commands = edge_stand.apply(
+                    self.terrain.crossing_commands, self.episode_steps, visible, ready
+                )
+                crossing_command = torch.where(
+                    (edge_stand.selected & ready)[:, None], edge_commands, crossing_command
+                )
+                command_mask = command_mask | edge_stand.selected
             commands = torch.where(self.terrain.crossing[:, None], crossing_command, commands)
         self.commands.copy_(torch.where(command_mask[:, None], commands, self.commands))
         if self.control.base_height_range_m is not None:
@@ -682,6 +716,11 @@ class Go2VelocityTracking:
         if self._terrain_maneuvers is None:
             return None
         return self._terrain_maneuvers.phase
+
+    def ramp_edge_stand_metrics(self) -> dict | None:
+        if self._ramp_edge_stand is None:
+            return None
+        return self._ramp_edge_stand.metrics()
 
     def set_training_update(self, completed_updates: int) -> None:
         if self._height_scan_noise is not None:
@@ -723,13 +762,14 @@ class Go2VelocityTracking:
             contrast = self._forward_height_contrast_scale
             critic_frame = torch.cat((actor_obs, scale_height_contrast(heights, contrast)), dim=-1)
             actor_obs = critic_frame
+            actor_positions = positions
+            actor_ground_height = ground_height
             noise = self._height_scan_noise
             if perturb_actor and noise is not None and noise.scale:
-                shifted_heights = (
-                    base_z - self.terrain.height_at(noise.positions(positions))
-                    if self.terrain is not None and noise.config.position_std_m
-                    else heights
-                )
+                if self.terrain is not None and noise.config.position_std_m:
+                    actor_positions = noise.positions(positions)
+                    actor_ground_height = self.terrain.height_at(actor_positions)
+                shifted_heights = base_z - actor_ground_height
                 actor_obs = torch.cat(
                     (
                         critic_frame[:, : self.control.proprioceptive_size],
@@ -737,6 +777,11 @@ class Go2VelocityTracking:
                     ),
                     dim=-1,
                 )
+            if perturb_actor and self._ramp_edge_stand is not None:
+                visible = self.terrain.ramp_edge_visible(
+                    state.base_pos, actor_positions, actor_ground_height
+                )
+                self._ramp_edge_stand.record(visible, self.commands)
         critic_inputs = (
             critic_frame,
             state.base_velocity * self.control.observation_scales.lin_vel,
@@ -916,7 +961,17 @@ class Go2VelocityTracking:
         truncated = self.episode_steps >= self.max_episode_steps
         base_height = state.base_pos[:, 2]
         if self.terrain is not None:
-            crossed, outside = self.terrain.route_status(state.base_pos)
+            edge_stand = self._ramp_edge_stand
+            if edge_stand is None:
+                crossed, outside = self.terrain.route_status(state.base_pos)
+            else:
+                crossed, outside = self.terrain.route_status(
+                    state.base_pos,
+                    ramp_edge_course=(
+                        edge_stand.selected,
+                        edge_stand.resumed(self.episode_steps - 1),
+                    ),
+                )
             terminated = terminated | outside
             truncated = truncated | crossed
             base_height = base_height - self.terrain.height_at(state.base_pos[:, None, :2])[:, 0]

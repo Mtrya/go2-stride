@@ -12,7 +12,11 @@ from go2_stride.genesis.perception_noise import (
     HeightScanNoiseConfig,
     TerrainEntryRandomization,
 )
-from go2_stride.genesis.terrain_commands import TerrainManeuvers, maneuver_step_counts
+from go2_stride.genesis.terrain_commands import (
+    RampEdgeStand,
+    TerrainManeuvers,
+    maneuver_step_counts,
+)
 from go2_stride.genesis.terrain_rewards import climb_posture_scales, climb_terrain_mask
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScales
 
@@ -334,6 +338,42 @@ def test_maneuver_sequence_is_seeded_bounded_and_reset_per_episode():
         "flat": {"stop": 0, "first_turn": 0, "second_turn": 0, "resumed": 0},
         "rough": {"stop": 2, "first_turn": 2, "second_turn": 2, "resumed": 2},
     }
+
+
+def test_ramp_edge_stop_drives_sampled_and_bootstrap_commands():
+    task = _batch_task(terrain=True)
+    ramp = torch.tensor([True, True, False, False])
+    visible = torch.tensor([True, False, True, False])
+    task.terrain.crossing[:2] = True
+    task.terrain.ramp_edge_visible = lambda *_: visible
+    task.terrain.route_status = lambda positions, *, ramp_edge_course: (
+        torch.zeros(4, dtype=torch.bool),
+        torch.zeros(4, dtype=torch.bool),
+    )
+    task.max_episode_steps = 200
+    edge = RampEdgeStand(ramp, 1.0, task.control.period_s, 1)
+    task._ramp_edge_stand = edge
+    task._reset(torch.ones_like(ramp))
+    task.episode_steps[:2] = 1
+    task._sample_commands(torch.ones_like(ramp))
+    torch.testing.assert_close(task.commands[0], torch.zeros(3))
+    torch.testing.assert_close(task.commands[1], task.terrain.crossing_commands[1])
+    task.observations(perturb_actor=False)
+    assert edge.metrics()["visible_zero_command_steps"] == 0
+    for _ in range(2):
+        actor, _ = task.observations()
+        torch.testing.assert_close(actor[0, :3], torch.zeros(3))
+    assert edge.metrics() == {"visible_zero_command_steps": 2, "visible_zero_command_episodes": 1}
+
+    task.episode_steps[0] = edge.start_step[0] + edge.stop_steps - 1
+    transition = task.step(torch.zeros(4, 12))
+    assert not transition.truncated[0]
+    torch.testing.assert_close(task.commands[0], task.terrain.crossing_commands[0])
+    torch.testing.assert_close(transition.next_critic_obs[0, :3], torch.tensor([1.2, 0, 0]))
+    task._reset(torch.tensor([True, False, False, False]))
+    task._sample_commands(torch.ones_like(ramp))
+    task.observations()
+    assert edge.metrics() == {"visible_zero_command_steps": 3, "visible_zero_command_episodes": 2}
 
 
 def test_slip_cost_uses_consecutive_support_and_clears_on_reset():

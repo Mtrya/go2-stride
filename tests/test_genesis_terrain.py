@@ -17,6 +17,47 @@ from go2_stride.mujoco.terrain import (
 )
 
 
+def test_ramp_edge_requires_a_real_drop_in_lane_and_a_resumed_crossing():
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.terrain import TerrainCurriculum
+
+    terrain = TerrainCurriculum.__new__(TerrainCurriculum)
+    terrain.ramp_platform_start_x_m = 1.85
+    terrain.ramp_platform_end_x_m = 3.85
+    terrain.ramp_half_width_m = 1.0
+    terrain.kind = torch.ones(5, dtype=torch.long)
+    terrain.level = torch.zeros_like(terrain.kind)
+    terrain._physical_course = terrain.kind
+    terrain.crossing = torch.ones_like(terrain.kind, dtype=torch.bool)
+    terrain._origin_y = torch.zeros(2, 1)
+    terrain._route_half_width_m = torch.ones(2)
+    terrain._finish_x = torch.tensor([[1.2], [2.05]])
+    terrain._surfaces = torch.zeros(2, 1, 1, 6)
+    terrain._surfaces[1, 0, 0] = torch.tensor([2.85, 0, 0.169, 1, 1, 0])
+    terrain._heightfield = None
+    base = torch.tensor([[3.2, 0, 0.44]]).repeat(5, 1)
+    probes = torch.tensor([[[4.05, 0]], [[3.5, 0]], [[4.05, 1.1]], [[4.05, 0]], [[4.05, 0]]])
+    base[-1, 0] = 1.6
+    heights = terrain.height_at(probes)
+    heights[3] = 0.169
+    assert terrain.ramp_edge_visible(base, probes, heights).tolist() == [
+        True,
+        False,
+        False,
+        False,
+        False,
+    ]
+
+    base[:, 0] = torch.tensor([2.1, 2.1, 3.9, 3.9, 3.9])
+    base[4, 1] = 1.1
+    selected = torch.tensor([False, True, True, True, True])
+    resumed = torch.tensor([False, True, True, False, True])
+    crossed, outside = terrain.route_status(base, ramp_edge_course=(selected, resumed))
+    assert crossed.tolist() == [True, False, True, False, False]
+    assert outside.tolist() == [False, False, False, False, True]
+    assert terrain.route_status(base)[0].tolist() == [True, True, True, True, False]
+
+
 def test_stair_clearance_cost_at_the_final_tread() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

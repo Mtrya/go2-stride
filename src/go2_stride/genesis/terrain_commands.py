@@ -29,6 +29,56 @@ def maneuver_step_counts(
     }
 
 
+class RampEdgeStand:
+    """Select ramp episodes, hold zero at the visible drop, then resume."""
+
+    def __init__(self, eligible: torch.Tensor, fraction: float, period_s: float, seed: int) -> None:
+        self.eligible = eligible
+        self.fraction = fraction
+        self.stop_steps = max(1, round(1.2 / period_s))
+        self.generator = torch.Generator(device=eligible.device).manual_seed(seed)
+        self.selected = torch.zeros_like(eligible)
+        self.counted = torch.zeros_like(eligible)
+        self.start_step = torch.full_like(eligible, -1, dtype=torch.long)
+        self.step_count = self.start_step.new_zeros(())
+        self.episode_count = self.start_step.new_zeros(())
+
+    def reset(self, done: torch.Tensor) -> None:
+        draw = torch.rand(self.eligible.shape, device=done.device, generator=self.generator)
+        self.selected.copy_(
+            torch.where(done, self.eligible & (draw < self.fraction), self.selected)
+        )
+        self.start_step.masked_fill_(done, -1)
+        self.counted.masked_fill_(done, False)
+
+    def resumed(self, episode_steps: torch.Tensor) -> torch.Tensor:
+        return (self.start_step >= 0) & (episode_steps - self.start_step >= self.stop_steps)
+
+    def apply(
+        self,
+        commands: torch.Tensor,
+        episode_steps: torch.Tensor,
+        visible: torch.Tensor,
+        ready: torch.Tensor,
+    ) -> torch.Tensor:
+        start = self.selected & (self.start_step < 0) & visible & ready
+        self.start_step.copy_(torch.where(start, episode_steps, self.start_step))
+        stopping = (self.start_step >= 0) & ~self.resumed(episode_steps)
+        return commands.masked_fill(stopping[:, None], 0)
+
+    def record(self, visible: torch.Tensor, commands: torch.Tensor) -> None:
+        covered = self.selected & visible & (commands == 0).all(dim=-1)
+        self.step_count += covered.sum()
+        self.episode_count += (covered & ~self.counted).sum()
+        self.counted |= covered
+
+    def metrics(self) -> dict[str, int]:
+        return {
+            "visible_zero_command_steps": self.step_count.item(),
+            "visible_zero_command_episodes": self.episode_count.item(),
+        }
+
+
 class TerrainManeuvers:
     def __init__(
         self,

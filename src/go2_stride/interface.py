@@ -19,6 +19,7 @@ OBSERVATION_SIZE = 3 * 3 + 3 * ACTION_SIZE
 
 # Forward, left, and turn about base +Z. All three axes can be commanded together.
 COMMAND_LIMITS = (1.0, 0.5, 1.5)  # m/s, m/s, rad/s
+COMMAND_MIN = tuple(-limit for limit in COMMAND_LIMITS)
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ class ControlConfig:
     kd_nms_per_rad: float = GO2_DEFAULT_KD_NMS_PER_RAD
     period_s: float = 0.02
     observation_scales: ObservationScales = field(default_factory=ObservationScales)
+    forward_speed_limit_m_s: float = COMMAND_LIMITS[0]
     joint_names: ClassVar[tuple[str, ...]] = GO2_JOINT_NAMES
 
     def __post_init__(self) -> None:
@@ -63,6 +65,17 @@ class ControlConfig:
             value = getattr(self, name)
             if not isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive")
+        if (
+            not isfinite(self.forward_speed_limit_m_s)
+            or self.forward_speed_limit_m_s < COMMAND_LIMITS[0]
+        ):
+            raise ValueError(
+                f"Forward speed limit must be finite and at least {COMMAND_LIMITS[0]} m/s"
+            )
+
+    @property
+    def command_max(self) -> tuple[float, float, float]:
+        return (self.forward_speed_limit_m_s, *COMMAND_LIMITS[1:])
         for name in ("kp_nm_per_rad", "kd_nms_per_rad"):
             value = getattr(self, name)
             if not isfinite(value) or value < 0:
@@ -100,13 +113,14 @@ def observation_numpy(
     control: ControlConfig,
 ) -> np.ndarray:
     """Pack command, base gyro, projected gravity, joint offsets, velocities, and action."""
-    limits = np.asarray(COMMAND_LIMITS, dtype=command.dtype)
+    low = np.asarray(COMMAND_MIN, dtype=command.dtype)
+    high = np.asarray(control.command_max, dtype=command.dtype)
     gravity = world_to_base_numpy(base_quat_wxyz, np.asarray((0, 0, -1), base_quat_wxyz.dtype))
     nominal = np.asarray(control.nominal_joint_pos_rad, dtype=joint_pos_rad.dtype)
     scales = control.observation_scales
     return np.concatenate(
         (
-            np.clip(command, -limits, limits) * np.asarray(scales.command, dtype=command.dtype),
+            np.clip(command, low, high) * np.asarray(scales.command, dtype=command.dtype),
             base_angular_vel_rad_s * scales.ang_vel,
             gravity,
             (joint_pos_rad - nominal) * scales.dof_pos,
@@ -127,12 +141,13 @@ def observation_torch(
     control: ControlConfig,
 ) -> torch.Tensor:
     """Pack the same fields as observation_numpy, on the training device."""
-    limits = command.new_tensor(COMMAND_LIMITS)
+    low = command.new_tensor(COMMAND_MIN)
+    high = command.new_tensor(control.command_max)
     gravity = world_to_base_torch(base_quat_wxyz, base_quat_wxyz.new_tensor((0, 0, -1)))
     scales = control.observation_scales
     return torch.cat(
         (
-            command.clamp(-limits, limits) * command.new_tensor(scales.command),
+            command.clamp(low, high) * command.new_tensor(scales.command),
             base_angular_vel_rad_s * scales.ang_vel,
             gravity,
             (joint_pos_rad - joint_pos_rad.new_tensor(control.nominal_joint_pos_rad))

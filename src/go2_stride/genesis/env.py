@@ -15,6 +15,7 @@ from go2_stride.genesis.turn_entry import TurnEntryCurriculum
 from go2_stride.interface import (
     ACTION_SIZE,
     COMMAND_LIMITS,
+    COMMAND_MIN,
     ControlConfig,
     joint_targets_torch,
     observation_torch,
@@ -101,14 +102,16 @@ class VelocityTrackingConfig:
             raise ValueError("Expected five nonnegative integer weights with a positive total")
         if not 0 <= self.command_anchor_fraction <= 1:
             raise ValueError("The anchor fraction must lie within [0, 1]")
-        for value, limit in zip(self.command_anchor, COMMAND_LIMITS, strict=True):
-            if not -limit <= value <= limit:
-                raise ValueError(f"Anchor command {value} must lie within ±{limit}")
+        for axis, (value, lower) in enumerate(zip(self.command_anchor, COMMAND_MIN, strict=True)):
+            if not isfinite(value) or value < lower or (axis and value > -lower):
+                raise ValueError(f"Invalid anchor command: {value}")
         if self.command_ranges is not None:
-            for bounds, limit in zip(self.command_ranges, COMMAND_LIMITS, strict=True):
+            for axis, (bounds, lower) in enumerate(
+                zip(self.command_ranges, COMMAND_MIN, strict=True)
+            ):
                 low, high = bounds
-                if not -limit <= low <= high <= limit:
-                    raise ValueError(f"Command range {(low, high)} must lie within ±{limit}")
+                if not isfinite(high) or not lower <= low <= high or (axis and high > -lower):
+                    raise ValueError(f"Invalid command range: {(low, high)}")
 
         floors = (self.command_min_abs_vx_m_s, self.command_min_abs_vy_m_s)
         for axis, (name, minimum) in enumerate(
@@ -157,6 +160,11 @@ class Go2VelocityTracking:
         forward_height_probes_m: tuple[tuple[float, float], ...] = (),
         forward_height_contrast_scale: float = 1.0,
     ) -> None:
+        if config.command_anchor[0] > control.forward_speed_limit_m_s or (
+            config.command_ranges is not None
+            and config.command_ranges[0][1] > control.forward_speed_limit_m_s
+        ):
+            raise ValueError("Training commands exceed the configured forward speed limit")
         self.config = config
         self.control = control
         self.num_envs = num_envs
@@ -253,7 +261,8 @@ class Go2VelocityTracking:
         )
         self.initial_qpos = initial_qpos
         self.base_qpos_xyz = base_qpos[:3]
-        self.command_limits = self._tensor(COMMAND_LIMITS)
+        self.command_min = self._tensor(COMMAND_MIN)
+        self.command_limits = self._tensor(control.command_max)
         command_mode_totals = tuple(accumulate(config.command_mode_weights))
         self._command_mode_total = command_mode_totals[-1]
         self._command_mode_boundaries = torch.tensor(command_mode_totals[:-1], device=self.device)
@@ -409,7 +418,9 @@ class Go2VelocityTracking:
     def _sample_commands(self, mask: torch.Tensor) -> None:
         unit = torch.rand_like(self.commands)
         if self.config.command_ranges is None:
-            commands = (2 * unit - 1) * self.command_limits
+            commands = (2 * unit - 1) * -self.command_min
+            if self.control.forward_speed_limit_m_s > COMMAND_LIMITS[0]:
+                commands[:, 0] = torch.lerp(self.command_min[0], self.command_limits[0], unit[:, 0])
         else:
             commands = torch.lerp(self.command_low, self.command_high, unit)
             floors = (self.config.command_min_abs_vx_m_s, self.config.command_min_abs_vy_m_s)
@@ -655,7 +666,7 @@ class Go2VelocityTracking:
         # scaled commands. Only these fields change for continuing environments;
         # ended rows keep their pre-reset timeout target or terminated zeros.
         command_fields = slice(0, len(COMMAND_LIMITS))
-        next_commands = self.commands.clamp(-self.command_limits, self.command_limits)
+        next_commands = self.commands.clamp(self.command_min, self.command_limits)
         next_commands = next_commands * self.commands.new_tensor(
             self.control.observation_scales.command
         )

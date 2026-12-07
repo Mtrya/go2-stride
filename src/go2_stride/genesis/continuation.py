@@ -106,15 +106,21 @@ def _differences(label: str, expected: object, actual: object) -> list[dict]:
     ]
 
 
-def continuation_report(
-    config_path: str | Path, checkpoint_path: str | Path
-) -> dict:
+def compatible_control(initial: ControlConfig, requested: ControlConfig) -> bool:
+    """Allow a wider forward command range while keeping the original control behavior."""
+    return (
+        initial.forward_speed_limit_m_s <= requested.forward_speed_limit_m_s
+        and replace(initial, forward_speed_limit_m_s=requested.forward_speed_limit_m_s) == requested
+    )
+
+
+def continuation_report(config_path: str | Path, checkpoint_path: str | Path) -> dict:
     """Report whether ``--init-policy`` would accept a checkpoint for a config.
 
     This mirrors the compatibility rule in ``go2_stride.genesis.train.main``:
     the checkpoint's policy config must be one of ``(policy_config,
-    flat_policy_config)`` and its control config must equal the run's control
-    config. A flat-ground checkpoint is compared against ``flat_policy_config``,
+    flat_policy_config)`` and its control config must be compatible with the run.
+    A flat-ground checkpoint is compared against ``flat_policy_config``,
     which the trainer also accepts when terrain adds privileged critic probes.
     """
     settings = read_settings(config_path)
@@ -122,10 +128,12 @@ def continuation_report(
         raise ValueError(f"Unknown config sections: {', '.join(sorted(unknown))}")
     model = build_model_settings(settings)
     initial_policy, initial_control = load_policy(checkpoint_path)
-    mismatches = _differences("control", initial_control, model.control)
-    mismatches += _differences(
-        "policy", initial_policy.config, model.flat_policy_config
+    mismatches = (
+        []
+        if compatible_control(initial_control, model.control)
+        else _differences("control", initial_control, model.control)
     )
+    mismatches += _differences("policy", initial_policy.config, model.flat_policy_config)
     return {
         "config": str(config_path),
         "checkpoint": str(checkpoint_path),

@@ -83,6 +83,7 @@ Generate each terrain directory with `go2-mujoco-terrain`. Omit both directories
 | Input | Keyboard | Gamepad |
 | --- | --- | --- |
 | Forward / back and left / right | Hold W/S and A/D | Left stick |
+| Select a forward speed | 1/2/3 (0.35/0.60/1.00 m/s), 4 with a faster checkpoint | Left/right bumper to shift down/up |
 | Turn left / right | Hold Q/E | Right stick left / right |
 | Reduce speed | Hold Shift while driving | Move the sticks closer to center |
 | Zero the command | Hold Space | Hold A |
@@ -90,7 +91,7 @@ Generate each terrain directory with `go2-mujoco-terrain`. Omit both directories
 | Switch among the specified terrains | Tab | Y |
 | Exit | Escape | Close the viewer |
 
-The three axes can be used simultaneously. Held keyboard movement keys take precedence over the sticks. The gamepad steers when those keys are released. Choose another controller slot with `--gamepad 2`.
+The viewer starts in gear 3. Gears set the forward command only. Shift gives the precision command on each keyboard axis. The three axes can be used simultaneously. Held keyboard movement keys take precedence over the sticks. The gamepad steers when those keys are released. Choose another controller slot with `--gamepad 2`.
 
 To package an experimental reverse-action blend, use two stateless proprioceptive Go2 checkpoints with the same control settings. The resulting file contains both actors and can be opened directly by the evaluation command and the live viewer.
 

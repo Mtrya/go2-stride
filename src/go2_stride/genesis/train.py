@@ -15,6 +15,7 @@ from go2_stride.genesis.continuation import (
     ALLOWED_POLICY_SETTINGS,
     CONFIG_SECTIONS,
     build_model_settings,
+    compatible_control,
     read_settings,
 )
 from go2_stride.genesis.left_yaw_reference import left_yaw_references
@@ -199,7 +200,9 @@ def main(argv: list[str] | None = None) -> int:
                 policy_config = replace(policy_config, window_hidden_sizes=window_widths)
                 flat_policy_config = replace(flat_policy_config, window_hidden_sizes=window_widths)
             elif args.init_window_from_mlp and policy_config.window_hidden_sizes != window_widths:
-                parser.error("--init-window-from-mlp requires window widths matching the source MLP")
+                parser.error(
+                    "--init-window-from-mlp requires window widths matching the source MLP"
+                )
         compatible = (policy_config, flat_policy_config)
         if args.init_window_from_mlp:
             compatible = tuple(
@@ -213,7 +216,9 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.init_forward_height:
             compatible = (proprioceptive_window_config(policy_config),)
-        if initial_policy.config not in compatible or initial_control != control:
+        if initial_policy.config not in compatible or not compatible_control(
+            initial_control, control
+        ):
             parser.error(
                 "The initial checkpoint must match the training policy and control settings"
             )

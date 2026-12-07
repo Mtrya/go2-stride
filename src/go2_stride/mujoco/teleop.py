@@ -3,6 +3,7 @@
 import argparse
 import json
 from contextlib import nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic, sleep
 from typing import TextIO
@@ -11,32 +12,62 @@ import glfw
 import mujoco
 import numpy as np
 
-from go2_stride.interface import COMMAND_LIMITS
+from go2_stride.interface import COMMAND_LIMITS, ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z
 from go2_stride.mujoco.policy import load_mujoco_policy
 from go2_stride.mujoco.sim import Go2MuJoCoSim
 
+PRECISION_SCALE = 0.35
+FORWARD_GEARS = (0.35, 0.60, COMMAND_LIMITS[0])
 
-def gamepad_command(left_x: float, left_y: float, right_x: float) -> np.ndarray:
+
+@dataclass
+class ForwardGear:
+    speeds: tuple[float, ...]
+    index: int = 2
+
+    @classmethod
+    def for_control(cls, control: ControlConfig) -> "ForwardGear":
+        maximum = control.forward_speed_limit_m_s
+        return cls(FORWARD_GEARS if maximum == FORWARD_GEARS[-1] else (*FORWARD_GEARS, maximum))
+
+    @property
+    def speed_m_s(self) -> float:
+        return self.speeds[self.index]
+
+    def select(self, _window, key: int, _scancode: int, action: int, _modifiers: int) -> None:
+        index = key - glfw.KEY_1
+        if action == glfw.PRESS and 0 <= index < len(self.speeds):
+            self.index = index
+
+    def shift(self, change: int) -> None:
+        self.index = min(max(self.index + change, 0), len(self.speeds) - 1)
+
+
+def gamepad_command(
+    left_x: float, left_y: float, right_x: float, forward_speed_m_s: float = COMMAND_LIMITS[0]
+) -> np.ndarray:
     """Map Xbox-style stick input to forward, left, and counterclockwise velocities."""
     axes = np.clip(np.array((-left_y, -left_x, -right_x)), -1.0, 1.0)
     deadzone = 0.10
     scaled = np.maximum(np.abs(axes) - deadzone, 0) / (1 - deadzone)
-    return np.asarray(COMMAND_LIMITS) * np.sign(axes) * scaled
+    longitudinal = forward_speed_m_s if axes[0] > 0 else COMMAND_LIMITS[0]
+    return np.asarray((longitudinal, *COMMAND_LIMITS[1:])) * np.sign(axes) * scaled
 
 
-def _keyboard_command(window) -> tuple[np.ndarray, bool]:
+def _keyboard_command(window, forward_speed_m_s: float) -> tuple[np.ndarray, bool]:
     direction_keys = (glfw.KEY_W, glfw.KEY_S, glfw.KEY_A, glfw.KEY_D, glfw.KEY_Q, glfw.KEY_E)
-    pressed = tuple(
-        int(glfw.get_key(window, key) == glfw.PRESS) for key in direction_keys
-    )
+    pressed = tuple(int(glfw.get_key(window, key) == glfw.PRESS) for key in direction_keys)
     forward, back, left, right, turn_left, turn_right = pressed
     axes = np.array((forward - back, left - right, turn_left - turn_right))
     precision = any(
         glfw.get_key(window, key) == glfw.PRESS
         for key in (glfw.KEY_LEFT_SHIFT, glfw.KEY_RIGHT_SHIFT)
     )
-    return axes * np.asarray(COMMAND_LIMITS) * (0.35 if precision else 1.0), any(pressed)
+    if precision:
+        return axes * np.asarray(COMMAND_LIMITS) * PRECISION_SCALE, any(pressed)
+    longitudinal = forward_speed_m_s if axes[0] > 0 else COMMAND_LIMITS[0]
+    return axes * np.asarray((longitudinal, *COMMAND_LIMITS[1:])), any(pressed)
 
 
 class LiveView:
@@ -83,6 +114,7 @@ def _switch_pressed(window, pad) -> bool:
 def _drive(
     window,
     controller: MuJoCoPolicy,
+    gear: ForwardGear,
     scene_name: str,
     joystick: int,
     trace: TextIO | None,
@@ -93,7 +125,10 @@ def _drive(
     view = LiveView(controller)
     next_tick = next_status = next_draw = monotonic()
     previous_reset = False
-    previous_switch = _switch_pressed(window, glfw.get_gamepad_state(joystick))
+    pad = glfw.get_gamepad_state(joystick)
+    previous_switch = _switch_pressed(window, pad)
+    previous_down = pad is not None and pad.buttons[glfw.GAMEPAD_BUTTON_LEFT_BUMPER] == glfw.PRESS
+    previous_up = pad is not None and pad.buttons[glfw.GAMEPAD_BUTTON_RIGHT_BUMPER] == glfw.PRESS
     reset_count = 0
     fell = False
     try:
@@ -105,17 +140,23 @@ def _drive(
             reset = glfw.get_key(window, glfw.KEY_R) == glfw.PRESS
             switch = _switch_pressed(window, pad)
             stop = glfw.get_key(window, glfw.KEY_SPACE) == glfw.PRESS
-            command, keyboard_active = _keyboard_command(window)
+            command, keyboard_active = _keyboard_command(window, gear.speed_m_s)
+            down = up = False
             if pad is not None:
+                down = pad.buttons[glfw.GAMEPAD_BUTTON_LEFT_BUMPER] == glfw.PRESS
+                up = pad.buttons[glfw.GAMEPAD_BUTTON_RIGHT_BUMPER] == glfw.PRESS
                 stop |= pad.buttons[glfw.GAMEPAD_BUTTON_A] == glfw.PRESS
                 reset |= pad.buttons[glfw.GAMEPAD_BUTTON_X] == glfw.PRESS
                 if not keyboard_active:
+                    gear.shift(int(up and not previous_up) - int(down and not previous_down))
                     axes = pad.axes
                     command = gamepad_command(
                         axes[glfw.GAMEPAD_AXIS_LEFT_X],
                         axes[glfw.GAMEPAD_AXIS_LEFT_Y],
                         axes[glfw.GAMEPAD_AXIS_RIGHT_X],
+                        gear.speed_m_s,
                     )
+            previous_down, previous_up = down, up
             if switch and not previous_switch and more_scenes:
                 return True
             if reset and not previous_reset:
@@ -162,7 +203,8 @@ def _drive(
                 measured_text = ", ".join(f"{value:+.2f}" for value in measured)
                 status = "fallen" if fell else "upright"
                 print(
-                    f"{scene_name} | cmd ({cmd_text}) | measured ({measured_text}) | "
+                    f"{scene_name} | gear {gear.index + 1} | cmd ({cmd_text}) | "
+                    f"measured ({measured_text}) | "
                     f"{status} | resets {reset_count}",
                     flush=True,
                 )
@@ -196,6 +238,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     policy, control = load_mujoco_policy(args.checkpoint)
+    gear = ForwardGear.for_control(control)
+    speeds = ", ".join(f"{i}: {speed:g} m/s" for i, speed in enumerate(gear.speeds, 1))
+    print(f"Forward gears ({speeds}). Starts in gear {gear.index + 1}.")
     if args.terrain_dir:
         paths = [directory / "scene.xml" for directory in args.terrain_dir]
         names = [directory.name for directory in args.terrain_dir]
@@ -212,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("Could not create the Go2 viewer window.")
         glfw.make_context_current(window)
         glfw.swap_interval(0)
+        glfw.set_key_callback(window, gear.select)
         recording = nullcontext()
         if args.trace_out is not None:
             args.trace_out.parent.mkdir(parents=True, exist_ok=True)
@@ -222,7 +268,14 @@ def main(argv: list[str] | None = None) -> int:
                 glfw.set_window_title(window, f"Go2 Stride | {names[index]}")
                 controller = MuJoCoPolicy(Go2MuJoCoSim(paths[index]), policy, control)
                 if not _drive(
-                    window, controller, names[index], args.gamepad - 1, trace, index, len(paths) > 1
+                    window,
+                    controller,
+                    gear,
+                    names[index],
+                    args.gamepad - 1,
+                    trace,
+                    index,
+                    len(paths) > 1,
                 ):
                     break
                 index = (index + 1) % len(paths)

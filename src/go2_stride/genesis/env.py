@@ -42,6 +42,7 @@ class VelocityTrackingConfig:
     command_mode_weights: tuple[int, int, int, int, int] = (1, 1, 1, 1, 6)
     command_anchor: tuple[float, float, float] = (0.0, 0.0, 0.0)
     command_anchor_fraction: float = 0.0
+    running_turn_fraction: float = 0.0
     base_height_target_m: float = 0.25
     stand_still: float = 0.0
     hip_pos: float = 0.0
@@ -139,6 +140,10 @@ class VelocityTrackingConfig:
             raise ValueError("Expected five nonnegative integer weights with a positive total")
         if not 0 <= self.command_anchor_fraction <= 1:
             raise ValueError("The anchor fraction must lie within [0, 1]")
+        if not 0 <= self.running_turn_fraction <= 1 - self.command_anchor_fraction:
+            raise ValueError(
+                "Running turns and the command anchor must fit within the sampling budget"
+            )
         for axis, (value, lower) in enumerate(zip(self.command_anchor, COMMAND_MIN, strict=True)):
             if not isfinite(value) or value < lower or (axis and value > -lower):
                 raise ValueError(f"Invalid anchor command: {value}")
@@ -210,6 +215,8 @@ class Go2VelocityTracking:
             and config.command_ranges[0][1] > control.forward_speed_limit_m_s
         ):
             raise ValueError("Training commands exceed the configured forward speed limit")
+        if config.running_turn_fraction and control.forward_speed_limit_m_s < 1.8:
+            raise ValueError("Running-turn commands require a forward limit of at least 1.8 m/s")
         self.config = config
         self.control = control
         self.num_envs = num_envs
@@ -534,11 +541,29 @@ class Go2VelocityTracking:
             mode = torch.bucketize(draw, self._command_mode_boundaries, right=True)
             axis = torch.arange(3, device=self.device)
             commands = torch.where((mode == axis) | (mode >= 4), commands, 0)
-        if self.config.command_anchor_fraction:
+        if self.config.command_anchor_fraction or self.config.running_turn_fraction:
             anchor_sample = torch.rand((self.num_envs, 1), device=self.device)
+        if self.config.command_anchor_fraction:
             commands = torch.where(
                 anchor_sample < self.config.command_anchor_fraction, self.command_anchor, commands
             )
+        if self.config.running_turn_fraction:
+            rank = anchor_sample - self.config.command_anchor_fraction
+            use_turn = (rank >= 0) & (rank < self.config.running_turn_fraction)
+            # The two halves retain the same yaw and forward ranges. Only lateral
+            # motion differs, and each half samples both mirror directions.
+            combined = rank[:, 0] >= self.config.running_turn_fraction / 2
+            direction = torch.where(unit[:, 2] < 0.5, -1.0, 1.0)
+            yaw_rank = (2 * unit[:, 2]).remainder(1)
+            turns = torch.stack(
+                (
+                    1.4 + 0.4 * unit[:, 0],
+                    torch.where(combined, -direction * (0.2 + 0.2 * unit[:, 1]), 0.0),
+                    direction * (0.6 + 0.6 * yaw_rank),
+                ),
+                dim=-1,
+            )
+            commands = torch.where(use_turn, turns, commands)
         if self.terrain is not None:
             crossing_command = self.terrain.crossing_commands
             if self.crossing_pause_steps:

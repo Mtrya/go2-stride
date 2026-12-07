@@ -51,6 +51,23 @@ def _command_step_counts(commands: torch.Tensor) -> dict[str, int]:
     return dict(zip(labels, counts, strict=True))
 
 
+def _running_turn_step_counts(commands: torch.Tensor) -> dict[str, int]:
+    forward, lateral, yaw = commands.unbind(-1)
+    running = forward >= 1.4
+    turning = running & (yaw.abs() >= 0.6)
+    counts = torch.stack(
+        (
+            (running & (lateral == 0) & (yaw == 0)).sum(),
+            (turning & (lateral == 0) & (yaw > 0)).sum(),
+            (turning & (lateral == 0) & (yaw < 0)).sum(),
+            (turning & (lateral < 0) & (yaw > 0)).sum(),
+            (turning & (lateral > 0) & (yaw < 0)).sum(),
+        )
+    ).tolist()
+    labels = ("straight", "yaw_left", "yaw_right", "combined_left_yaw", "combined_right_yaw")
+    return dict(zip(labels, counts, strict=True))
+
+
 @dataclass(frozen=True)
 class TrainingConfig:
     num_envs: int = 1024
@@ -317,6 +334,8 @@ def main(argv: list[str] | None = None) -> int:
         left_yaw_supervision = None
         if left_yaw_supervision_coef:
             left_yaw_supervision = LeftYawSupervision(policy, control, left_yaw_supervision_coef)
+        log_running_turns = control.forward_speed_limit_m_s >= 1.4
+        if left_yaw_supervision is not None or log_running_turns:
             flat = (
                 torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
                 if env.terrain is None
@@ -405,6 +424,10 @@ def main(argv: list[str] | None = None) -> int:
                     vx_magnitudes = sampled_commands[..., 0].abs()
                     minimum = vx_magnitudes.masked_fill(vx_magnitudes == 0, torch.inf).amin().item()
                     metrics["min_sampled_abs_vx_m_s"] = minimum if isfinite(minimum) else None
+                if log_running_turns:
+                    metrics["flat_running_command_steps"] = _running_turn_step_counts(
+                        sampled_commands[:, flat]
+                    )
                 if env.terrain is not None:
                     metrics["terrain"] = env.terrain.metrics(sampled_commands)
                 if environment.pure_yaw_stance_min_rad_s is not None:

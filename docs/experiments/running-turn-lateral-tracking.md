@@ -47,4 +47,24 @@ MUJOCO_GL=egl uv run --locked python tools/eval_running_turn.py \
 
 两份权重在横移命令为零时，高速偏航已带来与组合横移同向的侧漂。纯本体只横移时的响应量也低于 0.30 m/s。700 次前视的组合横向 RMSE 在原方向为 0.146 m/s，镜像为 0.125 m/s。训练对照应先覆盖双向高速只偏航和三轴组合，保留直线高速锚点，同时量化零横移偏航时的漂移与组合跟踪。当前证据适用于平地和这两份权重。
 
-原生渲染录像和训练对照待交付。训练候选仍用未改动的开发集检查回归，最终权重冻结后再跑预留集。
+## 同预算训练对照
+
+从发布的纯本体 Demo 权重 `45cd2f51…` 延续训练。两组沿用 #410 对照配方中的速度锚点、地形、高度采样及奖励，各做 200 次更新，每组 4,915,200 条原始转移。处理组把平地每次重新抽样时的 15% 分给高速转弯，平分为零横移转弯和带横移转弯，两个方向均有覆盖。前向范围为 1.4–1.8 m/s，偏航绝对值为 0.6–1.2 rad/s。带横移的绝对值为 0.2–0.4 m/s，方向与偏航相反，与本次失分组合及镜像一致。12% 的 2.0 m/s 直行锚点维持原采样概率。两组训练日志都统计五类在平地实际执行的高速指令步数。
+
+```bash
+set -e
+uv sync --locked --extra genesis
+checkpoint=/path/to/go2-proprioceptive-run-rough.pt
+for arm in control combined; do
+  recipe="configs/running-turn-$arm.toml"
+  out="runs/434-$arm"
+  uv run --locked python tools/check_init_policy.py "$recipe" "$checkpoint"
+  uv run --locked --extra genesis go2-genesis-train --device cuda \
+    --config "$recipe" --init-policy "$checkpoint" --output "$out"
+  uv run --locked python tools/eval_running_turn.py "$out/policy-0200.pt" "$out-turn"
+  uv run --locked python tools/eval_acceptance.py "$out/policy-0200.pt" \
+    "$out-dev" --split dev --no-video
+done
+```
+
+用两种方向的零横移偏航及原组合判断侧漂与跟踪误差是否改善，并核对直线高速、急停、六向、地形及高度指标。保留原生渲染录像，最终权重冻结后再跑预留集。两份配方已用发布权重通过续训兼容性检查。实际训练和原生渲染仍待运行。

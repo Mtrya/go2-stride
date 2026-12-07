@@ -4,6 +4,7 @@ import argparse
 import json
 from dataclasses import asdict
 from hashlib import file_digest
+from math import sqrt
 from pathlib import Path
 
 from go2_stride.mujoco.eval import (
@@ -66,6 +67,18 @@ def main(argv: list[str] | None = None) -> int:
             save_motion_trajectory_csv(case_dir / "body.csv", body)
             first_exit = next((row for row in trace if abs(row.base_y_m) > half_width_m), None)
             first_goal = next((row for row in trace if row.base_x_m >= goal_x_m), None)
+            event_time = min(
+                (row.sim_time_s for row in (first_exit, first_goal) if row is not None),
+                default=float("inf"),
+            )
+            approach = [row for row in trace if row.cmd_vx_m_s > 0 and row.sim_time_s <= event_time]
+            lateral_rmse = (
+                sqrt(
+                    sum((row.meas_vy_m_s - row.cmd_vy_m_s) ** 2 for row in approach) / len(approach)
+                )
+                if approach
+                else None
+            )
             in_lane_finish = route_completed(trace, goal_x_m=goal_x_m, half_width_m=half_width_m)
             cleared_s = clearance[0].first_all_feet_clear_s if clearance else None
             cleared_in_lane = cleared_s is not None and (
@@ -82,6 +95,12 @@ def main(argv: list[str] | None = None) -> int:
                     summary.finite and not summary.fell and in_lane_finish and cleared_in_lane
                 ),
                 "furthest_x_m": max((row.base_x_m for row in trace), default=None),
+                "max_abs_base_y_m": max((abs(row.base_y_m) for row in trace), default=None),
+                "approach": {
+                    "steps": len(approach),
+                    "max_abs_base_y_m": max((abs(row.base_y_m) for row in approach), default=None),
+                    "body_lateral_velocity_rmse_m_s": lateral_rmse,
+                },
                 "first_goal": asdict(first_goal) if first_goal else None,
                 "first_exit": asdict(first_exit) if first_exit else None,
                 "first_contact": asdict(contacts[0]) if contacts else None,

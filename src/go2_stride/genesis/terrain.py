@@ -34,6 +34,7 @@ class TerrainCurriculumConfig:
     stair_exit_clearance_m: float = 0.0
     stair_crossing_speed_m_s: float | None = None
     stair_platform_start_fraction: float = 0.0
+    stair_fixed_max_fraction: float = 0.0
     obstacle_crossing_speeds_m_s: tuple[float, ...] = ()
     course_split: str = "development"
     obstacle_layouts_per_level: int = 1
@@ -87,6 +88,10 @@ class TerrainCurriculumConfig:
             raise ValueError("The stair platform start fraction must be in [0, 1)")
         if self.stair_platform_start_fraction and not self.stair_exit_clearance_m:
             raise ValueError("Stair platform starts require a finish beyond the platform")
+        if not 0 <= self.stair_fixed_max_fraction <= 1:
+            raise ValueError("The fixed maximum stair fraction must be in [0, 1]")
+        if self.stair_platform_start_fraction + self.stair_fixed_max_fraction > 1:
+            raise ValueError("Fixed maximum stair and platform starts must not overlap")
 
 
 class TerrainCurriculum:
@@ -102,11 +107,16 @@ class TerrainCurriculum:
         self.crossing = self.kind != 0
         stairs = KINDS.index("stairs")
         self.platform_indices = torch.empty(0, dtype=torch.long, device=gs.device)
-        if config.stair_platform_start_fraction:
+        self._fixed_max_stair_indices = torch.empty_like(self.platform_indices)
+        if config.stair_platform_start_fraction or config.stair_fixed_max_fraction:
             stair_indices = (self.kind == stairs).nonzero(as_tuple=True)[0]
-            reserved = int(stair_indices.numel() * config.stair_platform_start_fraction)
-            self.platform_indices = stair_indices[stair_indices.numel() - reserved :]
+            stair_count = stair_indices.numel()
+            platform_count = int(stair_count * config.stair_platform_start_fraction)
+            fixed_count = int(stair_count * config.stair_fixed_max_fraction)
+            self.platform_indices = stair_indices[stair_count - platform_count :]
+            self._fixed_max_stair_indices = stair_indices[:fixed_count]
             self.level[self.platform_indices] = self.num_levels - 1
+            self.level[self._fixed_max_stair_indices] = self.num_levels - 1
         self.platform_start_xz = None
         self._platform_results = torch.zeros(2, dtype=torch.long, device=gs.device)
         self.crossing_commands = torch.zeros((num_envs, 3), device=gs.device)
@@ -317,6 +327,8 @@ class TerrainCurriculum:
                     1, layout_level.expand_as(events), events
                 )
         self.level = (self.level + success.long() - failure.long()).clamp(0, self.num_levels - 1)
+        if self._fixed_max_stair_indices.numel():
+            self.level[self._fixed_max_stair_indices] = self.num_levels - 1
 
     def metrics(self, sampled_commands: torch.Tensor | None = None) -> dict:
         counts = torch.bincount(

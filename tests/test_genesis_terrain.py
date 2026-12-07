@@ -571,6 +571,80 @@ def test_symmetric_flat_config_sends_four_signed_commands_and_stop() -> None:
         gs.destroy()
 
 
+def test_climb_posture_scales_gate_by_terrain_kind_and_stumble_mask() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            12,
+            ControlConfig(),
+            VelocityTrackingConfig(feet_stumble=0.1),
+            TerrainCurriculumConfig(),
+        )
+        assert env._climb_posture_scales is None
+        force = torch.zeros(env.num_envs, max(env.feet) + 1, 3)
+        force[0, env.feet[0]] = torch.tensor((10.0, 0.0, 1.0))
+        force[1, env.feet[0]] = torch.tensor((3.0, 0.0, 1.0))
+        force[2, env.feet[0]] = torch.tensor((0.0, 0.0, 10.0))
+        mask = env._feet_stumble_mask(force)
+        assert mask[0] and not mask[1] and not mask[2]
+        transition = env.step(torch.zeros(env.num_envs, ACTION_SIZE))
+        assert torch.isfinite(transition.reward).all()
+    finally:
+        gs.destroy()
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            12,
+            ControlConfig(),
+            VelocityTrackingConfig(
+                climb_upright_scale=0.0,
+                climb_base_height_scale=0.5,
+                climb_vertical_velocity_scale=0.25,
+            ),
+            TerrainCurriculumConfig(),
+        )
+        assert env._climb_posture_scales is not None
+        climb = (env.terrain.kind == KINDS.index("stairs")) | (
+            env.terrain.kind == KINDS.index("obstacles")
+        )
+        assert climb.any() and not climb.all()
+        relaxed = env._climb_posture_scales.new_tensor((0.0, 0.5, 0.25)).expand(
+            int(climb.sum()), -1
+        )
+        torch.testing.assert_close(env._climb_posture_scales[climb], relaxed)
+        torch.testing.assert_close(
+            env._climb_posture_scales[~climb],
+            env._climb_posture_scales.new_ones(3).expand(int((~climb).sum()), -1),
+        )
+        transition = env.step(torch.zeros(env.num_envs, ACTION_SIZE))
+        assert torch.isfinite(transition.reward).all()
+    finally:
+        gs.destroy()
+
+
+@pytest.mark.parametrize(
+    ("field", "message"),
+    (
+        ("climb_upright_scale", "Climb upright scale"),
+        ("climb_base_height_scale", "Climb base height scale"),
+        ("climb_vertical_velocity_scale", "Climb vertical velocity scale"),
+        ("feet_stumble", "Feet stumble weight"),
+    ),
+)
+def test_climb_and_stumble_config_rejects_invalid_values(field, message) -> None:
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.env import VelocityTrackingConfig
+
+    for value in (-1.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match=message):
+            VelocityTrackingConfig(**{field: value})
+
+
 def test_obstacle_layouts_match_seeded_collision_geometry_and_balance_speeds(tmp_path) -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

@@ -12,6 +12,7 @@ from go2_stride.genesis.perception_noise import (
     HeightScanNoiseConfig,
     TerrainEntryRandomization,
 )
+from go2_stride.genesis.terrain_commands import TerrainManeuvers, maneuver_step_counts
 from go2_stride.genesis.terrain_rewards import climb_posture_scales, climb_terrain_mask
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScales
 
@@ -133,6 +134,23 @@ def _batch_task(*, terrain: bool):
     return task
 
 
+def test_hip_position_cost_changes_only_the_moving_reward_rows():
+    baseline = _batch_task(terrain=False)
+    treatment = _batch_task(terrain=False)
+    commands = torch.tensor([[0.35, 0, 0], [0.75, 0, 0], [0.35, 0.2, 0], [0, 0, 0]])
+    for task in (baseline, treatment):
+        task.commands.copy_(commands)
+    treatment.config = replace(treatment.config, hip_pos=0.3)
+    treatment._hip_indices = (0, 3, 6, 9)
+    treatment._nominal_hip_pos = torch.zeros(4)
+    errors = treatment.state.joint_pos[:, treatment._hip_indices]
+    expected_cost = errors.square().sum(dim=-1) * torch.tensor([0.3, 0.3, 0.15, 0.0])
+    action = torch.zeros(4, 12)
+    expected = baseline.step(action).reward
+    actual = treatment.step(action).reward
+    torch.testing.assert_close(actual, expected - expected_cost)
+
+
 def test_climb_reward_preserves_flat_when_foot_hits_a_wall():
     baseline = _batch_task(terrain=True)
     treatment = _batch_task(terrain=True)
@@ -150,48 +168,6 @@ def test_climb_reward_preserves_flat_when_foot_hits_a_wall():
     actual = treatment.step(action).reward
     torch.testing.assert_close(actual[:2], expected[:2], rtol=0, atol=0)
     assert (actual[2:] < expected[2:]).all()
-
-
-def test_climb_reward_only_changes_fast_forward_motion_at_nominal_height():
-    baseline = _batch_task(terrain=True)
-    treatment = _batch_task(terrain=True)
-    mask = climb_terrain_mask(torch.arange(4), ("stairs",) * 4, include_rough=True)
-    treatment._climb_terrain_mask = mask
-    treatment._climb_posture_scales = climb_posture_scales(mask, (1.0, 0.5, 1.0))
-    treatment.config = replace(
-        treatment.config,
-        climb_min_forward_m_s=0.4,
-        feet_stumble=0.1,
-        feet_stumble_climb_only=True,
-    )
-    for task in (baseline, treatment):
-        task.control = replace(task.control, base_height_range_m=(0.16, 0.30))
-        task._height_commands_m = torch.tensor([0.27, 0.27, 0.18, 0.27])
-        task.commands[:] = torch.tensor([[0.0, 0, 0], [0.4, 0, 0], [0.5, 0, 0], [0.5, 0, 0]])
-        task.config = replace(task.config, base_height=1.0)
-        task.robot.get_links_net_contact_force()[:, task.feet[0], 0] = 5.0
-    action = torch.zeros(4, 12)
-    delta = treatment.step(action).reward - baseline.step(action).reward
-    expected = 0.5 * (0.35 - 0.27) ** 2 - 0.1
-    torch.testing.assert_close(delta[:3], torch.zeros(3), rtol=0, atol=0)
-    torch.testing.assert_close(delta[3], torch.tensor(expected))
-
-
-def test_hip_position_cost_changes_only_the_moving_reward_rows():
-    baseline = _batch_task(terrain=False)
-    treatment = _batch_task(terrain=False)
-    commands = torch.tensor([[0.35, 0, 0], [0.75, 0, 0], [0.35, 0.2, 0], [0, 0, 0]])
-    for task in (baseline, treatment):
-        task.commands.copy_(commands)
-    treatment.config = replace(treatment.config, hip_pos=0.3)
-    treatment._hip_indices = (0, 3, 6, 9)
-    treatment._nominal_hip_pos = torch.zeros(4)
-    errors = treatment.state.joint_pos[:, treatment._hip_indices]
-    expected_cost = errors.square().sum(dim=-1) * torch.tensor([0.3, 0.3, 0.15, 0.0])
-    action = torch.zeros(4, 12)
-    expected = baseline.step(action).reward
-    actual = treatment.step(action).reward
-    torch.testing.assert_close(actual, expected - expected_cost)
 
 
 def test_noise_changes_only_actor_heights():
@@ -223,6 +199,123 @@ def test_delayed_crossing_starts_between_regular_command_updates():
     task.episode_steps.fill_(3)
     task._sample_commands(torch.zeros_like(eligible))
     torch.testing.assert_close(task.commands[1], task.terrain.crossing_commands[1])
+
+
+def test_climb_reward_only_changes_fast_forward_motion_at_nominal_height():
+    baseline = _batch_task(terrain=True)
+    treatment = _batch_task(terrain=True)
+    mask = climb_terrain_mask(torch.arange(4), ("stairs",) * 4, include_rough=True)
+    treatment._climb_terrain_mask = mask
+    treatment._climb_posture_scales = climb_posture_scales(mask, (1.0, 0.5, 1.0))
+    treatment.config = replace(
+        treatment.config,
+        climb_min_forward_m_s=0.4,
+        feet_stumble=0.1,
+        feet_stumble_climb_only=True,
+    )
+    for task in (baseline, treatment):
+        task.control = replace(task.control, base_height_range_m=(0.16, 0.30))
+        task._height_commands_m = torch.tensor([0.27, 0.27, 0.18, 0.27])
+        task.commands[:] = torch.tensor([[0.0, 0, 0], [0.4, 0, 0], [0.5, 0, 0], [0.5, 0, 0]])
+        task.config = replace(task.config, base_height=1.0)
+        task.robot.get_links_net_contact_force()[:, task.feet[0], 0] = 5.0
+    action = torch.zeros(4, 12)
+    delta = treatment.step(action).reward - baseline.step(action).reward
+    expected = 0.5 * (0.35 - 0.27) ** 2 - 0.1
+    torch.testing.assert_close(delta[:3], torch.zeros(3), rtol=0, atol=0)
+    torch.testing.assert_close(delta[3], torch.tensor(expected))
+
+
+def test_maneuver_honors_terrain_entry_and_updates_bootstrap_commands():
+    task = _batch_task(terrain=True)
+    eligible = torch.tensor([True, False, False, False])
+    task.terrain.crossing[:2] = True
+    task.terrain.crossing_commands[:2] = torch.tensor([0.5, 0.0, 0.0])
+    task._terrain_maneuvers = TerrainManeuvers(eligible, 1.0, 0.04, task.control.period_s, 3)
+    task._terrain_maneuvers.reset(torch.ones_like(eligible))
+    task.commands[:2] = task.terrain.crossing_commands[:2]
+    task.command_steps = 10
+
+    transition = task.step(torch.zeros(4, 12))
+
+    assert not transition.terminated[0] and not transition.truncated[0]
+    torch.testing.assert_close(task.commands[0], torch.zeros(3))
+    torch.testing.assert_close(task.commands[1], task.terrain.crossing_commands[1])
+    torch.testing.assert_close(transition.next_critic_obs[0, :3], torch.zeros(3))
+    torch.testing.assert_close(task.observations()[0][0, :3], torch.zeros(3))
+
+
+def test_maneuver_waits_until_the_existing_crossing_pause_finishes():
+    task = _batch_task(terrain=True)
+    eligible = torch.tensor([True, False, False, False])
+    task.terrain.crossing[0] = True
+    task._terrain_maneuvers = TerrainManeuvers(eligible, 1.0, 0.04, task.control.period_s, 3)
+    task._terrain_maneuvers.reset(torch.ones_like(eligible))
+    task.crossing_pause_steps = 2
+    task.episode_steps[0] = 2
+    task._sample_commands(torch.zeros_like(eligible))
+    assert task._terrain_maneuvers.start_step[0] == -1
+    torch.testing.assert_close(task.commands[0], torch.zeros(3))
+    task.episode_steps[0] = 4
+    task._sample_commands(torch.zeros_like(eligible))
+    assert task._terrain_maneuvers.start_step[0] == 4
+
+
+def test_maneuver_waits_for_randomized_entry_before_starting():
+    task = _batch_task(terrain=True)
+    eligible = torch.tensor([True, False, False, False])
+    task.terrain.crossing[0] = True
+    task._terrain_entry = TerrainEntryRandomization(eligible, 3, 0.0, seed=1)
+    task._terrain_entry.wait_steps[0] = 3
+    task._terrain_maneuvers = TerrainManeuvers(eligible, 1.0, 0.04, task.control.period_s, 3)
+    task._terrain_maneuvers.reset(torch.ones_like(eligible))
+    task.episode_steps[0] = 2
+    task._sample_commands(torch.zeros_like(eligible))
+    assert task._terrain_maneuvers.start_step[0] == -1
+    torch.testing.assert_close(task.commands[0], torch.zeros(3))
+    task.episode_steps[0] = 3
+    task._sample_commands(torch.zeros_like(eligible))
+    assert task._terrain_maneuvers.start_step[0] == 3
+
+
+def test_maneuver_sequence_is_seeded_bounded_and_reset_per_episode():
+    eligible = torch.tensor([True, False, True])
+    course = torch.tensor([[1.0, 0, 0], [0.5, 0, 0], [0.4, 0, 0]])
+    schedule = TerrainManeuvers(eligible, 1.0, 0.9, 0.2, 1)
+    duplicate = TerrainManeuvers(eligible, 1.0, 0.9, 0.2, 1)
+    for candidate in (schedule, duplicate):
+        candidate.reset(torch.ones_like(eligible))
+    sampled_phases = []
+    torch.testing.assert_close(schedule.first_turn, duplicate.first_turn)
+    before_entry = schedule.commands(course, torch.full((3,), 3), torch.full((3,), 0.8))
+    torch.testing.assert_close(before_entry, course)
+
+    def command(step):
+        commands = schedule.commands(course, torch.full((3,), step), torch.ones(3))
+        sampled_phases.append(schedule.phase.clone())
+        return commands
+
+    entering = command(5)
+    torch.testing.assert_close(entering[eligible], torch.zeros(2, 3))
+    torch.testing.assert_close(entering[~eligible], course[~eligible])
+    first = command(5 + schedule.stop_steps)
+    second = command(5 + schedule.stop_steps + schedule.turn_steps)
+    torch.testing.assert_close(first[eligible, 0], torch.tensor([0.8, 0.32]))
+    torch.testing.assert_close(second[eligible, 0], torch.tensor([1.0, 0.48]))
+    torch.testing.assert_close(first[eligible, 1:], -second[eligible, 1:])
+    torch.testing.assert_close(command(5 + schedule.stop_steps + 2 * schedule.turn_steps), course)
+    schedule.reset(torch.tensor([True, False, False]))
+    assert schedule.start_step.tolist() == [-1, -1, 5]
+    torch.testing.assert_close(
+        schedule.commands(course, torch.tensor([0, 20, 20]), torch.ones(3)), course
+    )
+    counts = maneuver_step_counts(
+        torch.stack(sampled_phases), torch.tensor([1, 0, 1]), ("flat", "rough")
+    )
+    assert counts == {
+        "flat": {"stop": 0, "first_turn": 0, "second_turn": 0, "resumed": 0},
+        "rough": {"stop": 2, "first_turn": 2, "second_turn": 2, "resumed": 2},
+    }
 
 
 def test_slip_cost_uses_consecutive_support_and_clears_on_reset():

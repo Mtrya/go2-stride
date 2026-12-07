@@ -43,6 +43,7 @@ class VelocityTrackingConfig:
     stand_still: float = 0.0
     tracking_linear: float = 1.5
     tracking_linear_error_scale: float = 0.25
+    flat_sprint_tracking: float = 0.0
     stop_linear_error_scale: float | None = None
     tracking_yaw: float = 0.8
     stop_yaw_error_scale: float | None = None
@@ -72,6 +73,8 @@ class VelocityTrackingConfig:
     def __post_init__(self) -> None:
         if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
             raise ValueError("Linear tracking squared-error scale must be finite and positive")
+        if not isfinite(self.flat_sprint_tracking) or self.flat_sprint_tracking < 0:
+            raise ValueError("Flat sprint tracking weight must be finite and nonnegative")
         for axis, stop_scale in (
             ("linear", self.stop_linear_error_scale),
             ("yaw", self.stop_yaw_error_scale),
@@ -716,6 +719,11 @@ class Go2VelocityTracking:
             - config.torque * torque.square().sum(dim=-1)
             - config.fall * terminated
         )
+        if config.flat_sprint_tracking:
+            sprint = (self.commands[:, 0] >= 1.8) & (self.commands[:, 1:] == 0).all(dim=-1)
+            if self.terrain is not None:
+                sprint = sprint & ~self.terrain.crossing
+            reward -= config.flat_sprint_tracking * torch.where(sprint, tracking_error_sq[:, 0], 0)
         if config.stand_still:
             stopping = (self.commands == 0).all(dim=-1)
             self._zero_motion_steps.copy_(torch.where(stopping, self._zero_motion_steps + 1, 0))

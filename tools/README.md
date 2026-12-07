@@ -135,9 +135,42 @@ With the option enabled, each rollout records
 by terrain and show how many robot control steps sampled each part of the
 maneuver. Check these before interpreting policy performance.
 
-For a development comparison, use the same checkpoint, training budget and
-seeds with `maneuver_fraction` set to 0 and 0.15. Use the fixed acceptance
-cases `ramp`, `rough` and `rubble` to compare on-terrain stops, oblique
-tracking, route completion and falls. Also replay `stairs`, `obstacles`,
-`stand` and `running-stop` to check for changes in capabilities outside
-the training intervention. Retain trajectory CSVs and follow-view videos.
+For the development comparison, use the two files from the
+[published comparison archive](https://github.com/Mtrya/go2-stride/releases/download/go2-perceptive-terrain-commands/perception-terrain-command-results.tar.gz).
+Start from `full-speed-perceptive-terrain-command-control.toml` and remove
+`obstacle_start_hold_s`, `terrain_command_mix` and `posture_command_sampling`
+from its `[environment]` section. Save two copies as `control.toml` and
+`maneuver.toml`. The only difference is `maneuver_fraction = 0.15` under
+`[terrain]` in the second file. The initial weight is
+`perception-terrain-command-control/policy-0100.pt` from the same archive.
+Its SHA-256 is `852a387c94ce5d8094fe238e6a59f0a5874caebc894269b337437d8163987e94`.
+
+```sh
+weight=perception-terrain-command-control/policy-0100.pt
+for arm in control maneuver; do
+    uv run --locked python tools/check_init_policy.py "$arm.toml" "$weight" || exit
+done
+```
+
+After both compatibility checks pass, run both arms with the same two seeds,
+128 environments, 24 steps per rollout and 150 updates. These commands use
+fresh output directories and require the installed Genesis extra.
+
+```sh
+for seed in 1 2; do
+    for arm in control maneuver; do
+        run="runs/terrain-maneuver/$arm-$seed"
+        uv run --locked --extra genesis go2-genesis-train --device cuda \
+            --config "$arm.toml" --init-policy "$weight" --seed "$seed" \
+            --num-envs 128 --rollout-steps 24 --iterations 150 --output "$run" || exit
+        uv run --locked python tools/eval_acceptance.py "$run/policy-0150.pt" "$run/dev" \
+            --split dev --case ramp --case rough --case rubble --case stairs \
+            --case obstacles --case stand --case running-stop || exit
+    done
+done
+```
+
+Compare on-terrain stops, oblique tracking, route completion and falls for
+`ramp`, `rough` and `rubble`. Use `stairs`, `obstacles`, `stand` and
+`running-stop` to check for regressions in other capabilities. Retain the
+training logs, trajectory CSVs and follow-view videos for each seed.

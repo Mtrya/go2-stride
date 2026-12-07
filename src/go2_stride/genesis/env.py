@@ -493,6 +493,9 @@ class Go2VelocityTracking:
                 varying = (stopped & (draw < 0.6)) | (slow & (draw < 0.15))
                 target = torch.where(varying, target, STANDING_HEIGHT_TARGET_M)
                 target = torch.where(stopped & (draw < 0.2), low, target)
+            if self.config.stand_still:
+                changed_height = mask & (target != self._height_commands_m)
+                self._zero_motion_steps.masked_fill_(changed_height, 0)
             self._height_commands_m.copy_(torch.where(mask, target, self._height_commands_m))
         if self.config.turn_entry_flat_envs:
             self.turn_entry.apply(self.commands, self.episode_steps)

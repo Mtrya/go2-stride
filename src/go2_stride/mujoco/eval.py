@@ -163,6 +163,7 @@ def evaluate_policy_in_mujoco(
     lateral_push: LateralPush | None = None,
     motion_samples: list[MotionSample] | None = None,
     friction_scale: float = 1.0,
+    flat_forward_height: bool = False,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Run deterministic policy rollout in headless MuJoCo over ``schedule``."""
     if not schedule:
@@ -181,7 +182,7 @@ def evaluate_policy_in_mujoco(
     if not isfinite(friction_scale) or friction_scale <= 0:
         raise ValueError("Friction scale must be finite and positive")
     sim.model.geom_friction[:, 0] *= friction_scale
-    controller = MuJoCoPolicy(sim, policy, control)
+    controller = MuJoCoPolicy(sim, policy, control, flat_forward_height=flat_forward_height)
     segment_steps = [step_count(segment.duration_s, control.period_s) for segment in schedule]
     commands = np.repeat(
         [(segment.vx_m_s, segment.vy_m_s, segment.wz_rad_s) for segment in schedule],
@@ -435,6 +436,7 @@ def evaluate_checkpoint_in_mujoco(
     obstacle_clearance: list[ObstacleClearance] | None = None,
     lateral_push: LateralPush | None = None,
     motion_samples: list[MotionSample] | None = None,
+    flat_forward_height: bool = False,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Load a checkpoint from disk and evaluate it in headless MuJoCo."""
     policy, control = load_mujoco_policy(checkpoint_path)
@@ -448,6 +450,7 @@ def evaluate_checkpoint_in_mujoco(
         video_out=video_out,
         lateral_push=lateral_push,
         motion_samples=motion_samples,
+        flat_forward_height=flat_forward_height,
         obstacle_contacts=obstacle_contacts,
         obstacle_clearance=obstacle_clearance,
     )
@@ -515,6 +518,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Report the first contact with a named piece of generated terrain.",
     )
+    parser.add_argument(
+        "--flat-forward-height",
+        action="store_true",
+        help="Flatten the actor's forward heights to the ground height under the base",
+    )
     parser.add_argument("--video-out", type=Path, help="Optional path to write an MP4 follow view.")
     parser.add_argument(
         "--lateral-push",
@@ -565,8 +573,11 @@ def main(argv: list[str] | None = None) -> int:
         lateral_push=lateral_push,
         obstacle_contacts=obstacles,
         obstacle_clearance=clearance,
+        flat_forward_height=args.flat_forward_height,
     )
     result = asdict(summary)
+    if args.flat_forward_height:
+        result["flat_forward_height"] = True
     if lateral_push is not None:
         result["lateral_push"] = asdict(lateral_push)
     if obstacles is not None:

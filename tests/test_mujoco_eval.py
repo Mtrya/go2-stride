@@ -256,3 +256,28 @@ def test_checkpoint_accepts_high_speed_and_crouch_schedule(tmp_path) -> None:
     assert [float(row["cmd_vx_m_s"]) for row in rows] == [0.0] * 2 + [2.0] * 2
     for row in rows:
         assert float(row["meas_base_height_m"]) == pytest.approx(float(row["base_z_m"]))
+
+
+def test_flat_preview_changes_sensor_input_on_the_same_obstacle_scene(tmp_path) -> None:
+    torch.manual_seed(4)
+    probes = ((0.35, -0.1), (0.91, 0.1))
+    policy = ActorCritic(
+        PolicyConfig(actor_obs_size=45 + len(probes), forward_height_probes_m=probes)
+    )
+    control = ControlConfig()
+    schedule = (CommandSegment(0.20, 0, 0, 0),)
+
+    flat = generate_terrain(tmp_path / "flat", "flat")
+    _, flat_full = evaluate_policy_in_mujoco(policy, control, schedule, flat)
+    _, flat_masked = evaluate_policy_in_mujoco(
+        policy, control, schedule, flat, flat_forward_height=True
+    )
+    assert flat_full == flat_masked
+
+    stairs = generate_terrain(tmp_path / "stairs", "stairs", "rough-development")
+    _, full = evaluate_policy_in_mujoco(policy, control, schedule, stairs)
+    _, masked = evaluate_policy_in_mujoco(
+        policy, control, schedule, stairs, flat_forward_height=True
+    )
+    assert len(full) == len(masked) == 10
+    assert full[-1].base_z_m != pytest.approx(masked[-1].base_z_m, abs=1e-5)

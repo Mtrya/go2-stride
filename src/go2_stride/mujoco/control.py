@@ -43,7 +43,12 @@ class MuJoCoPolicy:
     """Keep the actor state and previous action across accepted control ticks."""
 
     def __init__(
-        self, sim: Go2MuJoCoSim, policy: ActorCritic | ActionBlendPolicy, control: ControlConfig
+        self,
+        sim: Go2MuJoCoSim,
+        policy: ActorCritic | ActionBlendPolicy,
+        control: ControlConfig,
+        *,
+        flat_forward_height: bool = False,
     ) -> None:
         forward_probes = policy.config.forward_height_probes_m
         if (
@@ -55,7 +60,11 @@ class MuJoCoPolicy:
             )
         self.sim = sim
         self.policy = policy
-        self._height_sensor = MuJoCoHeightSensor(sim, forward_probes) if forward_probes else None
+        if flat_forward_height and not forward_probes:
+            raise ValueError("A flat preview requires a checkpoint with forward height probes")
+        self._flat_forward_height = flat_forward_height
+        offsets = ((0.0, 0.0),) if flat_forward_height else forward_probes
+        self._height_sensor = MuJoCoHeightSensor(sim, offsets) if offsets else None
         self.period_s = control.period_s
         self._control = control
         self._substeps = step_count(control.period_s, sim.dt_s)
@@ -112,9 +121,12 @@ class MuJoCoPolicy:
         )
         if self._height_sensor is not None:
             heights = self._height_sensor.measure(state)
-            heights = scale_height_contrast(
-                heights, self.policy.config.forward_height_contrast_scale
-            )
+            if self._flat_forward_height:
+                heights = np.repeat(heights, len(self.policy.config.forward_height_probes_m))
+            else:
+                heights = scale_height_contrast(
+                    heights, self.policy.config.forward_height_contrast_scale
+                )
             observation = np.concatenate((observation, heights))
         tensor = torch.as_tensor(
             observation,

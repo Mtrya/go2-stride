@@ -27,6 +27,7 @@ from go2_stride.mujoco.eval import (
     save_trajectory_csv,
 )
 from go2_stride.mujoco.policy import load_mujoco_policy
+from go2_stride.mujoco.sim import ObstacleContact
 from go2_stride.mujoco.terrain import TERRAIN_SETS, generate_terrain
 
 SPLITS = {"dev": "rough-development", "held-out": "rough-held-out"}
@@ -318,7 +319,14 @@ def _missing_capability(case: Case, control: ControlConfig) -> list[str]:
 
 
 def evaluate_case(
-    case: Case, policy, control: ControlConfig, output: Path, split: str, *, video: bool
+    case: Case,
+    policy,
+    control: ControlConfig,
+    output: Path,
+    split: str,
+    *,
+    video: bool,
+    flat_forward_height: bool,
 ) -> dict:
     missing = _missing_capability(case, control)
     if missing:
@@ -331,6 +339,7 @@ def evaluate_case(
     clearance: list[ObstacleClearance] | None = (
         [] if case.terrain in ("stairs", "obstacles") else None
     )
+    contacts: list[ObstacleContact] = []
     rollout, trajectory = evaluate_policy_in_mujoco(
         policy,
         control,
@@ -339,6 +348,8 @@ def evaluate_case(
         stop_on_fall=True,
         foot_samples=feet,
         motion_samples=motion,
+        obstacle_contacts=contacts,
+        flat_forward_height=flat_forward_height,
         obstacle_clearance=clearance,
         lateral_push=case.push,
         friction_scale=case.friction_scale,
@@ -424,6 +435,7 @@ def evaluate_case(
                 (*schedule[:-1], replace(STOP, duration_s=schedule[-1].duration_s)),
                 scene,
                 motion_samples=zero_motion,
+                flat_forward_height=flat_forward_height,
             )
             full_start = sum(step_count(seg.duration_s, control.period_s) for seg in schedule[:-1])
             paired_end = min(len(zero_motion), len(motion), full_start + 10)
@@ -432,9 +444,14 @@ def evaluate_case(
             torque_delta = _rms(np.array(full_torque) - zero_torque) if full_torque else None
             if torque_delta is None or torque_delta < 0.5:
                 reasons.append("no_measurable_command_response")
-            _, flat_full = evaluate_policy_in_mujoco(policy, control, schedule)
+            _, flat_full = evaluate_policy_in_mujoco(
+                policy, control, schedule, flat_forward_height=flat_forward_height
+            )
             _, flat_zero = evaluate_policy_in_mujoco(
-                policy, control, (*schedule[:-1], replace(STOP, duration_s=schedule[-1].duration_s))
+                policy,
+                control,
+                (*schedule[:-1], replace(STOP, duration_s=schedule[-1].duration_s)),
+                flat_forward_height=flat_forward_height,
             )
             flat_end = min(
                 len(flat_full), len(flat_zero), full_start + step_count(0.6, control.period_s)
@@ -478,6 +495,7 @@ def evaluate_case(
             schedule,
             scene,
             video_out=output / "failure.mp4",
+            flat_forward_height=flat_forward_height,
             lateral_push=case.push,
             friction_scale=case.friction_scale,
         )
@@ -491,6 +509,7 @@ def evaluate_case(
         "rollout": payload,
         "clearance": asdict(clearance[0]) if clearance else None,
         "route_completed": route_met,
+        "first_obstacle_contact": asdict(contacts[0]) if contacts else None,
         "phases": phases,
     }
 
@@ -504,8 +523,15 @@ def main(argv: list[str] | None = None) -> int:
         "--case", choices=cases("dev"), action="append", help="Repeat to select multiple cases"
     )
     parser.add_argument("--no-video", action="store_true", help="Skip rendering failed cases")
+    parser.add_argument(
+        "--flat-forward-height",
+        action="store_true",
+        help="Replace forward geometry with a flat surface under the base",
+    )
     args = parser.parse_args(argv)
     policy, control = load_mujoco_policy(args.checkpoint)
+    if args.flat_forward_height and not policy.config.forward_height_probes_m:
+        parser.error("--flat-forward-height requires a checkpoint with forward height probes")
     args.output.mkdir(parents=True, exist_ok=False)
     with args.checkpoint.open("rb") as checkpoint:
         digest = file_digest(checkpoint, "sha256").hexdigest()
@@ -519,6 +545,7 @@ def main(argv: list[str] | None = None) -> int:
             args.output / name,
             args.split,
             video=not args.no_video,
+            flat_forward_height=args.flat_forward_height,
         )
         reasons = results[name]["reasons"]
         print(f"{name}: {'FAIL ' + ', '.join(reasons) if reasons else 'PASS'}", flush=True)
@@ -542,6 +569,7 @@ def main(argv: list[str] | None = None) -> int:
         "checkpoint_sha256": digest,
         "split": args.split,
         "groups": grouped,
+        "forward_height": "flat" if args.flat_forward_height else "actual",
         "acceptance": {
             "passed": sum(result["passed"] for result in acceptance),
             "total": len(acceptance),

@@ -9,7 +9,7 @@ This directory is for standalone scripts that support training and validation, s
 uv run --locked python tools/eval_acceptance.py policy.pt go2-acceptance-dev --split dev
 ```
 
-Use `--case` to select individual scenarios, `--no-video` for trace-only runs, and `--split held-out` for final validation. Read the [acceptance criteria and frozen-policy example](../docs/experiments/acceptance-baseline.md) before comparing checkpoints.
+Use `--case` to select individual scenarios, `--no-video` for trace-only runs, and `--split held-out` for final validation. Repeat a forward-height checkpoint with `--flat-forward-height` to remove the geometry ahead of the base from its input while keeping the same collision scene. Read the [acceptance criteria and frozen-policy example](../docs/experiments/acceptance-baseline.md) before comparing checkpoints.
 
 ## Compare foot motion before obstacle contact
 

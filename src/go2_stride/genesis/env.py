@@ -12,6 +12,12 @@ import torch
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
 from go2_stride.genesis.hip_reward import moving_hip_position_cost
+from go2_stride.genesis.perception_noise import (
+    HeightScanNoise,
+    HeightScanNoiseConfig,
+    TerrainEntryRandomization,
+    validate_terrain_entry_offset,
+)
 from go2_stride.genesis.terrain_rewards import (
     climb_posture_scales,
     climb_terrain_mask,
@@ -86,8 +92,20 @@ class VelocityTrackingConfig:
     penalize_pure_yaw_stance: bool = False
     turn_entry_flat_envs: int = 0
     turn_entry_order: str = "stop-last"
+    height_scan_noise: HeightScanNoiseConfig = HeightScanNoiseConfig()
+    terrain_entry_max_wait_s: float = 0.0
+    terrain_entry_max_offset_m: float = 0.0
 
     def __post_init__(self) -> None:
+        if isinstance(self.height_scan_noise, dict):
+            object.__setattr__(
+                self, "height_scan_noise", HeightScanNoiseConfig(**self.height_scan_noise)
+            )
+        for value in (self.terrain_entry_max_wait_s, self.terrain_entry_max_offset_m):
+            if not isfinite(value) or value < 0:
+                raise ValueError(
+                    "Terrain entry wait and spawn offset must be finite and nonnegative"
+                )
         if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
             raise ValueError("Linear tracking squared-error scale must be finite and positive")
         if not isfinite(self.flat_sprint_tracking) or self.flat_sprint_tracking < 0:
@@ -219,7 +237,7 @@ class Go2VelocityTracking:
         import mujoco
 
         from go2_stride.genesis.terrain import TerrainCurriculum
-        from go2_stride.mujoco.terrain import KINDS
+        from go2_stride.mujoco.terrain import KINDS, ROUGH_KINDS, TERRAIN_SETS
 
         if config.command_anchor[0] > control.forward_speed_limit_m_s or (
             config.command_ranges is not None
@@ -234,18 +252,44 @@ class Go2VelocityTracking:
             self._tensor(forward_height_probes_m) if forward_height_probes_m else None
         )
         self._forward_height_contrast_scale = forward_height_contrast_scale
+        self._height_scan_noise = None
+        if config.height_scan_noise.enabled:
+            if self._forward_probes is None:
+                raise ValueError("Height scan noise requires forward height probes")
+            self._height_scan_noise = HeightScanNoise(
+                config.height_scan_noise, num_envs, self.device, terrain_seed + 1
+            )
         self.max_episode_steps = round(config.episode_s / control.period_s)
         self.command_steps = round(config.command_hold_s / control.period_s)
         if self.max_episode_steps < 1 or self.command_steps < 1:
             raise ValueError("Episode and command durations must span at least one control step")
         pause_s = terrain_config.crossing_pause_s if terrain_config is not None else 0.0
         self.crossing_pause_steps = round(pause_s / control.period_s)
+        max_wait_steps = round(config.terrain_entry_max_wait_s / control.period_s)
+        max_offset_m = config.terrain_entry_max_offset_m
+        entry_randomization = bool(max_wait_steps or max_offset_m)
+        if config.terrain_entry_max_wait_s and not max_wait_steps:
+            raise ValueError("The terrain entry wait must span at least one control step")
         if (
             pause_s
             and not 0 < self.crossing_pause_steps < self.max_episode_steps - self.command_steps
         ):
             raise ValueError(
                 "The crossing pause must span at least one step and allow time to resume"
+            )
+        if (
+            max_wait_steps
+            and max_wait_steps
+            + (self.command_steps + self.crossing_pause_steps if self.crossing_pause_steps else 0)
+            >= self.max_episode_steps
+        ):
+            raise ValueError("Terrain entry wait and crossing pause must leave time to move")
+        if terrain_config is None and entry_randomization:
+            raise ValueError("Terrain entry randomization requires a terrain curriculum")
+        if terrain_config is not None and max_offset_m:
+            terrain_parameters, _ = TERRAIN_SETS[terrain_config.course_split]
+            validate_terrain_entry_offset(
+                max_offset_m, GO2_STANDING_BASE_POS_M[0], terrain_parameters.start_x_m
             )
 
         scene_file = default_go2_scene_path()
@@ -412,6 +456,18 @@ class Go2VelocityTracking:
             self._climb_posture_scales = climb_posture_scales(
                 self._climb_terrain_mask, climb_scales
             )
+        self._terrain_entry = None
+        if entry_randomization:
+            eligible = torch.isin(
+                self.terrain.kind,
+                self.terrain.kind.new_tensor(
+                    [KINDS.index(kind) for kind in ("stairs", "obstacles", *ROUGH_KINDS)]
+                ),
+            )
+            eligible[self.terrain.platform_indices] = False
+            self._terrain_entry = TerrainEntryRandomization(
+                eligible, max_wait_steps, max_offset_m, terrain_seed + 2
+            )
         all_envs = torch.ones(num_envs, dtype=torch.bool, device=self.device)
         self._reset(all_envs)
         self._sample_commands(all_envs)
@@ -447,6 +503,8 @@ class Go2VelocityTracking:
         spawn_position = self.state.base_pos[0].clone()
         if self.terrain is not None:
             spawn_position[1] -= self.terrain.origin_y()[0]
+        if self._terrain_entry is not None:
+            spawn_position[0] -= self._terrain_entry.offset_m[0]
         genesis["initial_base_position_m"] = spawn_position.tolist()
         mujoco_model["initial_base_position_m"] = list(GO2_STANDING_BASE_POS_M)
 
@@ -501,10 +559,15 @@ class Go2VelocityTracking:
 
     def _reset(self, done: torch.Tensor) -> None:
         qpos = self.initial_qpos
+        if self._height_scan_noise is not None:
+            self._height_scan_noise.reset(done)
         if self.terrain is not None:
             qpos = qpos.repeat(self.num_envs, 1)
             x, y, z = self.base_qpos_xyz
             qpos[:, y] += self.terrain.origin_y()
+            if self._terrain_entry is not None:
+                self._terrain_entry.reset(done)
+                qpos[:, x] += self._terrain_entry.offset_m
             if self.terrain.platform_start_xz is not None:
                 indices = self.terrain.platform_indices
                 start_x, height = self.terrain.platform_start_xz
@@ -548,16 +611,24 @@ class Go2VelocityTracking:
             commands = torch.where(
                 anchor_sample < self.config.command_anchor_fraction, self.command_anchor, commands
             )
+        command_mask = mask
         if self.terrain is not None:
             crossing_command = self.terrain.crossing_commands
+            crossing_steps = self.episode_steps
+            if self._terrain_entry is not None:
+                waiting = self._terrain_entry.waiting(crossing_steps)
+                crossing_command = torch.where(waiting[:, None], 0, crossing_command)
+                crossing_steps = crossing_steps - self._terrain_entry.wait_steps
+                command_mask = command_mask | self._terrain_entry.eligible
             if self.crossing_pause_steps:
-                paused = (self.episode_steps >= self.command_steps) & (
-                    self.episode_steps < self.command_steps + self.crossing_pause_steps
+                paused = (crossing_steps >= self.command_steps) & (
+                    crossing_steps < self.command_steps + self.crossing_pause_steps
                 )
                 crossing_command = torch.where(paused[:, None], 0, crossing_command)
                 mask = mask | self.terrain.crossing
+                command_mask = command_mask | self.terrain.crossing
             commands = torch.where(self.terrain.crossing[:, None], crossing_command, commands)
-        self.commands.copy_(torch.where(mask[:, None], commands, self.commands))
+        self.commands.copy_(torch.where(command_mask[:, None], commands, self.commands))
         if self.control.base_height_range_m is not None:
             low, high = self.control.base_height_range_m
             target = torch.empty_like(self._height_commands_m).uniform_(low, high)
@@ -574,7 +645,20 @@ class Go2VelocityTracking:
             return self.config.base_height_target_m
         return self._height_commands_m
 
-    def observations(self) -> tuple[torch.Tensor, torch.Tensor]:
+    def set_training_update(self, completed_updates: int) -> None:
+        if self._height_scan_noise is not None:
+            self._height_scan_noise.set_update(completed_updates)
+
+    def perception_noise_metrics(self) -> dict | None:
+        noise = self._height_scan_noise
+        if noise is None:
+            return None
+        return {
+            "scale": noise.scale,
+            "active_modes": torch.stack([(noise.mode == i).sum() for i in range(3)]).tolist(),
+        }
+
+    def observations(self, *, perturb_actor: bool = True) -> tuple[torch.Tensor, torch.Tensor]:
         state = self.state
         actor_obs = observation_torch(
             self.commands,
@@ -586,6 +670,7 @@ class Go2VelocityTracking:
             self.control,
             self.target_base_height_m,
         )
+        critic_frame = actor_obs
         if self._forward_probes is not None:
             positions = heading_probe_positions_xy(
                 state.base_pos, state.base_quat, self._forward_probes
@@ -595,11 +680,29 @@ class Go2VelocityTracking:
                 if self.terrain is not None
                 else torch.zeros_like(positions[..., 0])
             )
-            height = scale_height_contrast(
-                state.base_pos[:, 2:3] - ground_height, self._forward_height_contrast_scale
-            )
-            actor_obs = torch.cat((actor_obs, height), dim=-1)
-        critic_inputs = (actor_obs, state.base_velocity * self.control.observation_scales.lin_vel)
+            base_z = state.base_pos[:, 2:3]
+            heights = base_z - ground_height
+            contrast = self._forward_height_contrast_scale
+            critic_frame = torch.cat((actor_obs, scale_height_contrast(heights, contrast)), dim=-1)
+            actor_obs = critic_frame
+            noise = self._height_scan_noise
+            if perturb_actor and noise is not None and noise.scale:
+                shifted_heights = (
+                    base_z - self.terrain.height_at(noise.positions(positions))
+                    if self.terrain is not None and noise.config.position_std_m
+                    else heights
+                )
+                actor_obs = torch.cat(
+                    (
+                        critic_frame[:, : self.control.proprioceptive_size],
+                        scale_height_contrast(noise.heights(shifted_heights), contrast),
+                    ),
+                    dim=-1,
+                )
+        critic_inputs = (
+            critic_frame,
+            state.base_velocity * self.control.observation_scales.lin_vel,
+        )
         if self.terrain is not None:
             critic_inputs += (self.terrain.critic_heights(state.base_pos, state.base_quat),)
         return actor_obs, torch.cat(critic_inputs, dim=-1)
@@ -871,7 +974,7 @@ class Go2VelocityTracking:
             if config.penalize_pure_yaw_stance:
                 reward -= config.lateral_stance_penalty * overlong_s.sum(dim=1)
         self.previous_action = action.clone()
-        _, next_critic_obs = self.observations()
+        _, next_critic_obs = self.observations(perturb_actor=False)
         next_critic_obs = next_critic_obs.masked_fill(terminated[:, None], 0)
 
         done = terminated | truncated
@@ -882,7 +985,7 @@ class Go2VelocityTracking:
         self._reset(done)
         self._sample_commands(done | (self.episode_steps % self.command_steps == 0))
         self.state = self._read_state()
-        # Critic inputs start with the actor frame, whose first fields are the
+        # Critic inputs start with the clean frame, whose first fields are the
         # scaled commands. Only these fields change for continuing environments;
         # ended rows keep their pre-reset timeout target or terminated zeros.
         command_fields = slice(0, len(COMMAND_LIMITS))

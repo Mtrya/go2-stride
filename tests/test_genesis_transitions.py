@@ -6,13 +6,17 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from go2_stride.genesis.env import Go2VelocityTracking, State, VelocityTrackingConfig
+from go2_stride.genesis.perception_noise import (
+    HeightScanNoise,
+    HeightScanNoiseConfig,
+    TerrainEntryRandomization,
+)
+from go2_stride.genesis.terrain_rewards import climb_posture_scales, climb_terrain_mask
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScales
 
 
 def _batch_task(*, terrain: bool):
-    pytest.importorskip("genesis")
-    from go2_stride.genesis.env import Go2VelocityTracking, State, VelocityTrackingConfig
-
     task = Go2VelocityTracking.__new__(Go2VelocityTracking)
     task.num_envs = 4
     task.device = "cpu"
@@ -55,6 +59,8 @@ def _batch_task(*, terrain: bool):
     task._stair_indices = None
     task._forward_probes = torch.tensor([[0.25, 0.0]]) if terrain else None
     task._forward_height_contrast_scale = 1.0
+    task._height_scan_noise = None
+    task._terrain_entry = None
     task.base_qpos_xyz = (0, 1, 2)
     task.initial_qpos = torch.tensor(
         [0.0, 0.0, 0.27, 1.0, 0.0, 0.0, 0.0, *task.control.nominal_joint_pos_rad]
@@ -125,6 +131,98 @@ def _batch_task(*, terrain: bool):
             advance=advance,
         )
     return task
+
+
+def test_climb_reward_preserves_flat_when_foot_hits_a_wall():
+    baseline = _batch_task(terrain=True)
+    treatment = _batch_task(terrain=True)
+    names = ("flat", "ramp", "obstacles", "rubble")
+    mask = climb_terrain_mask(torch.arange(4), names, include_rough=True)
+    treatment._climb_terrain_mask = mask
+    treatment._climb_posture_scales = climb_posture_scales(mask, (0.0, 0.5, 0.5))
+    treatment.config = replace(treatment.config, feet_stumble=0.1, feet_stumble_climb_only=True)
+    for task in (baseline, treatment):
+        force = task.robot.get_links_net_contact_force()
+        force[:, task.feet[0], :2] = torch.tensor([3.0, 4.0])
+        task.config = replace(task.config, base_height=1.0)
+    action = torch.zeros(4, 12)
+    expected = baseline.step(action).reward
+    actual = treatment.step(action).reward
+    torch.testing.assert_close(actual[:2], expected[:2], rtol=0, atol=0)
+    assert (actual[2:] < expected[2:]).all()
+
+
+def test_climb_reward_only_changes_fast_forward_motion_at_nominal_height():
+    baseline = _batch_task(terrain=True)
+    treatment = _batch_task(terrain=True)
+    mask = climb_terrain_mask(torch.arange(4), ("stairs",) * 4, include_rough=True)
+    treatment._climb_terrain_mask = mask
+    treatment._climb_posture_scales = climb_posture_scales(mask, (1.0, 0.5, 1.0))
+    treatment.config = replace(
+        treatment.config,
+        climb_min_forward_m_s=0.4,
+        feet_stumble=0.1,
+        feet_stumble_climb_only=True,
+    )
+    for task in (baseline, treatment):
+        task.control = replace(task.control, base_height_range_m=(0.16, 0.30))
+        task._height_commands_m = torch.tensor([0.27, 0.27, 0.18, 0.27])
+        task.commands[:] = torch.tensor([[0.0, 0, 0], [0.4, 0, 0], [0.5, 0, 0], [0.5, 0, 0]])
+        task.config = replace(task.config, base_height=1.0)
+        task.robot.get_links_net_contact_force()[:, task.feet[0], 0] = 5.0
+    action = torch.zeros(4, 12)
+    delta = treatment.step(action).reward - baseline.step(action).reward
+    expected = 0.5 * (0.35 - 0.27) ** 2 - 0.1
+    torch.testing.assert_close(delta[:3], torch.zeros(3), rtol=0, atol=0)
+    torch.testing.assert_close(delta[3], torch.tensor(expected))
+
+
+def test_hip_position_cost_changes_only_the_moving_reward_rows():
+    baseline = _batch_task(terrain=False)
+    treatment = _batch_task(terrain=False)
+    commands = torch.tensor([[0.35, 0, 0], [0.75, 0, 0], [0.35, 0.2, 0], [0, 0, 0]])
+    for task in (baseline, treatment):
+        task.commands.copy_(commands)
+    treatment.config = replace(treatment.config, hip_pos=0.3)
+    treatment._hip_indices = (0, 3, 6, 9)
+    treatment._nominal_hip_pos = torch.zeros(4)
+    errors = treatment.state.joint_pos[:, treatment._hip_indices]
+    expected_cost = errors.square().sum(dim=-1) * torch.tensor([0.3, 0.3, 0.15, 0.0])
+    action = torch.zeros(4, 12)
+    expected = baseline.step(action).reward
+    actual = treatment.step(action).reward
+    torch.testing.assert_close(actual, expected - expected_cost)
+
+
+def test_noise_changes_only_actor_heights():
+    task = _batch_task(terrain=True)
+    clean_actor, clean_critic = task.observations()
+    task._height_scan_noise = HeightScanNoise(
+        HeightScanNoiseConfig(large_std_m=0.12), task.num_envs, task.device, seed=1
+    )
+    task._height_scan_noise.mode.fill_(2)
+    actor, critic = task.observations()
+    width = task.control.proprioceptive_size
+    torch.testing.assert_close(actor[:, :width], clean_actor[:, :width])
+    assert not torch.equal(actor[:, width:], clean_actor[:, width:])
+    torch.testing.assert_close(critic, clean_critic)
+    torch.testing.assert_close(task.observations(perturb_actor=False)[0], clean_actor)
+
+
+def test_delayed_crossing_starts_between_regular_command_updates():
+    task = _batch_task(terrain=True)
+    eligible = torch.tensor([True, True, False, False])
+    task.terrain.crossing[:2] = True
+    task._terrain_entry = TerrainEntryRandomization(eligible, 3, 0.1, seed=1)
+    task._terrain_entry.wait_steps[:2] = torch.tensor([1, 3])
+    task._terrain_entry.offset_m[:2] = torch.tensor([0.10, -0.05])
+    task.episode_steps.copy_(torch.tensor([1, 1, 1, 1]))
+    task._sample_commands(torch.zeros_like(eligible))
+    torch.testing.assert_close(task.commands[0], task.terrain.crossing_commands[0])
+    torch.testing.assert_close(task.commands[1], torch.zeros_like(task.commands[1]))
+    task.episode_steps.fill_(3)
+    task._sample_commands(torch.zeros_like(eligible))
+    torch.testing.assert_close(task.commands[1], task.terrain.crossing_commands[1])
 
 
 def test_slip_cost_uses_consecutive_support_and_clears_on_reset():

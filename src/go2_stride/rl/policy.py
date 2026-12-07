@@ -13,6 +13,7 @@ from torch.distributions import Normal
 from torch.nn.functional import softplus
 
 from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE, ControlConfig
+from go2_stride.perception import height_grid_shape
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ class PolicyConfig:
     normalize_observations: bool = False
     forward_height_contrast_scale: float = 1.0
     forward_height_encoder_sizes: tuple[int, ...] = ()
+    forward_height_encoder: str = "mlp"
 
     def __post_init__(self) -> None:
         if min(self.actor_obs_size, self.critic_obs_size, self.action_size) < 1:
@@ -58,6 +60,12 @@ class PolicyConfig:
             raise ValueError("Forward height encoder layer widths must be positive integers")
         if encoder_sizes and (not probes or self.actor_history not in ("none", "gru")):
             raise ValueError("The forward height encoder requires probes and an MLP or GRU actor")
+        if self.forward_height_encoder not in ("mlp", "cnn"):
+            raise ValueError("The forward height encoder must be mlp or cnn")
+        if self.forward_height_encoder == "cnn":
+            if len(encoder_sizes) < 2:
+                raise ValueError("The CNN needs convolution channels and an output feature width")
+            height_grid_shape(probes)
         object.__setattr__(self, "forward_height_encoder_sizes", encoder_sizes)
         window_hidden_sizes = tuple(self.window_hidden_sizes)
         if not window_hidden_sizes or any(
@@ -92,11 +100,43 @@ def _mlp(input_size: int, hidden_sizes: tuple[int, ...], output_size: int) -> nn
 
 
 def _encode_forward_height(
-    observations: torch.Tensor, proprioceptive_size: int, height_encoder: nn.Sequential
+    observations: torch.Tensor, proprioceptive_size: int, height_encoder: nn.Module
 ) -> torch.Tensor:
     proprioception = observations[..., :proprioceptive_size]
     height_features = height_encoder(observations[..., proprioceptive_size:])
     return torch.cat((proprioception, height_features), dim=-1)
+
+
+class HeightGridEncoder(nn.Module):
+    """Extract local terrain features and retain their position relative to the body."""
+
+    def __init__(self, config: PolicyConfig) -> None:
+        super().__init__()
+        self.grid_shape = height_grid_shape(config.forward_height_probes_m)
+        *channels, self.output_size = config.forward_height_encoder_sizes
+        layers = []
+        in_channels = 1
+        for out_channels in channels:
+            layers.extend((nn.Conv2d(in_channels, out_channels, 3, padding=1), nn.ELU()))
+            in_channels = out_channels
+        rows, columns = self.grid_shape
+        self.network = nn.Sequential(
+            *layers,
+            nn.AvgPool2d(2, ceil_mode=True),
+            nn.Flatten(),
+            nn.Linear(in_channels * ((rows + 1) // 2) * ((columns + 1) // 2), self.output_size),
+        )
+
+    def forward(self, heights: torch.Tensor) -> torch.Tensor:
+        features = self.network(heights.reshape(-1, 1, *self.grid_shape))
+        return features.reshape(*heights.shape[:-1], self.output_size)
+
+
+def _forward_height_encoder(config: PolicyConfig) -> nn.Module:
+    if config.forward_height_encoder == "cnn":
+        return HeightGridEncoder(config)
+    sizes = config.forward_height_encoder_sizes
+    return _mlp(len(config.forward_height_probes_m), sizes[:-1], sizes[-1])
 
 
 class RunningMeanStd(nn.Module):
@@ -136,7 +176,7 @@ class ForwardProbeActor(nn.Module):
         super().__init__()
         self.proprioceptive_size = config.proprioceptive_size
         sizes = config.forward_height_encoder_sizes
-        self.height_encoder = _mlp(len(config.forward_height_probes_m), sizes[:-1], sizes[-1])
+        self.height_encoder = _forward_height_encoder(config)
         self.network = _mlp(
             self.proprioceptive_size + sizes[-1], config.hidden_sizes, config.action_size
         )
@@ -177,7 +217,7 @@ class RecurrentActor(nn.Module):
         input_size = config.actor_obs_size
         self.height_encoder = None
         if sizes:
-            self.height_encoder = _mlp(len(config.forward_height_probes_m), sizes[:-1], sizes[-1])
+            self.height_encoder = _forward_height_encoder(config)
             input_size = self.proprioceptive_size + sizes[-1]
         self.cell = nn.GRUCell(input_size, config.history_size)
         self.network = _mlp(config.history_size, (96,), config.action_size)
@@ -294,7 +334,11 @@ def forward_grid_config(
     config: PolicyConfig, probes: tuple[tuple[float, float], ...]
 ) -> PolicyConfig:
     """Return ``config`` with a different forward-height probe grid."""
-    if config.actor_history != "none" or not config.forward_height_encoder_sizes:
+    if (
+        config.actor_history != "none"
+        or config.forward_height_encoder != "mlp"
+        or not config.forward_height_encoder_sizes
+    ):
         raise ValueError("Re-gridding requires an MLP actor with a forward-height encoder")
     count = len(probes)
     return replace(

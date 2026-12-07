@@ -33,6 +33,7 @@ def test_probe_dropout_keeps_proprioception_and_critic_inputs() -> None:
     env.previous_action = torch.zeros(2, 12)
     env._forward_probes = torch.tensor([[0.25, 0.0], [0.40, 0.0]])
     env._forward_height_contrast_scale = 1.0
+    env._height_scan_noise = None
     env.terrain = SimpleNamespace(
         height_at=lambda _: torch.tensor([[0.02, 0.08]] * 2),
         critic_heights=lambda *_: torch.zeros(2, 12),
@@ -49,3 +50,6 @@ def test_probe_dropout_keeps_proprioception_and_critic_inputs() -> None:
     torch.testing.assert_close(actor[0, -2:], torch.tensor([0.3, 0.3]), rtol=0, atol=0)
     torch.testing.assert_close(actor[1], reference[1], rtol=0, atol=0)
     torch.testing.assert_close(masked_critic, critic, rtol=0, atol=0)
+    clean_actor, clean_critic = env.observations(perturb_actor=False)
+    torch.testing.assert_close(clean_actor, reference, rtol=0, atol=0)
+    torch.testing.assert_close(clean_critic, critic, rtol=0, atol=0)

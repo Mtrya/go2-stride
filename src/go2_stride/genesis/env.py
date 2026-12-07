@@ -64,6 +64,7 @@ class VelocityTrackingConfig:
     foot_air_time: float = 0.4
     stair_hind_clearance: float = 0.0
     obstacle_swing_clearance: float = 0.0
+    obstacle_top_slip: float = 0.0
     obstacle_lane_centering: float = 0.0
     diagonal_contact: float = 0.1
     flat_forward_diagonal_bonus: float = 0.0
@@ -95,6 +96,8 @@ class VelocityTrackingConfig:
             raise ValueError("Stair hind-foot clearance weight must be finite and nonnegative")
         if not isfinite(self.obstacle_swing_clearance) or self.obstacle_swing_clearance < 0:
             raise ValueError("Obstacle swing clearance weight must be finite and nonnegative")
+        if not isfinite(self.obstacle_top_slip) or self.obstacle_top_slip < 0:
+            raise ValueError("Obstacle top slip weight must be finite and nonnegative")
         if not isfinite(self.obstacle_lane_centering) or self.obstacle_lane_centering < 0:
             raise ValueError("Obstacle lane centering weight must be finite and nonnegative")
         for value in (self.flat_forward_diagonal_bonus, self.flat_forward_front_hind_penalty):
@@ -363,11 +366,14 @@ class Go2VelocityTracking:
         if self.terrain is not None and config.stair_hind_clearance:
             self._stair_indices = (self.terrain.kind == KINDS.index("stairs")).nonzero().flatten()
         self._obstacle_indices = None
-        if self.terrain is not None and config.obstacle_swing_clearance:
+        if self.terrain is not None and (
+            config.obstacle_swing_clearance or config.obstacle_top_slip
+        ):
             obstacle_indices = (self.terrain.kind == KINDS.index("obstacles")).nonzero().flatten()
             if obstacle_indices.numel():
                 self._obstacle_indices = obstacle_indices
-                self._obstacle_lookahead_m = self._tensor([[0.06], [0.12]])
+                if config.obstacle_swing_clearance:
+                    self._obstacle_lookahead_m = self._tensor([[0.06], [0.12]])
         if (
             config.foot_slip
             or self._stair_indices is not None
@@ -381,6 +387,10 @@ class Go2VelocityTracking:
             self._hind_radii_m = self._tensor([sphere.data[0] for sphere in self._hind_spheres])
         if self._obstacle_indices is not None:
             self._foot_radii_m = self._tensor([sphere.data[0] for sphere in self._foot_spheres])
+            if config.obstacle_top_slip:
+                self._previous_obstacle_top = torch.full_like(
+                    self.air_time_s[self._obstacle_indices], -1, dtype=torch.long
+                )
         if self.terrain is not None and any(
             scale != 1.0
             for scale in (
@@ -509,6 +519,8 @@ class Go2VelocityTracking:
             self._pure_yaw_stance_time_s.masked_fill_(done[:, None], 0)
         if self.config.foot_slip:
             self._previous_foot_support.masked_fill_(done[:, None], False)
+        if self.config.obstacle_top_slip and self._obstacle_indices is not None:
+            self._previous_obstacle_top.masked_fill_(done[self._obstacle_indices, None], -1)
         self.episode_steps.masked_fill_(done, 0)
         if self.config.obstacle_start_hold_s:
             sampled = torch.randint(
@@ -757,7 +769,8 @@ class Go2VelocityTracking:
         previous_feet = self._hind_foot_centers() if measure_hind_clearance else None
         previous_obstacle_feet = (
             self._obstacle_foot_centers()
-            if config.obstacle_swing_clearance and self._obstacle_indices is not None
+            if (config.obstacle_swing_clearance or config.obstacle_top_slip)
+            and self._obstacle_indices is not None
             else None
         )
         previous_foot_xy = None
@@ -861,10 +874,21 @@ class Go2VelocityTracking:
             )
         if previous_obstacle_feet is not None:
             support = contact[self._obstacle_indices]
-            reward[self._obstacle_indices] -= (
-                config.obstacle_swing_clearance
-                * self._obstacle_clearance_cost(previous_obstacle_feet, support)
-            )
+            if config.obstacle_swing_clearance:
+                reward[self._obstacle_indices] -= (
+                    config.obstacle_swing_clearance
+                    * self._obstacle_clearance_cost(previous_obstacle_feet, support)
+                )
+            if config.obstacle_top_slip:
+                feet = self._obstacle_foot_centers()
+                tops = self.terrain.obstacle_top_indices(
+                    feet, self._foot_radii_m, self._obstacle_indices
+                ).masked_fill(~support, -1)
+                same_top = (tops >= 0) & (tops == self._previous_obstacle_top)
+                speed = (feet[..., :2] - previous_obstacle_feet[..., :2]) / self.control.period_s
+                cost = speed.square().sum(dim=-1).masked_fill(~same_top, 0).sum(dim=-1)
+                reward[self._obstacle_indices] -= config.obstacle_top_slip * cost
+                self._previous_obstacle_top.copy_(tops)
         if config.obstacle_lane_centering and self.terrain is not None:
             reward -= config.obstacle_lane_centering * self.terrain.obstacle_lane_centering_cost(
                 state.base_pos, self.commands

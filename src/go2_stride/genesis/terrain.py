@@ -304,6 +304,25 @@ class TerrainCurriculum:
         probes = heading_probe_positions_xy(base_pos, quat_wxyz, self._probes)
         return base_pos[:, 2:3] - self.height_at(probes)
 
+    def obstacle_top_indices(
+        self, foot_centers_m: torch.Tensor, foot_radii_m: torch.Tensor, env_indices: torch.Tensor
+    ) -> torch.Tensor:
+        """Find the box under each sphere whose bottom is close to its top."""
+        courses, levels = self._physical_course[env_indices], self.level[env_indices]
+        x, y, top, hx, hy, _ = self._surfaces[courses, levels].unbind(dim=-1)
+        dx = foot_centers_m[..., 0, None] - x[:, None]
+        dy = foot_centers_m[..., 1, None] - self._origin_y[courses, levels, None, None]
+        dy = dy - y[:, None]
+        bottom = foot_centers_m[..., 2] - foot_radii_m
+        touching = (
+            (dx.abs() <= hx[:, None])
+            & (dy.abs() <= hy[:, None])
+            & (top[:, None] > 0)
+            & ((bottom[..., None] - top[:, None]).abs() <= 0.005)
+        )
+        indices = torch.arange(top.shape[-1], device=top.device)
+        return torch.where(touching, indices, -1).amax(dim=-1)
+
     def route_status(self, base_pos: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         outside = self._route_lateral_offset_m(base_pos) > self._route_half_width_m[self.kind]
         crossed = (base_pos[:, 0] >= self._finish_x[self._physical_course, self.level]) & ~outside

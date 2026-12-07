@@ -127,6 +127,42 @@ def _batch_task(*, terrain: bool):
     return task
 
 
+def test_obstacle_top_slip_penalizes_only_consecutive_support_on_the_same_box():
+    from go2_stride.genesis.terrain import TerrainCurriculum
+
+    control = _batch_task(terrain=True)
+    treatment = _batch_task(terrain=True)
+    treatment.config = replace(treatment.config, obstacle_top_slip=0.1)
+    treatment._obstacle_indices = torch.tensor([0, 2])
+    treatment._foot_radii_m = torch.full((4,), 0.02)
+    treatment._previous_obstacle_top = torch.tensor([[0, 1, 0, -1], [0, -1, -1, -1]])
+    curriculum = TerrainCurriculum.__new__(TerrainCurriculum)
+    curriculum._physical_course = torch.zeros(4, dtype=torch.long)
+    curriculum.level = torch.zeros(4, dtype=torch.long)
+    curriculum._origin_y = torch.tensor([[1.0]])
+    curriculum._surfaces = torch.tensor(
+        [[[[0.4, 0.0, 0.13, 0.1, 0.5, 0.0], [0.7, 0.0, 0.13, 0.1, 0.5, 0.0]]]]
+    )
+    treatment.terrain.obstacle_top_indices = curriculum.obstacle_top_indices
+    feet = torch.tensor(
+        [
+            [[0.4, 1.0, 0.15], [0.4, 1.0, 0.15], [0.4, 1.0, 0.07], [0.4, 1.0, 0.15]],
+            [[0.4, 1.0, 0.15], [0.4, 1.0, 0.15], [0.4, 1.0, 0.15], [0.4, 1.0, 0.15]],
+        ]
+    )
+    treatment._obstacle_foot_centers = feet.clone
+    treatment.scene.step = lambda: feet.add_(torch.tensor([0.02, 0.0, 0.0]))
+    for task in (control, treatment):
+        task.robot.get_links_net_contact_force()[0, 1:4, 2] = 2.0
+        task.robot.get_links_net_contact_force()[2, 1, 2] = 2.0
+    action = torch.zeros(4, 12)
+    baseline = control.step(action).reward
+    outcome = treatment.step(action).reward
+    torch.testing.assert_close(outcome, baseline - torch.tensor([0.1, 0, 0.1, 0]))
+    # Row 2 times out. Its contact history must not carry into the new episode.
+    assert treatment._previous_obstacle_top.tolist() == [[0, 0, -1, -1], [-1, -1, -1, -1]]
+
+
 def test_slip_cost_uses_consecutive_support_and_clears_on_reset():
     control = _batch_task(terrain=False)
     test = _batch_task(terrain=False)

@@ -120,3 +120,13 @@ uv run --locked python tools/eval_acceptance.py perception-run/policy-0300.pt pr
 仅把台阶课程集中于高档依然未给 120 mm 提供实采样本。下一轮固定四分之一的台阶环境从最高档坡脚出发，每次结果后仍回到同一完整路线。其余训练环境沿用上轮配置和进阶。 [固定采样实现](https://github.com/Mtrya/go2-stride/issues/389)
 
 同一末权重在四组台阶首次接触之前，对真实支逐帧固定本体状态、指令与上一动作，仅更换前视张量。四组的关节目标峰值差为 0.252–0.518 rad，跨全部控制帧和关节的 RMS 为 0.069–0.084 rad。最大的差值落在前足关节。实际前视的重算输出在每帧均与运行控制器的有界动作一致。这一干预直接定位到接触前的策略输出变化，与两支独立回放的足端轨迹和清障率相互补充。 [相同状态的动作目标和复跑脚本](https://github.com/Mtrya/go2-stride/releases/download/go2-perceptive-upper-stairs/perception-upper-stairs-same-state-actions.tar.gz)
+
+### 120 mm 固定采样与完整清障
+
+从收窄高台阶末权重继续 150 次，102 个台阶环境中 25 个固定从 120 mm 完整路线起点出发。最高档有 3 次通过和 151 次失败。第 50、100 次完整开发集均为 8/17，通过三项静止、走到小跑、连续跑停、六向组合、连续起伏和横向推力。第 150 次回到 5/17。原 9.6 s 规程和多指令 120 mm 用例仍失败。 [三个检查点、训练曝光和回放](https://github.com/Mtrya/go2-stride/releases/tag/go2-perceptive-120mm-stairs)
+
+单独延长稳定前进诊断至 18.6 s 后，第 50 和 100 次在 240／280 mm 两种踏面、0.30／0.34 m/s 两档上分别真实前视 3/4、遮蔽 0/4。所有真实分支无摔倒，完整清障用时 11.24–14.92 s。前视遮蔽使用同一权重、几何和指令。另行回放的纯本体观察策略四组均未清障，末位置 0.48–0.69 m。 [280 mm 踏面完整录像](https://github.com/Mtrya/go2-stride/releases/download/go2-perceptive-120mm-stairs/perception-fixed-high-120-overview.mp4)
+
+第 50 次前视权重，较早首次接触前的四组前足相对机身最大差为前后 71–104 mm、垂直 34–48 mm。在真实分支每个共同接触前状态固定本体观测、指令和上一动作，仅替换前视张量，单关节位置目标最大差 0.201–0.226 rad。真实前视的动作目标复算与运行控制器逐帧一致。 [同状态和纯本体的并行对照](https://github.com/Mtrya/go2-stride/releases/tag/go2-perceptive-120mm-stairs)
+
+Genesis 的默认回合长 12 s，部分开发清障要到 12 s 后。以第 50 次权重安排 12／18 s 回合时长对照，继续使用固定 120 mm 环境并保留既定开发规程。同步复查慢速触地奖励的迁移回归。 [低速触地奖励问题](https://github.com/Mtrya/go2-stride/issues/391)

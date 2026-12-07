@@ -17,6 +17,7 @@ from go2_stride.interface import (
     COMMAND_LIMITS,
     COMMAND_MIN,
     OBSERVATION_SIZE,
+    STANDING_HEIGHT_TARGET_M,
     ControlConfig,
     joint_targets_torch,
     observation_torch,
@@ -39,6 +40,7 @@ class VelocityTrackingConfig:
     command_anchor: tuple[float, float, float] = (0.0, 0.0, 0.0)
     command_anchor_fraction: float = 0.0
     base_height_target_m: float = 0.25
+    stand_still: float = 0.0
     tracking_linear: float = 1.5
     tracking_linear_error_scale: float = 0.25
     stop_linear_error_scale: float | None = None
@@ -84,6 +86,8 @@ class VelocityTrackingConfig:
         for value in (self.flat_forward_diagonal_bonus, self.flat_forward_front_hind_penalty):
             if not isfinite(value) or value < 0:
                 raise ValueError("Forward contact pattern weights must be finite and nonnegative")
+        if not isfinite(self.stand_still) or self.stand_still < 0:
+            raise ValueError("Stand-still weight must be finite and nonnegative")
         if not isfinite(self.foot_slip) or self.foot_slip < 0:
             raise ValueError("Foot slip weight must be finite and nonnegative")
         if not isfinite(self.lateral_stance_penalty) or self.lateral_stance_penalty < 0:
@@ -291,6 +295,10 @@ class Go2VelocityTracking:
             )
             self._pure_yaw_velocity_sums = torch.zeros(2, 2, device=self.device)
         self.episode_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
+        if config.stand_still:
+            self._zero_motion_steps = torch.zeros_like(self.episode_steps)
+            self._stand_delay_steps = max(1, round(0.24 / control.period_s))
+            self._nominal_qpos = self._tensor(control.nominal_joint_pos_rad)
         if config.turn_entry_flat_envs:
             flat_envs = (
                 torch.arange(num_envs, device=self.device)
@@ -432,6 +440,8 @@ class Go2VelocityTracking:
         if self.config.foot_slip:
             self._previous_foot_support.masked_fill_(done[:, None], False)
         self.episode_steps.masked_fill_(done, 0)
+        if self.config.stand_still:
+            self._zero_motion_steps.masked_fill_(done, 0)
 
     def _sample_commands(self, mask: torch.Tensor) -> None:
         unit = torch.rand_like(self.commands)
@@ -471,6 +481,9 @@ class Go2VelocityTracking:
         if self.control.base_height_range_m is not None:
             low, high = self.control.base_height_range_m
             target = torch.empty_like(self._height_commands_m).uniform_(low, high)
+            if self.config.stand_still:
+                changed_height = mask & (target != self._height_commands_m)
+                self._zero_motion_steps.masked_fill_(changed_height, 0)
             self._height_commands_m.copy_(torch.where(mask, target, self._height_commands_m))
         if self.config.turn_entry_flat_envs:
             self.turn_entry.apply(self.commands, self.episode_steps)
@@ -695,6 +708,17 @@ class Go2VelocityTracking:
             - config.torque * torque.square().sum(dim=-1)
             - config.fall * terminated
         )
+        if config.stand_still:
+            stopping = (self.commands == 0).all(dim=-1)
+            self._zero_motion_steps.copy_(torch.where(stopping, self._zero_motion_steps + 1, 0))
+            settled = self._zero_motion_steps >= self._stand_delay_steps
+            unsupported = (~contact).to(action.dtype).mean(dim=-1)
+            speed = (state.joint_vel / 4.0).square().mean(dim=-1)
+            nominal_height = abs(self.target_base_height_m - STANDING_HEIGHT_TARGET_M) <= 0.025
+            posture = (state.joint_pos - self._nominal_qpos).square().mean(dim=-1)
+            reward -= (
+                config.stand_still * settled * (unsupported + speed + posture * nominal_height)
+            )
         if previous_feet is not None:
             hind_support = contact[self._stair_indices, 2:]
             reward[self._stair_indices] -= config.stair_hind_clearance * self._hind_clearance_cost(

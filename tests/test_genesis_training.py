@@ -3,6 +3,7 @@
 import json
 
 import pytest
+import torch
 
 
 @pytest.mark.parametrize("actor_history", ("none", "ssm"))
@@ -55,3 +56,34 @@ normalize_observations = true
     assert policy.critic_normalizer.count.item() == 32
     assert replay([str(checkpoint)]) == 0
     assert '"finite": true' in capsys.readouterr().out
+
+
+def test_new_height_target_restarts_the_standing_settle_window() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.interface import ControlConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            4,
+            ControlConfig(base_height_range_m=(0.16, 0.30)),
+            VelocityTrackingConfig(stand_still=0.9, command_mode_weights=(0, 0, 0, 1, 0)),
+        )
+        previous_height = env.target_base_height_m.clone()
+        env._zero_motion_steps.fill_(50)
+        selected = torch.tensor([True, False, True, False])
+        torch.manual_seed(17)
+        env._sample_commands(selected)
+        changed = env.target_base_height_m != previous_height
+        torch.testing.assert_close(changed, torch.tensor([True, False, True, False]))
+        torch.testing.assert_close(env._zero_motion_steps, torch.tensor([0, 50, 0, 50]))
+        assert not env.commands.any()
+
+        # The identical target does not interrupt a subsequent settled window.
+        env._zero_motion_steps.fill_(50)
+        torch.manual_seed(17)
+        env._sample_commands(selected)
+        torch.testing.assert_close(env._zero_motion_steps, torch.full((4,), 50))
+    finally:
+        gs.destroy()

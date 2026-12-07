@@ -5,6 +5,7 @@ import csv
 import json
 from dataclasses import asdict
 from hashlib import file_digest
+from math import sqrt
 from pathlib import Path
 
 from go2_stride.mujoco.eval import (
@@ -17,6 +18,34 @@ from go2_stride.mujoco.eval import (
 )
 from go2_stride.mujoco.obstacle_contacts import TopContact, summarize_top_contacts
 from go2_stride.mujoco.policy import load_mujoco_policy
+
+
+def lateral_diagnostics(trace, terrain, clearance_s):
+    goal_x_m = terrain["route_goal_x_m"]
+    half_width_m = terrain["route_half_width_m"]
+    exit_row = next((row for row in trace if abs(row.base_y_m) > half_width_m), None)
+    goal_row = next((row for row in trace if row.base_x_m >= goal_x_m), None)
+    stop_s = min(
+        (row.sim_time_s for row in (exit_row, goal_row) if row is not None),
+        default=float("inf"),
+    )
+    approach = [row for row in trace if row.cmd_vx_m_s > 0 and row.sim_time_s <= stop_s]
+    return {
+        "first_exit": asdict(exit_row) if exit_row is not None else None,
+        "first_goal": asdict(goal_row) if goal_row is not None else None,
+        "all_feet_clear_in_lane": clearance_s is not None
+        and (exit_row is None or clearance_s < exit_row.sim_time_s),
+        "max_abs_base_y_m": max((abs(row.base_y_m) for row in trace), default=None),
+        "approach": {
+            "steps": len(approach),
+            "max_abs_base_y_m": max((abs(row.base_y_m) for row in approach), default=None),
+            "body_lateral_velocity_rmse_m_s": (
+                sqrt(sum((r.meas_vy_m_s - r.cmd_vy_m_s) ** 2 for r in approach) / len(approach))
+                if approach
+                else None
+            ),
+        },
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -69,6 +98,9 @@ def main(argv: list[str] | None = None) -> int:
         ),
         "first_contact": asdict(first_contact[0]) if first_contact else None,
         "clearance": asdict(clearance[0]) if clearance else None,
+        "lateral": lateral_diagnostics(
+            trace, terrain, clearance[0].first_all_feet_clear_s if clearance else None
+        ),
         "foot_placement": summarize_top_contacts(tops, control.period_s),
     }
     (args.output / "summary.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")

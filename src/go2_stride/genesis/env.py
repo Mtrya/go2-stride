@@ -43,6 +43,7 @@ class VelocityTrackingConfig:
     stand_still: float = 0.0
     terrain_command_mix: float = 0.0
     posture_command_sampling: bool = False
+    slow_posture_sampling_fraction: float = 0.15
     tracking_linear: float = 1.5
     tracking_linear_error_scale: float = 0.25
     stop_linear_error_scale: float | None = None
@@ -93,6 +94,8 @@ class VelocityTrackingConfig:
             raise ValueError("Stand-still weight must be finite and nonnegative")
         if not 0 <= self.terrain_command_mix <= 1:
             raise ValueError("Terrain command mixing probability must be within [0, 1]")
+        if not 0 <= self.slow_posture_sampling_fraction <= 1:
+            raise ValueError("Slow posture sampling probability must be within [0, 1]")
         if not isfinite(self.foot_slip) or self.foot_slip < 0:
             raise ValueError("Foot slip weight must be finite and nonnegative")
         if not isfinite(self.lateral_stance_penalty) or self.lateral_stance_penalty < 0:
@@ -495,7 +498,9 @@ class Go2VelocityTracking:
                 stopped = (commands == 0).all(dim=-1)
                 slow = (commands[:, 0].abs() <= 0.5) & (commands[:, 1:].abs().amax(-1) <= 0.25)
                 draw = torch.rand_like(target)
-                varying = (stopped & (draw < 0.6)) | (slow & (draw < 0.15))
+                varying = torch.where(
+                    stopped, draw < 0.6, slow & (draw < self.config.slow_posture_sampling_fraction)
+                )
                 target = torch.where(varying, target, STANDING_HEIGHT_TARGET_M)
                 target = torch.where(stopped & (draw < 0.2), low, target)
             if self.config.stand_still:

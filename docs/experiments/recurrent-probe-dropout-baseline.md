@@ -81,3 +81,20 @@ Weiyi Wang 在 Colab Tesla T4 上用提交 `a660f4c` 运行四组续训。两组
 四个权重都能用此前的前视信息调整碰障前动作。保留历史使两个权重的整段通过结果朝不同方向变化。遮挡训练种子 2 在替换后于清阶前跌倒，对照种子 1 换前换后均清阶，只有保留历史的一支在清阶后跌倒。现有观察支持这个场景下的历史作用，训练收益的机制仍需跨种子和高难度场景验证。
 
 配对用 MuJoCo 4.1.0 WASM CPU，复用第 `8de3e4f` 版控制和场景生成代码。按归档原生回放逐项核对，八支保留历史回放的首碰、清阶、结束步数、摔倒与通过判定全部一致。本轮使用探索种子，未调用 #372 的预留场景。 [16 支回放、权重哈希与复跑命令](https://github.com/Mtrya/go2-stride/releases/tag/go2-368-history-intervention)
+
+## 三条代表性录像的复跑命令
+
+从 [配对发布包](https://github.com/Mtrya/go2-stride/releases/tag/go2-probe-dropout-368-pair) 解出权重。在已配置原生 MuJoCo 和 FFmpeg 的 Linux 环境中执行。每次保留同一场景的完整前视 CSV 及遮挡对照 CSV，只给选定的遮挡回放渲染录像。
+
+```sh
+replay_stair() {
+  MUJOCO_GL=egl uv run --locked python tools/eval_probe_dropout_pair.py \
+    "probe-dropout-output/$1/policy-0300.pt" "video-$1" \
+    --course "$2" --mask start-0.92-duration-0.30 --video
+}
+replay_stair control-seed-1 stairs-80mm
+replay_stair dropout-seed-1 stairs-80mm
+replay_stair dropout-seed-2 stairs-87mm
+```
+
+每次生成 `summary.json`，录像位于对应场景的 `start-0.92-duration-0.30/rollout.mp4`。验收时核对摔倒、界内清阶与原归档的对应条目。

@@ -31,6 +31,11 @@ COURSES = {
         {"obstacle_height_m": 0.087, "obstacle_spacing_m": 0.52},
     ),
 }
+MASKS = {
+    f"start-{start:.2f}-duration-{duration:.2f}": (start, duration)
+    for start in (0.92, 1.58)
+    for duration in (0.12, 0.30, 0.50)
+}
 
 
 class TimedScan:
@@ -172,31 +177,37 @@ def main():
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--video", action="store_true")
+    parser.add_argument("--course", choices=COURSES, help="Replay only this terrain course")
+    parser.add_argument("--mask", choices=MASKS, help="Replay one mask and its unmasked control")
     args = parser.parse_args()
     torch.set_num_threads(1)
     policy, control = load_policy(args.checkpoint)
     args.output.mkdir()
     reports = {}
     for name, (kind, seed, dimensions) in COURSES.items():
+        if args.course is not None and name != args.course:
+            continue
         folder = args.output / name
         folder.mkdir()
         scene = generate_terrain(
             folder / "scene", kind, "exploration", seed=seed, parameter_overrides=dimensions
         )
-        full = replay(policy, control, scene, folder / "full", video=args.video)
+        full = replay(
+            policy, control, scene, folder / "full", video=args.video and args.mask is None
+        )
         cases = {"full": full[2]}
-        for start in (0.92, 1.58):
-            for duration in (0.12, 0.30, 0.50):
-                label = f"start-{start:.2f}-duration-{duration:.2f}"
-                masked = replay(
-                    policy,
-                    control,
-                    scene,
-                    folder / label,
-                    (start, duration),
-                    video=args.video and start == 0.92,
-                )
-                cases[label] = masked[2] | compare(full, masked, start, duration, control.period_s)
+        for label, (start, duration) in MASKS.items():
+            if args.mask is not None and label != args.mask:
+                continue
+            masked = replay(
+                policy,
+                control,
+                scene,
+                folder / label,
+                (start, duration),
+                video=args.video and (args.mask is not None or start == 0.92),
+            )
+            cases[label] = masked[2] | compare(full, masked, start, duration, control.period_s)
         reports[name] = cases
         print(f"GO2_GPU_EVAL {name}", flush=True)
     (args.output / "summary.json").write_text(json.dumps(reports, indent=2, allow_nan=False) + "\n")

@@ -51,6 +51,9 @@ class Case:
     push: PlanarPush | None = None
     friction_scale: float = 1.0
     extreme: bool = False
+    supplementary: bool = False
+    scene: str | None = None
+    scene_overrides: dict | None = None
 
 
 def cases(split: str) -> dict[str, Case]:
@@ -157,6 +160,14 @@ def cases(split: str) -> dict[str, Case]:
                 ("full-stick", CommandSegment(3, 2, 0.5, 1.5)),
             ),
             extreme=True,
+        ),
+        # Same ramp course and gates with the landing platform extended, so ramp
+        # tracking is reported separately from the 169 mm drop at the platform edge.
+        "ramp-platform": replace(
+            terrain["ramp"],
+            supplementary=True,
+            scene="ramp-platform",
+            scene_overrides={"ramp_platform_m": 4.0},
         ),
     }
 
@@ -331,11 +342,13 @@ def evaluate_case(
     missing = _missing_capability(case, control)
     if missing:
         return {"passed": False, "reasons": missing, "rollout": None}
-    scene_dir = output.parent / "scenes" / case.terrain
+    scene_dir = output.parent / "scenes" / (case.scene or case.terrain)
     scene = (
         scene_dir / "scene.xml"
         if scene_dir.is_dir()
-        else generate_terrain(scene_dir, case.terrain, SPLITS[split])
+        else generate_terrain(
+            scene_dir, case.terrain, SPLITS[split], parameter_overrides=case.scene_overrides or {}
+        )
     )
     scenario = json.loads((scene.parent / "terrain.json").read_text())
     schedule = tuple(segment for _, segment in case.segments)
@@ -554,7 +567,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         reasons = results[name]["reasons"]
         print(f"{name}: {'FAIL ' + ', '.join(reasons) if reasons else 'PASS'}", flush=True)
-    acceptance = [result for name, result in results.items() if not available[name].extreme]
+    acceptance = [
+        result
+        for name, result in results.items()
+        if not available[name].extreme and not available[name].supplementary
+    ]
     groups = {
         "standing": ("stand", "stop-after-lateral", "stop-after-yaw"),
         "speed_and_direction": ("walk-and-trot", "running-stop", "speed-change", "six-directions"),
@@ -562,6 +579,7 @@ def main(argv: list[str] | None = None) -> int:
         "terrain": ("ramp", "stairs", "obstacles", "rough", "rubble"),
         "perturbation": ("push-left", "push-forward", "low-friction", "high-friction"),
         "operator": ("extreme",),
+        "supplementary": ("ramp-platform",),
     }
     grouped = {
         name: {

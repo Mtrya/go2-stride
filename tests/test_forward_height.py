@@ -14,9 +14,17 @@ from go2_stride.perception import scale_height_contrast
 from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
 
 
-@pytest.mark.parametrize(("scale", "encoder_sizes"), ((1.0, ()), (4.0, ()), (1.0, (8, 4))))
+@pytest.mark.parametrize(
+    ("scale", "encoder_sizes", "actor_history", "history_size"),
+    (
+        (1.0, (), "none", 0),
+        (4.0, (), "none", 0),
+        (1.0, (8, 4), "none", 0),
+        (1.0, (8, 4), "gru", 16),
+    ),
+)
 def test_forward_height_checkpoint_uses_the_same_observations_in_evaluation(
-    tmp_path, scale, encoder_sizes
+    tmp_path, scale, encoder_sizes, actor_history, history_size
 ) -> None:
     offsets = ((0.25, 0.0), (0.43, 0.0), (0.68, 0.0))
     config = PolicyConfig(
@@ -24,6 +32,8 @@ def test_forward_height_checkpoint_uses_the_same_observations_in_evaluation(
         forward_height_probes_m=offsets,
         forward_height_contrast_scale=scale,
         forward_height_encoder_sizes=encoder_sizes,
+        actor_history=actor_history,
+        history_size=history_size,
     )
     control = ControlConfig()
     scene = generate_terrain(tmp_path / "stairs", "stairs")
@@ -46,10 +56,15 @@ def test_forward_height_checkpoint_uses_the_same_observations_in_evaluation(
     assert summary.finite and summary.completed_steps == 4
 
 
-def test_forward_encoder_actions_and_gradients_use_the_height_scan(tmp_path) -> None:
+@pytest.mark.parametrize(("actor_history", "history_size"), (("none", 0), ("gru", 16)))
+def test_forward_encoder_actions_and_gradients_use_the_height_scan(
+    tmp_path, actor_history, history_size
+) -> None:
     offsets = ((0.25, 0.0), (0.43, 0.0), (0.68, 0.0))
     model = build_model_settings(
-        {"policy": {"forward_height_probes_m": offsets, "forward_height_encoder_sizes": [8, 4]}}
+        {"policy": {"forward_height_probes_m": offsets, "forward_height_encoder_sizes": [8, 4]}},
+        actor_history=actor_history,
+        history_size=history_size,
     )
     scans = []
     for kind in ("flat", "stairs"):
@@ -63,7 +78,14 @@ def test_forward_encoder_actions_and_gradients_use_the_height_scan(tmp_path) -> 
     with torch.random.fork_rng():
         torch.manual_seed(7)
         policy = ActorCritic(model.policy_config)
-    action = policy(observations)
+    if actor_history == "gru":
+        initial = policy.initial_actor_state((2,))
+        done = torch.zeros((2, 2), dtype=torch.bool)
+        # Both actors see the same frame after the first scan. Only state can carry the difference.
+        frames = torch.stack((observations, observations[:1].expand_as(observations)))
+        action = policy.sequence_distribution(frames, initial, done).mean[-1].tanh()
+    else:
+        action = policy(observations)
     assert (action[0] - action[1]).abs().max() > 1e-6
     (action[0] - action[1]).square().sum().backward()
     assert all(

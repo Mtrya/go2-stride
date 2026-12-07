@@ -129,4 +129,4 @@ uv run --locked python tools/eval_acceptance.py perception-run/policy-0300.pt pr
 
 第 50 次前视权重，较早首次接触前的四组前足相对机身最大差为前后 71–104 mm、垂直 34–48 mm。在真实分支每个共同接触前状态固定本体观测、指令和上一动作，仅替换前视张量，单关节位置目标最大差 0.201–0.226 rad。真实前视的动作目标复算与运行控制器逐帧一致。 [同状态和纯本体的并行对照](https://github.com/Mtrya/go2-stride/releases/tag/go2-perceptive-120mm-stairs)
 
-Genesis 的默认回合长 12 s，部分开发清障要到 12 s 后。以第 50 次权重安排 12／18 s 回合时长对照，继续使用固定 120 mm 环境并保留既定开发规程。同步复查慢速触地奖励的迁移回归。 [低速触地奖励问题](https://github.com/Mtrya/go2-stride/issues/391)
+Genesis 的默认回合长 12 s，部分开发清障要到 12 s 后。以第 50 次权重安排 12／18 s 回合时长对照，继续使用固定 120 mm 环境并保留既定开发规程。启动前发现 2.0 m/s 遥控范围把 0.34 m/s 台阶指令排除在摆动触地奖励外。两支都改用已恢复原物理门槛的训练源码，再比较时长。 [低速触地奖励修复](https://github.com/Mtrya/go2-stride/pull/392)

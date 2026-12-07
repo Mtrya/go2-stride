@@ -7,7 +7,7 @@
 | 课程与指令采样 | [复杂地形课程与指令分布](curriculum/terrain-and-command-curricula.md) |
 | 奖励和仿真迁移 | [奖励与迁移审查](rewards-sim2sim/reward-and-transfer-review.md)、[台阶后足净空奖励](rewards-sim2sim/stair-hind-foot-clearance-reward.md) |
 | 流式控制 | [状态与优化审查](streaming-control/state-and-optimization-review.md) |
-| 感知步态 | [前视高度输入与融合](perceptive-locomotion/forward-height-and-fusion.md) |
+| 感知步态 | [前视高度输入与融合](perceptive-locomotion/forward-height-and-fusion.md)、[高程网格、编码融合与高障碍越障奖励设计](perceptive-locomotion/grid-encoder-and-obstacle-rewards.md) |
 
 阅读笔记应记录原文与相关章节或作者实现、核心方法和实验设置、适用边界，以及它改变了 Go2 Stride 的哪项假设、对照或实现选择。关联 GitHub 工单，并和对应实验记录互相链接。
 

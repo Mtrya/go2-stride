@@ -99,6 +99,7 @@ class MotionSample:
     nonfoot_terrain_contact: bool
     joints_at_limit: int
     actuator_torque_nm: tuple[float, ...]
+    pitch_rad: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -413,6 +414,8 @@ def _motion_sample(
             lower, upper = sim.model.jnt_range[joint_id]
             joint_at_limit += int(angle - lower <= 0.015 or upper - angle <= 0.015)
     joint_velocity = np.fromiter(telemetry.joint_vel_rad_s.values(), dtype=np.float64)
+    w, x, y, z = telemetry.base_quat_wxyz
+    pitch = np.arcsin(np.clip(2 * (w * y - z * x), -1.0, 1.0))
     return MotionSample(
         sim_time_s=telemetry.sim_time_s,
         joint_speed_rms_rad_s=float(np.sqrt(np.mean(joint_velocity**2))),
@@ -421,6 +424,7 @@ def _motion_sample(
         nonfoot_terrain_contact=nonfoot_contact,
         joints_at_limit=joint_at_limit,
         actuator_torque_nm=tuple(map(float, telemetry.actuator_ctrl_nm)),
+        pitch_rad=float(pitch),
     )
 
 

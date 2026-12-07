@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from go2_stride.genesis.terrain_rewards import climb_posture_scales, climb_terrain_mask
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScales
 
 
@@ -125,6 +126,25 @@ def _batch_task(*, terrain: bool):
             advance=advance,
         )
     return task
+
+
+def test_climb_reward_preserves_flat_when_foot_hits_a_wall():
+    baseline = _batch_task(terrain=True)
+    treatment = _batch_task(terrain=True)
+    names = ("flat", "ramp", "obstacles", "rubble")
+    mask = climb_terrain_mask(torch.arange(4), names, include_rough=True)
+    treatment._climb_terrain_mask = mask
+    treatment._climb_posture_scales = climb_posture_scales(mask, (0.0, 0.5, 0.5))
+    treatment.config = replace(treatment.config, feet_stumble=0.1, feet_stumble_climb_only=True)
+    for task in (baseline, treatment):
+        force = task.robot.get_links_net_contact_force()
+        force[:, task.feet[0], :2] = torch.tensor([3.0, 4.0])
+        task.config = replace(task.config, base_height=1.0)
+    action = torch.zeros(4, 12)
+    expected = baseline.step(action).reward
+    actual = treatment.step(action).reward
+    torch.testing.assert_close(actual[:2], expected[:2], rtol=0, atol=0)
+    assert (actual[2:] < expected[2:]).all()
 
 
 def test_slip_cost_uses_consecutive_support_and_clears_on_reset():

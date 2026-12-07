@@ -16,7 +16,7 @@ from pathlib import Path
 
 from go2_stride.interface import ControlConfig
 from go2_stride.perception import HEIGHT_PROBES_M
-from go2_stride.rl.policy import PolicyConfig, load_policy
+from go2_stride.rl.policy import PolicyConfig, forward_grid_config, load_policy
 
 CONFIG_SECTIONS = frozenset({"training", "environment", "terrain", "control", "policy", "ppo"})
 ALLOWED_POLICY_SETTINGS = frozenset(
@@ -113,7 +113,9 @@ def compatible_control(initial: ControlConfig, requested: ControlConfig) -> bool
     )
 
 
-def continuation_report(config_path: str | Path, checkpoint_path: str | Path) -> dict:
+def continuation_report(
+    config_path: str | Path, checkpoint_path: str | Path, *, forward_grid: bool = False
+) -> dict:
     """Report whether ``--init-policy`` would accept a checkpoint for a config.
 
     This mirrors the compatibility rule in ``go2_stride.genesis.train.main``:
@@ -121,6 +123,8 @@ def continuation_report(config_path: str | Path, checkpoint_path: str | Path) ->
     flat_policy_config)`` and its control config must be compatible with the run.
     A flat-ground checkpoint is compared against ``flat_policy_config``,
     which the trainer also accepts when terrain adds privileged critic probes.
+    With ``forward_grid``, the checkpoint may instead carry a different
+    forward-height probe grid, as accepted by ``--init-forward-grid``.
     """
     settings = read_settings(config_path)
     if unknown := settings.keys() - CONFIG_SECTIONS:
@@ -135,9 +139,21 @@ def continuation_report(config_path: str | Path, checkpoint_path: str | Path) ->
         if compatible_control(initial_control, model.control)
         else _differences("control", initial_control, model.control)
     )
+    configs = (model.policy_config, model.flat_policy_config)
+    if forward_grid:
+        if model.policy_config.actor_history != "none":
+            raise ValueError("--init-forward-grid requires an MLP actor with a probe encoder")
+        if (
+            model.policy_config.forward_height_probes_m
+            == initial_policy.config.forward_height_probes_m
+        ):
+            raise ValueError("--init-forward-grid requires a checkpoint with a different grid")
+        configs = tuple(
+            forward_grid_config(config, initial_policy.config.forward_height_probes_m)
+            for config in configs
+        )
     policy_checks = [
-        (config, _differences("policy", initial_policy.config, config))
-        for config in (model.policy_config, model.flat_policy_config)
+        (config, _differences("policy", initial_policy.config, config)) for config in configs
     ]
     expected_policy, policy_mismatches = min(policy_checks, key=lambda check: len(check[1]))
     mismatches += policy_mismatches

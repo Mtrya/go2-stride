@@ -276,6 +276,7 @@ class Go2VelocityTracking:
         self.base_qpos_xyz = base_qpos[:3]
         self.command_min = self._tensor(COMMAND_MIN)
         self.command_limits = self._tensor(control.command_max)
+        self._touchdown_command_scale = self._tensor(COMMAND_LIMITS)
         command_mode_totals = tuple(accumulate(config.command_mode_weights))
         self._command_mode_total = command_mode_totals[-1]
         self._command_mode_boundaries = torch.tensor(command_mode_totals[:-1], device=self.device)
@@ -633,7 +634,8 @@ class Go2VelocityTracking:
         force = self.robot.get_links_net_contact_force()
         contact = force[:, self.feet, 2] > 1.0
         min_air_s = 0.08
-        moving = (self.commands / self.command_limits).square().sum(dim=-1) > 0.04
+        # The touchdown threshold tracks physical command magnitudes across speed limits.
+        moving = (self.commands / self._touchdown_command_scale).square().sum(dim=-1) > 0.04
         touchdown = contact * (self.air_time_s - min_air_s).clamp(0, 0.18)
         self.air_time_s = torch.where(contact, 0, self.air_time_s + self.control.period_s)
 

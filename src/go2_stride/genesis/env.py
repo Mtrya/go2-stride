@@ -576,6 +576,12 @@ class Go2VelocityTracking:
             return self.config.base_height_target_m
         return self._height_commands_m
 
+    @property
+    def terrain_maneuver_phase(self) -> torch.Tensor | None:
+        if self._terrain_maneuvers is None:
+            return None
+        return self._terrain_maneuvers.phase
+
     def observations(self) -> tuple[torch.Tensor, torch.Tensor]:
         state = self.state
         actor_obs = observation_torch(

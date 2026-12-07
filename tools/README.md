@@ -130,6 +130,11 @@ capped at 1.0 m/s, before resuming the nominal crossing. The first turn
 direction is sampled at each reset. Start with these commands on
 `rough-development` to include rough and rubble.
 
+With the option enabled, each rollout records
+`terrain.maneuver_command_steps` in `training.jsonl`. The counts are split
+by terrain and show how many robot control steps sampled each part of the
+maneuver. Check these before interpreting policy performance.
+
 For a development comparison, use the same checkpoint, training budget and
 seeds with `maneuver_fraction` set to 0 and 0.15. Use the fixed acceptance
 cases `ramp`, `rough` and `rubble` to compare on-terrain stops, oblique

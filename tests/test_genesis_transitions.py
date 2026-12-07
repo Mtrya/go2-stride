@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from go2_stride.genesis.env import Go2VelocityTracking, State, VelocityTrackingConfig
-from go2_stride.genesis.terrain_commands import TerrainManeuvers
+from go2_stride.genesis.terrain_commands import TerrainManeuvers, maneuver_step_counts
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScales
 
 
@@ -168,12 +168,15 @@ def test_maneuver_sequence_is_seeded_bounded_and_reset_per_episode():
     duplicate = TerrainManeuvers(eligible, 1.0, 0.9, 0.2, 1)
     for candidate in (schedule, duplicate):
         candidate.reset(torch.ones_like(eligible))
+    sampled_phases = []
     torch.testing.assert_close(schedule.first_turn, duplicate.first_turn)
     before_entry = schedule.commands(course, torch.full((3,), 3), torch.full((3,), 0.8))
     torch.testing.assert_close(before_entry, course)
 
     def command(step):
-        return schedule.commands(course, torch.full((3,), step), torch.ones(3))
+        commands = schedule.commands(course, torch.full((3,), step), torch.ones(3))
+        sampled_phases.append(schedule.phase.clone())
+        return commands
 
     entering = command(5)
     torch.testing.assert_close(entering[eligible], torch.zeros(2, 3))
@@ -189,6 +192,13 @@ def test_maneuver_sequence_is_seeded_bounded_and_reset_per_episode():
     torch.testing.assert_close(
         schedule.commands(course, torch.tensor([0, 20, 20]), torch.ones(3)), course
     )
+    counts = maneuver_step_counts(
+        torch.stack(sampled_phases), torch.tensor([1, 0, 1]), ("flat", "rough")
+    )
+    assert counts == {
+        "flat": {"stop": 0, "first_turn": 0, "second_turn": 0, "resumed": 0},
+        "rough": {"stop": 2, "first_turn": 2, "second_turn": 2, "resumed": 2},
+    }
 
 
 def test_slip_cost_uses_consecutive_support_and_clears_on_reset():

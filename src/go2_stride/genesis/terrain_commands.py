@@ -1,8 +1,32 @@
 """Bounded command sequences for a subset of terrain crossings in training."""
 
+from enum import IntEnum
+
 import torch
 
 from go2_stride.interface import COMMAND_LIMITS
+
+
+class ManeuverPhase(IntEnum):
+    INACTIVE = 0
+    STOP = 1
+    FIRST_TURN = 2
+    SECOND_TURN = 3
+    RESUMED = 4
+
+
+def maneuver_step_counts(
+    sampled_phases: torch.Tensor, kinds: torch.Tensor, kind_names: tuple[str, ...]
+) -> dict:
+    phase_count = len(ManeuverPhase)
+    bins = kinds * phase_count + sampled_phases
+    counts = torch.bincount(bins.flatten(), minlength=len(kind_names) * phase_count)
+    by_kind = counts.reshape(len(kind_names), phase_count).tolist()
+    phases = tuple(phase.name.lower() for phase in ManeuverPhase if phase != ManeuverPhase.INACTIVE)
+    return {
+        kind: dict(zip(phases, steps[1:], strict=True))
+        for kind, steps in zip(kind_names, by_kind, strict=True)
+    }
 
 
 class TerrainManeuvers:
@@ -23,6 +47,7 @@ class TerrainManeuvers:
         self.selected = torch.zeros_like(eligible)
         self.first_turn = torch.ones_like(eligible, dtype=torch.float32)
         self.start_step = torch.full_like(eligible, -1, dtype=torch.long)
+        self.phase = torch.zeros_like(self.start_step)
 
     def reset(self, done: torch.Tensor) -> None:
         draw = torch.rand(self.eligible.shape, device=done.device, generator=self.generator)
@@ -31,6 +56,7 @@ class TerrainManeuvers:
         sign = torch.where(draw < self.fraction / 2, -1.0, 1.0)
         self.first_turn.copy_(torch.where(done, sign, self.first_turn))
         self.start_step.masked_fill_(done, -1)
+        self.phase.masked_fill_(done, ManeuverPhase.INACTIVE)
 
     def commands(
         self, crossing_commands: torch.Tensor, episode_steps: torch.Tensor, base_x_m: torch.Tensor
@@ -48,6 +74,11 @@ class TerrainManeuvers:
         turn_elapsed = elapsed - self.stop_steps
         turning = active & (turn_elapsed >= 0) & (turn_elapsed < 2 * self.turn_steps)
         first = turn_elapsed < self.turn_steps
+        self.phase.fill_(ManeuverPhase.INACTIVE)
+        self.phase.masked_fill_(active, ManeuverPhase.RESUMED)
+        self.phase.masked_fill_(stop, ManeuverPhase.STOP)
+        self.phase.masked_fill_(turning & first, ManeuverPhase.FIRST_TURN)
+        self.phase.masked_fill_(turning & ~first, ManeuverPhase.SECOND_TURN)
         sign = torch.where(first, self.first_turn, -self.first_turn)
         vx = crossing_commands[:, 0] * torch.where(first, 0.8, 1.2)
         vx = vx.clamp(max=COMMAND_LIMITS[0])

@@ -82,8 +82,10 @@ def compare(
     control_trajectory: Path,
     control_feet: Path,
     output: Path,
+    *,
+    body_relative: bool = False,
 ) -> dict:
-    """Write aligned obstacle, control, and obstacle-minus-control world coordinates."""
+    """Write aligned foot coordinates and differences, optionally relative to the base."""
     metrics = json.loads(obstacle_metrics.read_text(encoding="utf-8-sig"))
     if not isinstance(metrics, dict):
         raise ValueError(f"{obstacle_metrics}: expected a JSON object")
@@ -113,6 +115,16 @@ def compare(
     times_s = [time_s for time_s, _ in obstacle_steps[:-1]]
     obstacle_frames = _foot_frames(obstacle_feet, times_s, contact_s)
     control_frames = _foot_frames(control_feet, times_s, contact_s)
+    if body_relative:
+        for path, frames in (
+            (obstacle_trajectory, obstacle_frames),
+            (control_trajectory, control_frames),
+        ):
+            base_fields = ("base_x_m", "base_y_m", "base_z_m")
+            for row, feet in zip(_rows(path, base_fields), frames):
+                base = _numbers(row, base_fields, path)
+                for foot, point in feet.items():
+                    feet[foot] = tuple(p - b for p, b in zip(point, base, strict=True))
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.writer(stream)
@@ -140,6 +152,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--control-trajectory", type=Path, required=True)
     parser.add_argument("--control-feet", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--body-relative", action="store_true")
     args = parser.parse_args(argv)
     try:
         result = compare(**vars(args))

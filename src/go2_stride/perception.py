@@ -17,6 +17,14 @@ def scale_height_contrast(heights, scale: float):
     return reference + (heights - reference) * scale
 
 
+def mask_forward_scan(observations, base_height_m, mask, proprioceptive_size: int):
+    """Replace the actor scan with the flat-ground substitute on selected rows."""
+    proprioception = observations[..., :proprioceptive_size]
+    scan = observations[..., proprioceptive_size:]
+    scan = torch.where(mask[..., None], base_height_m[..., None], scan)
+    return torch.cat((proprioception, scan), dim=-1)
+
+
 def heading_probe_positions_xy(
     base_pos_m: torch.Tensor, quat_wxyz: torch.Tensor, offsets_xy_m: torch.Tensor
 ) -> torch.Tensor:

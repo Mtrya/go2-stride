@@ -103,7 +103,8 @@ def replay(policy, control, scene, output, mask=None, *, video=False):
 def compare(baseline, masked, start, period):
     body, feet, full_metrics = baseline
     changed, changed_feet, masked_metrics = masked
-    prefix = min(step_count(start, period), len(body), len(changed))
+    start_tick = step_count(start, period)
+    prefix = min(start_tick, len(body), len(changed))
     assert body[:prefix] == changed[:prefix]
     assert feet[: 4 * prefix] == changed_feet[: 4 * prefix]
     contacts = [
@@ -111,10 +112,10 @@ def compare(baseline, masked, start, period):
         for record in (full_metrics, masked_metrics)
         if record["first_contact_s"] is not None
     ]
-    end = min(contacts) if contacts else min(body[-1].sim_time_s, changed[-1].sim_time_s)
+    end = min(contacts) if contacts else float("inf")
     deltas = []
     for i, (a, b) in enumerate(zip(body, changed)):
-        if start < a.sim_time_s < end:
+        if i >= start_tick and a.sim_time_s < end:
             for fa, fb in zip(feet[4 * i : 4 * i + 4], changed_feet[4 * i : 4 * i + 4]):
                 assert fa.foot == fb.foot and fa.sim_time_s == fb.sim_time_s == a.sim_time_s
                 if fa.foot in {"FL", "FR"}:

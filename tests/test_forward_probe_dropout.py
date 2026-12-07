@@ -1,6 +1,18 @@
 import pytest
 import torch
 
+from go2_stride.perception import mask_forward_scan
+
+
+def test_probe_mask_replaces_only_selected_scan_values() -> None:
+    observations = torch.tensor([[1.0, 0.28, 0.22], [2.0, 0.38, 0.32]])
+    original = observations.clone()
+    result = mask_forward_scan(
+        observations, torch.tensor([0.3, 0.4]), torch.tensor([True, False]), 1
+    )
+    torch.testing.assert_close(result, torch.tensor([[1.0, 0.3, 0.3], [2.0, 0.38, 0.32]]))
+    torch.testing.assert_close(observations, original)
+
 
 def test_probe_dropout_keeps_proprioception_and_critic_inputs() -> None:
     pytest.importorskip("genesis")

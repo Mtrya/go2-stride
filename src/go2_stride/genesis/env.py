@@ -24,7 +24,11 @@ from go2_stride.interface import (
     world_to_base_torch,
 )
 from go2_stride.mujoco.terrain import KINDS
-from go2_stride.perception import heading_probe_positions_xy, scale_height_contrast
+from go2_stride.perception import (
+    heading_probe_positions_xy,
+    mask_forward_scan,
+    scale_height_contrast,
+)
 from go2_stride.robot import GO2_STANDING_BASE_POS_M, GO2_STANDING_BASE_QUAT_WXYZ
 
 
@@ -572,11 +576,11 @@ class Go2VelocityTracking:
             critic_inputs += (self.terrain.critic_heights(state.base_pos, state.base_quat),)
         if self._probe_dropout_start is not None:
             # Match the published flat-ground substitute and preserve privileged critic inputs.
-            height = torch.where(
-                self.forward_probe_dropout_mask()[:, None], state.base_pos[:, 2:3], height
-            )
-            actor_obs = torch.cat(
-                (actor_obs[:, : self.control.proprioceptive_size], height), dim=-1
+            actor_obs = mask_forward_scan(
+                actor_obs,
+                state.base_pos[:, 2],
+                self.forward_probe_dropout_mask(),
+                self.control.proprioceptive_size,
             )
         return actor_obs, torch.cat(critic_inputs, dim=-1)
 

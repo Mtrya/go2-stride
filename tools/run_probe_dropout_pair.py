@@ -34,7 +34,7 @@ def main():
         )
         configs[name] = config
 
-    runs = [("smoke", "dropout", 1, 32, 3)]
+    runs = [("smoke", "dropout", 1, 32, 8)]
     runs.extend((f"{arm}-seed-{seed}", arm, seed, 128, 300) for seed in (1, 2) for arm in configs)
     for name, arm, seed, environments, updates in runs:
         run = args.output / name
@@ -66,6 +66,11 @@ def main():
         )
         if not (run / f"policy-{updates:04d}.pt").is_file():
             raise RuntimeError(f"Missing checkpoint for {name}")
+        if arm == "dropout":
+            with (run / "training.jsonl").open(encoding="utf-8") as rows:
+                masked_frames = sum(json.loads(row)["masked_forward_probe_frames"] for row in rows)
+            if not masked_frames:
+                raise RuntimeError(f"No actual masked frames in {name}")
         print(f"GO2_GPU_DONE {name}", flush=True)
 
 

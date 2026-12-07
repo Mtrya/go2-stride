@@ -2,6 +2,15 @@
 
 This directory is for standalone scripts that support training and validation, such as Colab launchers, trajectory plots, video comparisons, and release packaging. Run them from a checkout with the project environment installed. Scripts can import the shared `go2_stride` interfaces and use the documented console commands.
 
+
+## Run the MuJoCo acceptance suite
+
+```bash
+uv run --locked python tools/eval_acceptance.py policy.pt go2-acceptance-dev --split dev
+```
+
+Use `--case` to select individual scenarios, `--no-video` for trace-only runs, and `--split held-out` for final validation. Read the [acceptance criteria and frozen-policy example](../docs/experiments/acceptance-baseline.md) before comparing checkpoints.
+
 ## Compare foot motion before obstacle contact
 
 Use a matched pair of MuJoCo rollouts. Generate stairs and flat scenes from the same pinned model. Evaluate them with the same checkpoint, starting pose, and command schedule. The following uses the stair scene's regular schedule for both runs.

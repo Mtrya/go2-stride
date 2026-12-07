@@ -31,14 +31,17 @@ class MuJoCoHeightSensor:
             torch.as_tensor(state.base_quat_wxyz, dtype=self._offsets.dtype),
             self._offsets,
         ).numpy()
-        lift_m = 1.0
-        height = state.base_pos_m[2] + lift_m
+        ray_z_m = state.base_pos_m[2] + 1.0
+        return state.base_pos_m[2] - self.surface_heights(xy, ray_z_m=ray_z_m)
+
+    def surface_heights(self, xy: np.ndarray, *, ray_z_m: float) -> np.ndarray:
+        """Return world elevations below points, starting above the terrain."""
         distances = np.fromiter(
             (
                 mujoco.mj_ray(
                     self._sim.model,
                     self._sim.data,
-                    np.array((x, y, height)),
+                    np.array((x, y, ray_z_m)),
                     self._down,
                     self._mask,
                     True,
@@ -52,4 +55,4 @@ class MuJoCoHeightSensor:
         )
         if (distances < 0).any():
             raise FloatingPointError("A forward height ray did not hit the terrain")
-        return distances - lift_m
+        return ray_z_m - distances

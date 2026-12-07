@@ -50,7 +50,7 @@ def prepare(source: Path, checkpoint: Path, output: Path) -> dict[str, Path]:
         )
         + NOISE
     )
-    output.mkdir()
+    output.mkdir(parents=True)
     configs = {}
     for name, recipe in (("control", baseline), ("noise-entry", treatment)):
         path = output / f"{name}.toml"

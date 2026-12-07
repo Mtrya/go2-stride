@@ -101,3 +101,10 @@ class TerrainEntryRandomization:
 
     def waiting(self, episode_steps: torch.Tensor) -> torch.Tensor:
         return episode_steps < self.wait_steps
+
+
+def validate_terrain_entry_offset(
+    max_offset_m: float, spawn_x_m: float, terrain_start_x_m: float
+) -> None:
+    if max_offset_m and spawn_x_m + max_offset_m >= terrain_start_x_m:
+        raise ValueError("The maximum terrain entry offset must leave the base before the entrance")

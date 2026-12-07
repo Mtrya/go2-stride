@@ -6,7 +6,7 @@
 
 两组均使用 [地形指令对照第 100 次更新权重](https://github.com/Mtrya/go2-stride/releases/tag/go2-perceptive-terrain-commands)。源文件是 `perception-terrain-command-results.tar.gz` 内的 `perception-terrain-command-control/policy-0100.pt`，SHA-256 为 `852a387c94ce5d8094fe238e6a59f0a5874caebc894269b337437d8163987e94`。同档案中的 `full-speed-perceptive-terrain-command-control.toml` 提供配置。启动器在两组同时移除这个历史配方中当前分支不可用的三个字段。这样可以在同一代码上重跑两组。
 
-正式运行使用种子 1 和 2，每支 128 个环境、24 步展开、150 次更新。处理组用 50 次更新逐步增大高程扰动，实现参考 [Miki 等的三档测量扰动](https://arxiv.org/html/2201.08117)。名义和偏移组采用 10 mm 高度标准差，偏移组额外使用 80 mm 整网格位置标准差，严重失真组使用 120 mm 独立高度噪声。台阶、障碍、崎岖和碎块地图每回合选取 0–0.9 s 等待和 ±0.10 m 起点偏移。
+正式运行使用种子 1 和 2，每支 128 个环境、24 步展开、150 次更新。处理组用 50 次更新逐步增大高程扰动，实现参考 [Miki 等的三档测量扰动](https://arxiv.org/html/2201.08117)。名义和偏移组采用 10 mm 高度标准差，偏移组额外使用 80 mm 整网格位置标准差，严重失真组使用 120 mm 独立高度噪声。台阶、障碍、崎岖和碎块地图每回合选取 0–0.9 s 等待和 ±0.10 m 起点偏移。开发地形入口距默认机身起点 0.65 m。训练器在场景创建前拒绝可能让机身直接从入口或地形内起步的最大偏移量。
 
 运行需要已可用的 CUDA、Genesis 和 MuJoCo。去掉 `--execute` 可只生成两份训练配置并检查续训兼容性。
 

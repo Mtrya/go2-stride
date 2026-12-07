@@ -1,9 +1,11 @@
+import pytest
 import torch
 
 from go2_stride.genesis.perception_noise import (
     HeightScanNoise,
     HeightScanNoiseConfig,
     TerrainEntryRandomization,
+    validate_terrain_entry_offset,
 )
 
 
@@ -58,3 +60,14 @@ def test_entry_randomization_changes_only_eligible_reset_rows():
     torch.testing.assert_close(prelude.wait_steps[~reset], waits[~reset])
     torch.testing.assert_close(prelude.offset_m[~reset], offsets[~reset])
     assert (prelude.offset_m[reset & eligible] != offsets[reset & eligible]).any()
+
+
+@pytest.mark.parametrize("offset_m", (0.0, 0.10, 0.64))
+def test_terrain_entry_accepts_offsets_before_entrance(offset_m):
+    validate_terrain_entry_offset(offset_m, spawn_x_m=0.0, terrain_start_x_m=0.65)
+
+
+@pytest.mark.parametrize("offset_m", (0.65, 0.90))
+def test_terrain_entry_rejects_offsets_at_or_beyond_entrance(offset_m):
+    with pytest.raises(ValueError, match="before the entrance"):
+        validate_terrain_entry_offset(offset_m, spawn_x_m=0.0, terrain_start_x_m=0.65)

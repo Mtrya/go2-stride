@@ -15,6 +15,7 @@ from go2_stride.genesis.perception_noise import (
     HeightScanNoise,
     HeightScanNoiseConfig,
     TerrainEntryRandomization,
+    validate_terrain_entry_offset,
 )
 from go2_stride.genesis.turn_entry import TurnEntryCurriculum
 from go2_stride.interface import (
@@ -213,7 +214,7 @@ class Go2VelocityTracking:
         import mujoco
 
         from go2_stride.genesis.terrain import TerrainCurriculum
-        from go2_stride.mujoco.terrain import KINDS, ROUGH_KINDS
+        from go2_stride.mujoco.terrain import KINDS, ROUGH_KINDS, TERRAIN_SETS
 
         if config.command_anchor[0] > control.forward_speed_limit_m_s or (
             config.command_ranges is not None
@@ -262,6 +263,11 @@ class Go2VelocityTracking:
             raise ValueError("Terrain entry wait and crossing pause must leave time to move")
         if terrain_config is None and entry_randomization:
             raise ValueError("Terrain entry randomization requires a terrain curriculum")
+        if terrain_config is not None and max_offset_m:
+            terrain_parameters, _ = TERRAIN_SETS[terrain_config.course_split]
+            validate_terrain_entry_offset(
+                max_offset_m, GO2_STANDING_BASE_POS_M[0], terrain_parameters.start_x_m
+            )
 
         scene_file = default_go2_scene_path()
         model = mujoco.MjModel.from_xml_path(str(scene_file))

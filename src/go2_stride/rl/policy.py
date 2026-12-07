@@ -367,9 +367,12 @@ def squashed_entropy(distribution: Normal) -> torch.Tensor:
 
 
 def policy_checkpoint(policy: ActorCritic, control: ControlConfig) -> dict:
+    control_settings = asdict(control)
+    if not control.kinematic_height_error:
+        control_settings.pop("kinematic_height_error")
     return {
         "policy_config": asdict(policy.config),
-        "control_config": asdict(control),
+        "control_config": control_settings,
         "joint_names": control.joint_names,
         "command_limits": control.command_max,
         "state_dict": policy.state_dict(),

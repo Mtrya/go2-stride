@@ -191,6 +191,7 @@ def test_original_checkpoint_fields_default_to_identity_observations(tmp_path) -
     path = tmp_path / "original.pt"
     save_policy(path, policy, ControlConfig())
     payload = torch.load(path, weights_only=True)
+    assert "kinematic_height_error" not in payload["control_config"]
     del payload["control_config"]["observation_scales"]
     del payload["policy_config"]["normalize_observations"]
     torch.save(payload, path)
@@ -200,3 +201,15 @@ def test_original_checkpoint_fields_default_to_identity_observations(tmp_path) -
     assert loaded.actor_normalizer is None and loaded.critic_normalizer is None
     sample = torch.linspace(-1, 1, OBSERVATION_SIZE)
     torch.testing.assert_close(loaded(sample), policy(sample), rtol=0, atol=0)
+
+
+def test_checkpoint_keeps_an_enabled_kinematic_height_input(tmp_path) -> None:
+    control = ControlConfig(base_height_range_m=(0.16, 0.30), kinematic_height_error=True)
+    obs_size = control.proprioceptive_size
+    config = PolicyConfig(actor_obs_size=obs_size, critic_obs_size=obs_size + 3)
+    policy = ActorCritic(config)
+    path = tmp_path / "kinematic-height.pt"
+    save_policy(path, policy, control)
+    restored, restored_control = load_policy(path)
+    assert restored_control == control
+    assert restored.config.actor_obs_size == control.proprioceptive_size

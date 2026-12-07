@@ -79,8 +79,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--iterations", type=int, help="Override the number of PPO updates")
     parser.add_argument("--rollout-steps", type=int, help="Override the number of steps per update")
     parser.add_argument("--seed", type=int, help="Override the random seed")
-    parser.add_argument("--actor-history", choices=("none", "window", "gru"))
-    parser.add_argument("--history-size", type=int, help="Window length or GRU hidden width")
+    parser.add_argument("--actor-history", choices=("none", "window", "gru", "ssm"))
+    parser.add_argument("--history-size", type=int, help="Window length or recurrent state width")
     parser.add_argument(
         "--init-policy", type=Path, help="Initialize model weights from a checkpoint"
     )

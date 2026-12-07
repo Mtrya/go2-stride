@@ -313,9 +313,11 @@ class TerrainCurriculum:
         return (base_pos[:, 1] - self.origin_y()).abs()
 
     def obstacle_lane_centering_cost(
-        self, base_pos: torch.Tensor, commands: torch.Tensor
+        self, base_pos: torch.Tensor, commands: torch.Tensor, *, top_only: bool = False
     ) -> torch.Tensor:
         obstacles = self.kind == KINDS.index("obstacles")
+        if top_only:
+            obstacles &= self.level == self.num_levels - 1
         straight_ahead = (commands[:, 0] > 0) & (commands[:, 1:] == 0).all(dim=-1)
         half_width_m = self._route_half_width_m[self.kind]
         lateral_fraction = self._route_lateral_offset_m(base_pos) / half_width_m

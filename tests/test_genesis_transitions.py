@@ -127,6 +127,43 @@ def _batch_task(*, terrain: bool):
     return task
 
 
+def test_obstacle_lane_centering_top_only_uses_the_current_course_level():
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.terrain import TerrainCurriculum
+    from go2_stride.mujoco.terrain import KINDS
+
+    control = _batch_task(terrain=True)
+    treatment = _batch_task(terrain=True)
+    treatment.config = replace(
+        treatment.config, obstacle_lane_centering=0.5, obstacle_lane_centering_top_only=True
+    )
+    terrain = TerrainCurriculum.__new__(TerrainCurriculum)
+    terrain.num_levels = 3
+    obstacle = KINDS.index("obstacles")
+    terrain.kind = torch.tensor([obstacle, obstacle, obstacle, KINDS.index("stairs")])
+    terrain.level = torch.tensor([1, 2, 2, 2])
+    terrain._physical_course = torch.arange(4)
+    terrain._origin_y = torch.zeros(4, 3)
+    terrain._route_half_width_m = torch.full((len(KINDS),), 0.4)
+    commands = torch.tensor([[0.5, 0, 0], [0.5, 0, 0], [0.5, 0.1, 0], [0.5, 0, 0]])
+    for task in (control, treatment):
+        task.commands.copy_(commands)
+        task._read_state = lambda task=task: task.state
+        task.state.base_pos[:, 1] = 0.2
+    positions = treatment.state.base_pos.clone()
+    treatment.terrain.obstacle_lane_centering_cost = terrain.obstacle_lane_centering_cost
+    action = torch.zeros(4, 12)
+    expected = control.step(action).reward - torch.tensor([0.0, 0.125, 0.0, 0.0])
+    actual = treatment.step(action).reward
+    torch.testing.assert_close(actual, expected)
+
+    before = terrain.obstacle_lane_centering_cost(positions, commands)
+    torch.testing.assert_close(before, torch.tensor([0.25, 0.25, 0.0, 0.0]))
+    terrain.level[0] = 2
+    after = terrain.obstacle_lane_centering_cost(positions, commands, top_only=True)
+    torch.testing.assert_close(after, before)
+
+
 def test_slip_cost_uses_consecutive_support_and_clears_on_reset():
     control = _batch_task(terrain=False)
     test = _batch_task(terrain=False)

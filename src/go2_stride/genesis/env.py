@@ -65,6 +65,7 @@ class VelocityTrackingConfig:
     stair_hind_clearance: float = 0.0
     obstacle_swing_clearance: float = 0.0
     obstacle_lane_centering: float = 0.0
+    obstacle_lane_centering_top_only: bool = False
     diagonal_contact: float = 0.1
     flat_forward_diagonal_bonus: float = 0.0
     flat_forward_front_hind_penalty: float = 0.0
@@ -97,6 +98,8 @@ class VelocityTrackingConfig:
             raise ValueError("Obstacle swing clearance weight must be finite and nonnegative")
         if not isfinite(self.obstacle_lane_centering) or self.obstacle_lane_centering < 0:
             raise ValueError("Obstacle lane centering weight must be finite and nonnegative")
+        if type(self.obstacle_lane_centering_top_only) is not bool:
+            raise ValueError("Top-level-only obstacle lane centering must be a boolean")
         for value in (self.flat_forward_diagonal_bonus, self.flat_forward_front_hind_penalty):
             if not isfinite(value) or value < 0:
                 raise ValueError("Forward contact pattern weights must be finite and nonnegative")
@@ -867,7 +870,7 @@ class Go2VelocityTracking:
             )
         if config.obstacle_lane_centering and self.terrain is not None:
             reward -= config.obstacle_lane_centering * self.terrain.obstacle_lane_centering_cost(
-                state.base_pos, self.commands
+                state.base_pos, self.commands, top_only=config.obstacle_lane_centering_top_only
             )
         if previous_foot_xy is not None:
             foot_xy = torch.stack(

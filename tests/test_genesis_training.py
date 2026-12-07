@@ -167,3 +167,47 @@ forward_height_encoder_sizes = [8, 4]
     assert np.isfinite(metrics["posture_reference_mse"])
     provenance = json.loads((output / "config.json").read_text())
     assert provenance["actor_reference"]["banks"]["posture"]["frames"] == len(observations)
+
+
+@pytest.mark.parametrize("forward_limit_m_s", (1.0, 2.0))
+def test_slow_forward_touchdown_reward_is_independent_of_forward_limit(forward_limit_m_s):
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.interface import ACTION_SIZE, ControlConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            4,
+            ControlConfig(forward_speed_limit_m_s=forward_limit_m_s),
+            VelocityTrackingConfig(
+                tracking_linear=0.0,
+                tracking_yaw=0.0,
+                upright=0.0,
+                base_height=0.0,
+                vertical_velocity=0.0,
+                roll_pitch_rate=0.0,
+                action_rate=0.0,
+                torque=0.0,
+                diagonal_contact=0.0,
+                foot_air_time=1.0,
+                friction_ratio=(1.0, 1.0),
+            ),
+        )
+        qpos = env.robot.get_qpos().clone()
+        z = env.robot.get_link("base").joints[0].qs_idx_local[2]
+        qpos[:, z] += 0.12
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        env.commands.zero_()
+        env.commands[:, 0] = torch.tensor((0.0, 0.10, 0.34, 0.50))
+        reward = torch.zeros(env.num_envs)
+        action = torch.zeros(env.num_envs, ACTION_SIZE)
+        for _ in range(25):
+            step = env.step(action)
+            assert not step.terminated.any()
+            reward += step.reward
+        torch.testing.assert_close(reward[:2], torch.zeros(2))
+        assert reward[3] > 0
+        torch.testing.assert_close(reward[2], reward[3])
+    finally:
+        gs.destroy()

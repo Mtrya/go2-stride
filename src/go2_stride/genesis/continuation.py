@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from go2_stride.interface import ControlConfig
-from go2_stride.perception import HEIGHT_PROBES_M
+from go2_stride.perception import HEIGHT_PROBES_M, height_grid_probes
 from go2_stride.rl.policy import PolicyConfig, load_policy
 
 CONFIG_SECTIONS = frozenset({"training", "environment", "terrain", "control", "policy", "ppo"})
@@ -24,7 +24,9 @@ ALLOWED_POLICY_SETTINGS = frozenset(
         "actor_history",
         "history_size",
         "forward_height_probes_m",
+        "forward_height_grid_m",
         "forward_height_contrast_scale",
+        "forward_height_encoder",
         "forward_height_encoder_sizes",
         "hidden_sizes",
         "window_hidden_sizes",
@@ -62,10 +64,19 @@ def build_model_settings(
     checkpoint matching either the terrain critic config or the flat config;
     a flat-ground checkpoint can only match the latter.
     """
-    policy_settings = settings.get("policy", {})
+    policy_settings = dict(settings.get("policy", {}))
     unknown = policy_settings.keys() - ALLOWED_POLICY_SETTINGS
     if unknown:
         raise ValueError(f"Unknown policy settings: {', '.join(sorted(unknown))}")
+    if "forward_height_grid_m" in policy_settings:
+        if "forward_height_probes_m" in policy_settings:
+            raise ValueError("Choose a forward height grid or an explicit probe list")
+        grid = policy_settings.pop("forward_height_grid_m")
+        if not isinstance(grid, dict) or set(grid) != {"x", "y"}:
+            raise ValueError("The forward height grid requires x and y coordinate arrays")
+        policy_settings["forward_height_probes_m"] = height_grid_probes(
+            tuple(grid["x"]), tuple(grid["y"])
+        )
     overrides = {
         field: value
         for field, value in (

@@ -10,7 +10,7 @@ from go2_stride.mujoco.eval import CommandSegment, evaluate_checkpoint_in_mujoco
 from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
 from go2_stride.mujoco.sim import Go2MuJoCoSim
 from go2_stride.mujoco.terrain import KINDS, generate_terrain
-from go2_stride.perception import scale_height_contrast
+from go2_stride.perception import height_grid_probes, scale_height_contrast
 from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
 
 
@@ -94,15 +94,21 @@ def test_forward_encoder_actions_and_gradients_use_the_height_scan(
     )
 
 
-@pytest.mark.parametrize("scale", (1.0, 4.0))
+@pytest.mark.parametrize(("scale", "dense"), ((1.0, False), (4.0, False), (1.0, True)))
 def test_genesis_and_mujoco_agree_on_forward_probes_at_the_same_rolled_pose(
-    tmp_path, scale
+    tmp_path, scale, dense
 ) -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
     from go2_stride.genesis.terrain import TerrainCurriculumConfig
 
-    offsets = tuple((x, y) for x in (0.25, 0.55, 0.70) for y in (-0.18, 0.0, 0.18))
+    offsets = (
+        height_grid_probes(
+            tuple(i / 10 for i in range(-4, 12)), tuple(i / 100 for i in range(-45, 46, 10))
+        )
+        if dense
+        else tuple((x, y) for x in (0.25, 0.55, 0.70) for y in (-0.18, 0.0, 0.18))
+    )
     local_position = (0.30, 0.08, 0.31)
     yaw_half, roll_half = 0.31, 0.12
     cy, sy = math.cos(yaw_half), math.sin(yaw_half)
@@ -147,6 +153,35 @@ def test_genesis_and_mujoco_agree_on_forward_probes_at_the_same_rolled_pose(
                 assert values.min() < values.max()
     finally:
         gs.destroy()
+
+
+def test_dense_cnn_checkpoint_runs_500_finite_mujoco_steps(tmp_path):
+    model = build_model_settings(
+        {
+            "policy": {
+                "forward_height_grid_m": {
+                    "x": [i / 10 for i in range(-4, 12)],
+                    "y": [i / 100 for i in range(-45, 46, 10)],
+                },
+                "forward_height_encoder": "cnn",
+                "forward_height_encoder_sizes": [8, 16, 24],
+            }
+        }
+    )
+    policy = ActorCritic(model.policy_config)
+    # The smoke test exercises sensor and inference plumbing without a trained policy.
+    torch.nn.init.zeros_(policy.actor.network[-1].weight)
+    torch.nn.init.zeros_(policy.actor.network[-1].bias)
+    checkpoint = tmp_path / "dense-cnn.pt"
+    save_policy(checkpoint, policy, model.control)
+    scene = generate_terrain(tmp_path / "stairs", "stairs")
+    summary, _ = evaluate_checkpoint_in_mujoco(
+        checkpoint,
+        schedule=(CommandSegment(500 * model.control.period_s, 0.20, 0.0, 0.0),),
+        scene_path=scene,
+        stop_on_fall=False,
+    )
+    assert summary.finite and summary.completed_steps == 500
 
 
 def test_rough_course_probe_rays_match_genesis(tmp_path) -> None:

@@ -173,6 +173,17 @@ For the streaming control comparison, add `--actor-history ssm --history-size 96
 
 The forward-height experiment appends 12 ideal terrain readings to the 45 proprioceptive observations. Each probe specifies a forward and left offset in meters from the Go2 base. Both simulators rotate these offsets by the base heading and measure the vertical distance down from the base to the terrain. MuJoCo casts rays against the static collision geometry, so custom scenes need terrain collision groups separate from the robot and visual geometry. The checkpoint stores the probe positions and loads through the usual MuJoCo evaluator or live viewer. The standard proprioceptive configurations have an empty probe list.
 
+Use a regular grid to cover the terrain ahead of and underneath the robot. In a Genesis training configuration, replace the explicit probe list with these policy settings. The first two encoder sizes are convolution channels. The last size is the terrain feature width concatenated with proprioception before the stateless actor or GRU.
+
+```toml
+[policy]
+forward_height_grid_m = { x = [-0.4, -0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1], y = [-0.45, -0.35, -0.25, -0.15, -0.05, 0.05, 0.15, 0.25, 0.35, 0.45] }
+forward_height_encoder = "cnn"
+forward_height_encoder_sizes = [8, 16, 24]
+```
+
+Each grid row holds one forward offset, with lateral offsets ordered from right to left. After training, use the resulting checkpoint with `go2-mujoco-eval`, `go2-mujoco-teleop`, or `tools/demo.py --checkpoint`.
+
 ```bash
 uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 4 --rollout-steps 8 --iterations 1 --config configs/rough-terrain-forward-height.toml --output /tmp/go2-forward-height-smoke
 uv run --locked go2-mujoco-eval /tmp/go2-forward-height-smoke/policy-0001.pt

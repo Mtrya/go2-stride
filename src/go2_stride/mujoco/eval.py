@@ -20,6 +20,7 @@ from go2_stride.mujoco.policy import ActionBlendPolicy, load_mujoco_policy
 from go2_stride.mujoco.sim import Go2MuJoCoSim, ObstacleContact, StepTelemetry
 from go2_stride.mujoco.video import FollowVideo
 from go2_stride.rl.policy import ActorCritic
+from go2_stride.robot import GO2_JOINT_NAMES
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,8 @@ class MotionSample:
     joints_at_limit: int
     actuator_torque_nm: tuple[float, ...]
     pitch_rad: float = 0.0
+    base_quat_wxyz: tuple[float, ...] = ()
+    hip_abduction_rad: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -425,6 +428,12 @@ def _motion_sample(
         joints_at_limit=joint_at_limit,
         actuator_torque_nm=tuple(map(float, telemetry.actuator_ctrl_nm)),
         pitch_rad=float(pitch),
+        base_quat_wxyz=tuple(map(float, telemetry.base_quat_wxyz)),
+        hip_abduction_rad=tuple(
+            float(telemetry.joint_pos_rad[name])
+            for name in GO2_JOINT_NAMES
+            if name.endswith("_hip_joint")
+        ),
     )
 
 

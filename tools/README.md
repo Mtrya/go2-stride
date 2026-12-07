@@ -19,6 +19,20 @@ uv run --locked python tools/compare_perceptive_acceptance.py dev-live dev-maske
 
 The comparison checks checkpoint identity, input mode, and matching scene parameters and commands. It records each verdict and, for stairs and discrete obstacles, aligns the feet before the earlier contact in each pair. The aligned CSV expresses foot positions as world-axis offsets from the base. The summary also records each front foot's peak world height and the world position and time of its first sampled landing after losing support. A landing outside the common pre-contact window or without contact telemetry is recorded as null. A missing obstacle contact or incomplete trace is recorded in the summary. Use the held-out split after freezing the final checkpoints.
 
+## Verify a perceptive training checkpoint
+
+For the frozen [#409 development run](https://github.com/Mtrya/go2-stride/issues/409), review
+`config.json`, the log prefix through the selected update, and its saved policy together:
+
+```sh
+uv run --locked python tools/inspect_perceptive_run.py "$RUN_DIR" 100
+```
+
+The output gives the checkpoint hash, transition count, observed noise modes, and command-step
+counts by terrain. It can run on a separate CPU machine. A zero count means the log shows no
+exposure to that condition through the selected update. Use the development evaluation to
+measure policy behavior.
+
 ## Compare foot motion before obstacle contact
 
 Use a matched pair of MuJoCo rollouts. Generate stairs and flat scenes from the same pinned model. Evaluate them with the same checkpoint, starting pose, and command schedule. The following uses the stair scene's regular schedule for both runs.

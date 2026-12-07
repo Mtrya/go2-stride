@@ -93,6 +93,7 @@ class TerrainCurriculum:
     def __init__(self, scene, num_envs: int, config: TerrainCurriculumConfig, seed: int) -> None:
         self.num_levels = len(config.ramp_angles_deg)
         template, _ = TERRAIN_SETS[config.course_split]
+        self.course_start_x_m = template.start_x_m
         self.kinds = KINDS if config.rough_heights_m else STANDARD_KINDS
         group = (0,) * config.flat_envs_per_group + tuple(range(1, len(self.kinds)))
         group_kinds = torch.tensor(group, device=gs.device)

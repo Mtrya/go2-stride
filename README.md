@@ -173,6 +173,27 @@ For the streaming control comparison, add `--actor-history ssm --history-size 96
 
 The forward-height experiment appends 12 ideal terrain readings to the 45 proprioceptive observations. Each probe specifies a forward and left offset in meters from the Go2 base. Both simulators rotate these offsets by the base heading and measure the vertical distance down from the base to the terrain. MuJoCo casts rays against the static collision geometry, so custom scenes need terrain collision groups separate from the robot and visual geometry. The checkpoint stores the probe positions and loads through the usual MuJoCo evaluator or live viewer. The standard proprioceptive configurations have an empty probe list.
 
+To train with unreliable terrain measurements, add these entries to a terrain configuration
+that already uses forward height probes.
+
+```toml
+[environment]
+terrain_entry_max_wait_s = 0.9
+terrain_entry_max_offset_m = 0.10
+
+[environment.height_scan_noise]
+nominal_std_m = 0.01
+position_std_m = 0.08
+large_std_m = 0.12
+ramp_updates = 50
+```
+
+The 60%, 30%, and 10% modes approximate nominal measurements, map drift, and
+missing terrain information. The drift mode shifts the entire scan by one fixed
+horizontal offset per episode. Height noise is resampled per control step.
+Wait and spawn offsets vary by episode on stair, obstacle, rough, and rubble courses.
+The critic and MuJoCo inference keep clean scans.
+
 ```bash
 uv run --locked --extra genesis go2-genesis-train --device cpu --num-envs 4 --rollout-steps 8 --iterations 1 --config configs/rough-terrain-forward-height.toml --output /tmp/go2-forward-height-smoke
 uv run --locked go2-mujoco-eval /tmp/go2-forward-height-smoke/policy-0001.pt

@@ -110,3 +110,11 @@ uv run --locked python tools/eval_acceptance.py perception-run/policy-0300.pt pr
 在连续起伏路，末权重真实和遮蔽前视均抵达终点。真实分支在地形中停稳，右斜行的前向／横向误差为 0.070／0.144 m/s，遮蔽为 0.161／0.206 m/s，真实分支仅横向超出 0.130 m/s 该项阈值。碎块地形两支均未完成，真实分支维持直立，遮蔽摔倒。 [遮蔽轨迹](https://github.com/Mtrya/go2-stride/releases/download/go2-perceptive-stop-retention/perception-stop-retention-masked-rough.tar.gz)
 
 下一轮从末权重继续相同步数，只收窄台阶课程到 95–120 mm 的九级。实际通过 105–112 mm 的经验应能更早触达上档，验证时记录 120 mm 实际尝试次数，并同时复测原有 95、105、112 mm 和停步、后退、跑步、真崎岖。
+
+### 收窄高台阶进阶
+
+从稳停末权重续训 150 次，台阶档改为 95–120 mm。Genesis 完成 105 mm 100 次、112 mm 2 次，120 mm 无回合到达。末权重在相同 MuJoCo 112 mm 标准踏面上，0.34／0.50 m/s 分别用 8.40／7.14 s 完成。两种踏面两档速度中，真实前视清障 2/4，遮蔽 0/4。120 mm 标准踏面三档均未完成。 [权重、两档配对与训练曝光](https://github.com/Mtrya/go2-stride/releases/tag/go2-perceptive-upper-stairs)
+
+末权重整套开发集通过 5/17，三项静止、走到小跑和连续跑停均通过。初始静止支撑滑移 P95 为 0.0058 m/s。连续跑停的 2.0 m/s 窗前向 RMSE 为 0.317 m/s。独立 −0.75 m/s 的末窗 −0.782 m/s，四足各完成 12–13 次完整摆动，随后停稳；−0.50 m/s 末窗 −0.677 m/s，超速。连续起伏和碎块路线均到终点，仍有途中停步与跟踪误差。
+
+仅把台阶课程集中于高档依然未给 120 mm 提供实采样本。下一轮固定四分之一的台阶环境从最高档坡脚出发，每次结果后仍回到同一完整路线。其余训练环境沿用上轮配置和进阶。 [固定采样实现](https://github.com/Mtrya/go2-stride/issues/389)

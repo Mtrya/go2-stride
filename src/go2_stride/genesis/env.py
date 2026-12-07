@@ -1,11 +1,12 @@
 """Batched Go2 velocity tracking in Genesis World."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from itertools import accumulate
 from math import isclose, isfinite
+from typing import TYPE_CHECKING
 
-import genesis as gs
-import mujoco
 import numpy as np
 import torch
 
@@ -15,7 +16,6 @@ from go2_stride.genesis.perception_noise import (
     HeightScanNoiseConfig,
     TerrainEntryRandomization,
 )
-from go2_stride.genesis.terrain import TerrainCurriculum, TerrainCurriculumConfig
 from go2_stride.genesis.turn_entry import TurnEntryCurriculum
 from go2_stride.interface import (
     ACTION_SIZE,
@@ -28,9 +28,11 @@ from go2_stride.interface import (
     observation_torch,
     world_to_base_torch,
 )
-from go2_stride.mujoco.terrain import KINDS, ROUGH_KINDS
 from go2_stride.perception import heading_probe_positions_xy, scale_height_contrast
 from go2_stride.robot import GO2_STANDING_BASE_POS_M, GO2_STANDING_BASE_QUAT_WXYZ
+
+if TYPE_CHECKING:
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
 
 
 @dataclass(frozen=True)
@@ -207,6 +209,12 @@ class Go2VelocityTracking:
         forward_height_probes_m: tuple[tuple[float, float], ...] = (),
         forward_height_contrast_scale: float = 1.0,
     ) -> None:
+        import genesis as gs
+        import mujoco
+
+        from go2_stride.genesis.terrain import TerrainCurriculum
+        from go2_stride.mujoco.terrain import KINDS, ROUGH_KINDS
+
         if config.command_anchor[0] > control.forward_speed_limit_m_s or (
             config.command_ranges is not None
             and config.command_ranges[0][1] > control.forward_speed_limit_m_s
@@ -502,8 +510,10 @@ class Go2VelocityTracking:
         return torch.as_tensor(data, dtype=torch.float32, device=self.device)
 
     def _foot_sphere(self, link_index: int):
+        from genesis import GEOM_TYPE
+
         return next(
-            geom for geom in self.robot.links[link_index].geoms if geom.type == gs.GEOM_TYPE.SPHERE
+            geom for geom in self.robot.links[link_index].geoms if geom.type == GEOM_TYPE.SPHERE
         )
 
     def _read_state(self) -> State:

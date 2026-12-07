@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from go2_stride.genesis.env import Go2VelocityTracking, State, VelocityTrackingConfig
 from go2_stride.genesis.perception_noise import (
     HeightScanNoise,
     HeightScanNoiseConfig,
@@ -15,9 +16,6 @@ from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScale
 
 
 def _batch_task(*, terrain: bool):
-    pytest.importorskip("genesis")
-    from go2_stride.genesis.env import Go2VelocityTracking, State, VelocityTrackingConfig
-
     task = Go2VelocityTracking.__new__(Go2VelocityTracking)
     task.num_envs = 4
     task.device = "cpu"

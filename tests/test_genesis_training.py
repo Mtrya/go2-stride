@@ -169,6 +169,87 @@ forward_height_encoder_sizes = [8, 4]
     assert provenance["actor_reference"]["banks"]["posture"]["frames"] == len(observations)
 
 
+def test_forward_grid_continuation_initializes_from_a_re_gridded_checkpoint(tmp_path):
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.continuation import build_model_settings, read_settings
+    from go2_stride.genesis.train import main as train
+    from go2_stride.rl.policy import ActorCritic, load_policy, save_policy
+
+    config_text = """[training]
+num_envs = 4
+iterations = 1
+rollout_steps = 8
+
+[control]
+base_height_range_m = [0.16, 0.30]
+
+[ppo]
+minibatch_size = 16
+
+[policy]
+forward_height_probes_m = [[0.20, 0.0], [0.40, 0.0]]
+forward_height_encoder_sizes = [8, 4]
+normalize_observations = true
+"""
+    source_recipe = tmp_path / "source.toml"
+    source_recipe.write_text(config_text)
+    settings = build_model_settings(
+        read_settings(source_recipe), terrain_probe_count=0, actor_history=None, history_size=None
+    )
+    source = ActorCritic(settings.policy_config)
+    checkpoint = tmp_path / "source.pt"
+    save_policy(checkpoint, source, settings.control)
+
+    grid_recipe = tmp_path / "grid.toml"
+    grid_recipe.write_text(
+        config_text.replace(
+            "forward_height_probes_m = [[0.20, 0.0], [0.40, 0.0]]",
+            "forward_height_probes_m = [[-0.19, 0.0], [0.20, 0.0], [0.40, 0.0], [0.60, 0.0]]",
+        )
+    )
+    output = tmp_path / "training"
+    assert (
+        train(
+            [
+                "--device",
+                "cpu",
+                "--config",
+                str(grid_recipe),
+                "--output",
+                str(output),
+                "--init-policy",
+                str(checkpoint),
+                "--init-forward-grid",
+            ]
+        )
+        == 0
+    )
+    metrics = json.loads((output / "training.jsonl").read_text())
+    assert np.isfinite(metrics["mean_reward"])
+    policy, _ = load_policy(output / "policy-0001.pt")
+    assert policy.config.forward_height_probes_m == (
+        (-0.19, 0.0),
+        (0.20, 0.0),
+        (0.40, 0.0),
+        (0.60, 0.0),
+    )
+
+    output = tmp_path / "rejected"
+    with pytest.raises(SystemExit, match="2"):
+        train(
+            [
+                "--device",
+                "cpu",
+                "--config",
+                str(grid_recipe),
+                "--output",
+                str(output),
+                "--init-policy",
+                str(checkpoint),
+            ]
+        )
+
+
 @pytest.mark.parametrize("forward_limit_m_s", (1.0, 2.0))
 def test_slow_forward_touchdown_reward_is_independent_of_forward_limit(forward_limit_m_s):
     gs = pytest.importorskip("genesis")

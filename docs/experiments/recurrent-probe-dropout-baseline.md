@@ -36,3 +36,5 @@ uv run --locked python tools/run_probe_dropout_pair.py \
   /path/to/train-encoded-gru/policy-0300.pt \
   outputs/probe-dropout-configs --prepare-only
 ```
+
+配对评分要求机身到达路线终点、四足均越过末块障碍，并且两件事都发生在机身首次出界前。两件事可以先后发生。报告同时保留首次出界时间、界内到达和界内四足全清。仍需通过完整回放的有限值和未跌倒检查。旧报告可按 `body.csv` 中的首次出界时间与 `clearance_s` 复核，时间相等按出界处理。

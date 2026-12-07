@@ -81,12 +81,10 @@ def replay(policy, control, scene, output, mask=None, *, video=False):
         )
     contact = sim.first_obstacle_contact
     geometry = json.loads(scene.with_name("terrain.json").read_text())
-    reached = route_completed(
-        body, goal_x_m=geometry["route_goal_x_m"], half_width_m=geometry["route_half_width_m"]
-    )
     save_trajectory_csv(output / "body.csv", body)
     save_foot_trajectory_csv(output / "feet.csv", feet)
     clear_time = clearance[0].first_all_feet_clear_s
+    verdict = route_verdict(result, body, geometry, clear_time)
     return (
         body,
         feet,
@@ -94,10 +92,25 @@ def replay(policy, control, scene, output, mask=None, *, video=False):
         | {
             "first_contact_s": None if contact is None else contact.sim_time_s,
             "clearance_s": clear_time,
-            "pass": result.finite and not result.fell and reached and clear_time is not None,
             "masked_frames": driver._height_sensor.masked_frames if mask is not None else 0,
-        },
+        }
+        | verdict,
     )
+
+
+def route_verdict(result, body, geometry, clearance_s):
+    half_width_m = geometry["route_half_width_m"]
+    first_exit_s = next((row.sim_time_s for row in body if abs(row.base_y_m) > half_width_m), None)
+    reached = route_completed(body, goal_x_m=geometry["route_goal_x_m"], half_width_m=half_width_m)
+    cleared_in_lane = clearance_s is not None and (
+        first_exit_s is None or clearance_s < first_exit_s
+    )
+    return {
+        "first_lane_exit_s": first_exit_s,
+        "reached_goal_in_lane": reached,
+        "all_feet_clear_in_lane": cleared_in_lane,
+        "pass": result.finite and not result.fell and reached and cleared_in_lane,
+    }
 
 
 def front_foot_peaks(feet, start_tick, frame_count):

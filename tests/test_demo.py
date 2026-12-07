@@ -7,17 +7,18 @@ import subprocess
 import sys
 import tarfile
 import xml.etree.ElementTree as ET
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
 import torch
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
-from go2_stride.interface import COMMAND_LIMITS, ControlConfig
+from go2_stride.interface import ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity
 from go2_stride.mujoco.eval import evaluate_policy_in_mujoco
 from go2_stride.mujoco.eval import main as evaluate
+from go2_stride.mujoco.policy import load_mujoco_policy, save_forward_speed_blend
 from go2_stride.mujoco.sim import Go2MuJoCoSim
 from go2_stride.rl.policy import ActorCritic, load_policy, save_policy
 
@@ -190,13 +191,21 @@ def test_demo_assembles_four_scenes_and_replays_local_commands(demo, monkeypatch
         assert (output / run["foot_trajectory"]).read_bytes() == (fixed / "feet.csv").read_bytes()
 
 
-def test_demo_replays_all_commands_after_a_fall_without_changing_the_motion(demo, tmp_path):
+@pytest.mark.parametrize("blend", (False, True), ids=("ordinary", "forward-blend"))
+def test_demo_replays_all_commands_after_a_fall_without_changing_the_motion(demo, tmp_path, blend):
     checkpoint = tmp_path / "policy.pt"
     policy, control = ActorCritic(), ControlConfig()
     with torch.no_grad():
         for parameter in policy.actor.parameters():
             parameter.zero_()
     save_policy(checkpoint, policy, control)
+    if blend:
+        fast_path = tmp_path / "fast.pt"
+        bundle = tmp_path / "bundle.pt"
+        save_policy(fast_path, policy, replace(control, forward_speed_limit_m_s=1.5))
+        save_forward_speed_blend(bundle, checkpoint, fast_path)
+        checkpoint = bundle
+        policy, control = load_mujoco_policy(checkpoint)
     recipe = demo.terrain_recipe("flat", "development")
     cache = tmp_path / "cache"
     scene_dir = demo.prepare_scene(cache, recipe)
@@ -216,7 +225,7 @@ def test_demo_replays_all_commands_after_a_fall_without_changing_the_motion(demo
     player = MuJoCoPolicy(Go2MuJoCoSim(scene_path), policy, control)
     player.reset()
     rows = []
-    for command in [[0.0, 0.0, 0.0]] * 10 + [list(COMMAND_LIMITS)] * 15:
+    for command in [[0.0, 0.0, 0.0]] * 10 + [list(control.command_max)] * 15:
         state = player.step(command)
         rows.append(
             {

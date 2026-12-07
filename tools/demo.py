@@ -24,8 +24,8 @@ from go2_stride.mujoco.eval import (
     save_foot_trajectory_csv,
     save_trajectory_csv,
 )
+from go2_stride.mujoco.policy import load_mujoco_policy
 from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, generate_terrain
-from go2_stride.rl.policy import load_policy
 
 MANIFEST = Path(__file__).resolve().parents[1] / "configs" / "demo" / "presets.toml"
 REPOSITORY = "Mtrya/go2-stride"
@@ -199,7 +199,7 @@ def replay_session(directory: Path, output: Path, cache: Path, video: bool) -> N
     checkpoint = directory / "policy.pt"
     if digest(checkpoint) != metadata["checkpoint_sha256"]:
         raise ValueError("The session's checkpoint has changed since recording")
-    policy, control = load_policy(checkpoint)
+    policy, control = load_mujoco_policy(checkpoint)
     results = []
     scenes = metadata["scenes"]
     for (scene_index, reset), rows in trace_episodes(directory / "trace.jsonl"):

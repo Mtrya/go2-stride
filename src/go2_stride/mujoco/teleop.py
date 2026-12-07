@@ -122,6 +122,7 @@ def _drive(
     more_scenes: bool,
 ) -> bool:
     """Run one scene; return true when the operator asks to switch terrain."""
+    glfw.set_key_callback(window, gear.select)
     view = LiveView(controller)
     next_tick = next_status = next_draw = monotonic()
     previous_reset = False
@@ -257,7 +258,6 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("Could not create the Go2 viewer window.")
         glfw.make_context_current(window)
         glfw.swap_interval(0)
-        glfw.set_key_callback(window, gear.select)
         recording = nullcontext()
         if args.trace_out is not None:
             args.trace_out.parent.mkdir(parents=True, exist_ok=True)

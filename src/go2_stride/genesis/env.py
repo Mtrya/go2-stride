@@ -42,6 +42,7 @@ class VelocityTrackingConfig:
     base_height_target_m: float = 0.25
     stand_still: float = 0.0
     terrain_command_mix: float = 0.0
+    obstacle_start_hold_s: float = 0.0
     posture_command_sampling: bool = False
     tracking_linear: float = 1.5
     tracking_linear_error_scale: float = 0.25
@@ -95,6 +96,8 @@ class VelocityTrackingConfig:
             raise ValueError("Stand-still weight must be finite and nonnegative")
         if not 0 <= self.terrain_command_mix <= 1:
             raise ValueError("Terrain command mixing probability must be within [0, 1]")
+        if not isfinite(self.obstacle_start_hold_s) or self.obstacle_start_hold_s < 0:
+            raise ValueError("Maximum obstacle start hold must be finite and nonnegative")
         if not isfinite(self.foot_slip) or self.foot_slip < 0:
             raise ValueError("Foot slip weight must be finite and nonnegative")
         if not isfinite(self.lateral_stance_penalty) or self.lateral_stance_penalty < 0:
@@ -184,6 +187,8 @@ class Go2VelocityTracking:
             raise ValueError("Posture command sampling requires a base height command range")
         if config.terrain_command_mix and terrain_config is None:
             raise ValueError("Terrain command mixing requires a terrain curriculum")
+        if config.obstacle_start_hold_s and terrain_config is None:
+            raise ValueError("Obstacle start holds require a terrain curriculum")
         self.config = config
         self.control = control
         self.num_envs = num_envs
@@ -196,6 +201,9 @@ class Go2VelocityTracking:
         self.command_steps = round(config.command_hold_s / control.period_s)
         if self.max_episode_steps < 1 or self.command_steps < 1:
             raise ValueError("Episode and command durations must span at least one control step")
+        hold_steps = round(config.obstacle_start_hold_s / control.period_s)
+        if config.obstacle_start_hold_s and hold_steps == 0:
+            raise ValueError("Maximum obstacle start hold must span at least one control step")
         pause_s = terrain_config.crossing_pause_s if terrain_config is not None else 0.0
         self.crossing_pause_steps = round(pause_s / control.period_s)
         if (
@@ -307,6 +315,11 @@ class Go2VelocityTracking:
             )
             self._pure_yaw_velocity_sums = torch.zeros(2, 2, device=self.device)
         self.episode_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
+        if config.obstacle_start_hold_s:
+            self._max_obstacle_hold_steps = hold_steps
+            self._obstacle_envs = self.terrain.kind == KINDS.index("obstacles")
+            self._obstacle_hold_steps = torch.zeros_like(self.episode_steps)
+            self._obstacle_hold_rng = torch.Generator(device=self.device).manual_seed(terrain_seed)
         if config.stand_still:
             self._zero_motion_steps = torch.zeros_like(self.episode_steps)
             self._stand_delay_steps = max(1, round(0.24 / control.period_s))
@@ -452,6 +465,16 @@ class Go2VelocityTracking:
         if self.config.foot_slip:
             self._previous_foot_support.masked_fill_(done[:, None], False)
         self.episode_steps.masked_fill_(done, 0)
+        if self.config.obstacle_start_hold_s:
+            sampled = torch.randint(
+                self._max_obstacle_hold_steps + 1,
+                self.episode_steps.shape,
+                device=self.device,
+                generator=self._obstacle_hold_rng,
+            )
+            self._obstacle_hold_steps.copy_(
+                torch.where(done & self._obstacle_envs, sampled, self._obstacle_hold_steps)
+            )
         if self.config.stand_still:
             self._zero_motion_steps.masked_fill_(done, 0)
 
@@ -488,6 +511,11 @@ class Go2VelocityTracking:
                 )
                 crossing_command = torch.where(paused[:, None], 0, crossing_command)
                 mask = mask | self.terrain.crossing
+            if self.config.obstacle_start_hold_s:
+                initial_hold = self.episode_steps < self._obstacle_hold_steps
+                released = (self.episode_steps == self._obstacle_hold_steps) & self._obstacle_envs
+                crossing_command = torch.where(initial_hold[:, None], 0, crossing_command)
+                mask = mask | released
             crossing = self.terrain.crossing
             if self.config.terrain_command_mix:
                 on_course = self.robot.get_pos()[:, 0] >= self.terrain.course_start_x_m
@@ -512,6 +540,8 @@ class Go2VelocityTracking:
                 varying = (stopped & (draw < 0.6)) | (slow & (draw < 0.15))
                 target = torch.where(varying, target, STANDING_HEIGHT_TARGET_M)
                 target = torch.where(stopped & (draw < 0.2), low, target)
+            if self.config.obstacle_start_hold_s:
+                target = torch.where(initial_hold, STANDING_HEIGHT_TARGET_M, target)
             if self.config.stand_still:
                 changed_height = mask & (target != self._height_commands_m)
                 self._zero_motion_steps.masked_fill_(changed_height, 0)
@@ -717,7 +747,10 @@ class Go2VelocityTracking:
         numerical_error = self.scene.get_error_envs_mask()
         fell = (gravity[:, 2] > -0.5) | (force[:, self.base_idx, 2] > 1)
         terminated = fell | numerical_error
-        truncated = self.episode_steps >= self.max_episode_steps
+        time_limit = self.max_episode_steps
+        if config.obstacle_start_hold_s:
+            time_limit = time_limit + self._obstacle_hold_steps
+        truncated = self.episode_steps >= time_limit
         base_height = state.base_pos[:, 2]
         if self.terrain is not None:
             crossed, outside = self.terrain.route_status(state.base_pos)

@@ -494,6 +494,41 @@ def test_obstacle_lane_cost_respects_explicit_steering_and_other_terrain() -> No
         gs.destroy()
 
 
+def test_obstacle_start_hold_resumes_the_assigned_speed_on_time() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+    from go2_stride.interface import STANDING_HEIGHT_TARGET_M
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            3 * len(KINDS),
+            ControlConfig(base_height_range_m=(0.16, 0.30)),
+            VelocityTrackingConfig(obstacle_start_hold_s=0.9, posture_command_sampling=True),
+            TerrainCurriculumConfig(obstacle_crossing_speeds_m_s=(0.34, 0.50, 0.75)),
+        )
+        obstacle = env.terrain.kind == KINDS.index("obstacles")
+        assert (env._obstacle_hold_steps[obstacle] <= 45).all()
+        assert not env._obstacle_hold_steps[~obstacle].any()
+        env._obstacle_hold_steps[obstacle] = torch.tensor([0, 15, 30])
+        env._sample_commands(torch.ones(env.num_envs, dtype=torch.bool))
+        torch.testing.assert_close(env.commands[obstacle, 0], torch.tensor([0.34, 0.0, 0.0]))
+        torch.testing.assert_close(
+            env.target_base_height_m[obstacle][1:], torch.full((2,), STANDING_HEIGHT_TARGET_M)
+        )
+        env.episode_steps[obstacle] = torch.tensor([0, 14, 29])
+        actions = torch.zeros(env.num_envs, ACTION_SIZE)
+        env.step(actions)
+        torch.testing.assert_close(env.commands[obstacle, 0], torch.tensor([0.34, 0.50, 0.75]))
+
+        env.episode_steps[obstacle] = env.max_episode_steps - 1
+        transition = env.step(actions)
+        assert transition.truncated[obstacle].tolist() == [True, False, False]
+    finally:
+        gs.destroy()
+
+
 def test_obstacle_speed_groups_keep_their_commands_and_route_counts() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

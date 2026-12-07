@@ -331,7 +331,12 @@ def evaluate_case(
     missing = _missing_capability(case, control)
     if missing:
         return {"passed": False, "reasons": missing, "rollout": None}
-    scene = generate_terrain(output / "scene", case.terrain, SPLITS[split])
+    scene_dir = output.parent / "scenes" / case.terrain
+    scene = (
+        scene_dir / "scene.xml"
+        if scene_dir.is_dir()
+        else generate_terrain(scene_dir, case.terrain, SPLITS[split])
+    )
     scenario = json.loads((scene.parent / "terrain.json").read_text())
     schedule = tuple(segment for _, segment in case.segments)
     feet: list[FootSample] = []
@@ -500,7 +505,7 @@ def evaluate_case(
             friction_scale=case.friction_scale,
         )
     payload = asdict(rollout)
-    payload["scene_path"] = str(scene.relative_to(output))
+    payload["scene_path"] = str(scene.relative_to(output.parent))
     return {
         "passed": not reasons,
         "reasons": reasons,

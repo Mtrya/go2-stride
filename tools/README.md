@@ -11,6 +11,20 @@ uv run --locked python tools/eval_acceptance.py policy.pt go2-acceptance-dev --s
 
 Use `--case` to select individual scenarios, `--no-video` for trace-only runs, and `--split held-out` for final validation. The supplementary `ramp-platform` case repeats the ramp course with the landing platform extended, separating ramp tracking from the 169 mm drop at the platform edge ([#401](https://github.com/Mtrya/go2-stride/issues/401)); it is reported in its own group and stays outside the 17-case acceptance total. Repeat a forward-height checkpoint with `--flat-forward-height` to remove the geometry ahead of the base from its input while keeping the same collision scene. Read the [acceptance criteria and frozen-policy example](../docs/experiments/acceptance-baseline.md) before comparing checkpoints.
 
+## Inspect the #410 posture training comparison
+
+Keep the two training folders named `410-control` and `410-anchors`, with their
+adjacent development folders named `410-<arm>-dev-0100`, `-0200`, and `-0300`.
+Pass their common parent directory and the released Demo checkpoint.
+
+```bash
+uv run --locked python tools/inspect_proprioceptive_height_pair.py runs /path/to/go2-proprioceptive-run-rough.pt
+```
+
+The report verifies the shared starting-checkpoint digest, training budgets,
+and evaluated checkpoint hashes. It collects the realized low-height and
+standing samples, plus the frozen development verdicts for both arms.
+
 ## Compare foot motion before obstacle contact
 
 Use a matched pair of MuJoCo rollouts. Generate stairs and flat scenes from the same pinned model. Evaluate them with the same checkpoint, starting pose, and command schedule. The following uses the stair scene's regular schedule for both runs.

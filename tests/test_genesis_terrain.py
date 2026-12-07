@@ -12,6 +12,41 @@ from go2_stride.mujoco.terrain import STANDARD_KINDS as KINDS
 from go2_stride.mujoco.terrain import TERRAIN_SETS, generate_terrain
 
 
+def test_sprint_tracking_penalizes_only_high_forward_commands_on_flat() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    def first_step(weight: float):
+        gs.init(backend=gs.cpu, seed=1, logging_level="error")
+        try:
+            env = Go2VelocityTracking(
+                len(KINDS) + 4,
+                ControlConfig(forward_speed_limit_m_s=2.0),
+                VelocityTrackingConfig(flat_sprint_tracking=weight),
+                TerrainCurriculumConfig(flat_envs_per_group=5),
+            )
+            env.commands[:] = torch.tensor([2.0, 0.0, 0.0])
+            env.commands[:5] = torch.tensor(
+                [
+                    [2.0, 0.0, 0.0],
+                    [1.8, 0.0, 0.0],
+                    [0.9, 0.0, 0.0],
+                    [2.0, 0.20, 0.0],
+                    [2.0, 0.0, 0.40],
+                ]
+            )
+            return env.step(torch.zeros(env.num_envs, ACTION_SIZE))
+        finally:
+            gs.destroy()
+
+    baseline, sprint = (first_step(weight) for weight in (0.0, 2.0))
+    torch.testing.assert_close(baseline.tracking_error_sq, sprint.tracking_error_sq)
+    expected_delta = torch.zeros_like(baseline.reward)
+    expected_delta[:2] = 2.0 * baseline.tracking_error_sq[:2, 0]
+    torch.testing.assert_close(baseline.reward - sprint.reward, expected_delta)
+
+
 def test_stair_clearance_cost_at_the_final_tread() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

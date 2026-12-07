@@ -118,3 +118,5 @@ uv run --locked python tools/eval_acceptance.py perception-run/policy-0300.pt pr
 末权重整套开发集通过 5/17，三项静止、走到小跑和连续跑停均通过。初始静止支撑滑移 P95 为 0.0058 m/s。连续跑停的 2.0 m/s 窗前向 RMSE 为 0.317 m/s。独立 −0.75 m/s 的末窗 −0.782 m/s，四足各完成 12–13 次完整摆动，随后停稳；−0.50 m/s 末窗 −0.677 m/s，超速。连续起伏和碎块路线均到终点，仍有途中停步与跟踪误差。
 
 仅把台阶课程集中于高档依然未给 120 mm 提供实采样本。下一轮固定四分之一的台阶环境从最高档坡脚出发，每次结果后仍回到同一完整路线。其余训练环境沿用上轮配置和进阶。 [固定采样实现](https://github.com/Mtrya/go2-stride/issues/389)
+
+同一末权重在四组台阶首次接触之前，对真实支逐帧固定本体状态、指令与上一动作，仅更换前视张量。四组的关节目标峰值差为 0.252–0.518 rad，跨全部控制帧和关节的 RMS 为 0.069–0.084 rad。最大的差值落在前足关节。实际前视的重算输出在每帧均与运行控制器的有界动作一致。这一干预直接定位到接触前的策略输出变化，与两支独立回放的足端轨迹和清障率相互补充。 [相同状态的动作目标和复跑脚本](https://github.com/Mtrya/go2-stride/releases/download/go2-perceptive-upper-stairs/perception-upper-stairs-same-state-actions.tar.gz)

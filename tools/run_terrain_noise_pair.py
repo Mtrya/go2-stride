@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from go2_stride.genesis.continuation import continuation_report, read_settings
+from tools.terrain_noise_protocol import COURSES, MASK_DURATIONS_S, WAITS_S, case_label
 
 SOURCE_SHA256 = "852a387c94ce5d8094fe238e6a59f0a5874caebc894269b337437d8163987e94"
 LEGACY_ENVIRONMENT = ("obstacle_start_hold_s", "terrain_command_mix", "posture_command_sampling")
@@ -138,24 +139,63 @@ def main() -> int:
 
 
 def paired_counts(results: dict) -> dict:
+    conditions = [
+        (kind, wait, mask, case_label(kind, wait, mask))
+        for kind, _, _ in COURSES
+        for wait in WAITS_S
+        for mask in MASK_DURATIONS_S
+    ]
+    expected = {label for _, _, _, label in conditions}
     counts = {}
     for seed in (1, 2):
         control, treatment = (results[f"{arm}-seed-{seed}"] for arm in ("control", "noise-entry"))
-        counts[seed] = {}
-        for condition in ("full", "masked"):
-            pairs = [
-                (baseline["passed"], treatment[label]["passed"])
-                for label, baseline in control.items()
-                if (label.endswith("-mask-0")) == (condition == "full")
-            ]
-            counts[seed][condition] = {
-                "scheduled_cases": len(pairs),
-                "control_passes": sum(a for a, _ in pairs),
-                "treatment_passes": sum(b for _, b in pairs),
-                "control_only": sum(a and not b for a, b in pairs),
-                "treatment_only": sum(b and not a for a, b in pairs),
-            }
+        for arm, cases in (("control", control), ("noise-entry", treatment)):
+            if cases.keys() != expected:
+                missing = sorted(expected - cases.keys())
+                extra = sorted(cases.keys() - expected)
+                raise ValueError(f"{arm} seed {seed}: missing cases {missing}, extra cases {extra}")
+        counts[seed] = {
+            "full": _tally(
+                control, treatment, [label for _, _, mask, label in conditions if not mask]
+            ),
+            "masked": _tally(
+                control, treatment, [label for _, _, mask, label in conditions if mask]
+            ),
+            "by_terrain": {
+                kind: _tally(
+                    control, treatment, [label for k, _, _, label in conditions if k == kind]
+                )
+                for kind, _, _ in COURSES
+            },
+            "by_wait_s": {
+                f"{wait:g}": _tally(
+                    control, treatment, [label for _, w, _, label in conditions if w == wait]
+                )
+                for wait in WAITS_S
+            },
+            "by_mask_s": {
+                f"{mask:g}": _tally(
+                    control, treatment, [label for _, _, m, label in conditions if m == mask]
+                )
+                for mask in MASK_DURATIONS_S
+            },
+        }
     return counts
+
+
+def _tally(control: dict, treatment: dict, labels: list[str]) -> dict:
+    pairs = [(control[label]["passed"], treatment[label]["passed"]) for label in labels]
+    return {
+        "scheduled_cases": len(pairs),
+        "control_passes": sum(a for a, _ in pairs),
+        "treatment_passes": sum(b for _, b in pairs),
+        "control_only": sum(a and not b for a, b in pairs),
+        "treatment_only": sum(b and not a for a, b in pairs),
+        "control_mask_incomplete": sum(not control[label]["mask_delivered"] for label in labels),
+        "treatment_mask_incomplete": sum(
+            not treatment[label]["mask_delivered"] for label in labels
+        ),
+    }
 
 
 if __name__ == "__main__":

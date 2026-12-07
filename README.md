@@ -6,9 +6,21 @@ Run configurations, measurements, and results are in [docs/experiments](docs/exp
 
 ## Try the Demo
 
-With GitHub CLI signed in to the repository, start the four-terrain running demo on a desktop with `uv run --locked python tools/demo.py --preset four-layout-run`. Hold `W` to move forward and press `1`–`4` to select a forward speed. [Gait and terrain validation](docs/experiments/flat-running-speed-gears.md)
+Run this command on a desktop to try the current recommended development policy in MuJoCo.
 
-Run `uv run python tools/demo.py --list` from the repository root to see the available checkpoints. The default preset is `forward-stop`. Presets and generated scenes are reused from the Go2 Stride cache. For a local policy use `--checkpoint /path/to/policy.pt`. [GitHub CLI](https://cli.github.com/)
+```sh
+uv run --locked go2-demo
+```
+
+The first launch uses your existing GitHub CLI login to fetch the checkpoint from this repository. Later launches reuse the verified checkpoint and scenes. Maintainers update the strategy pointers in [demo_presets.toml](src/go2_stride/demo_presets.toml). [GitHub CLI](https://cli.github.com/)
+
+```sh
+uv run --locked go2-demo --policy proprioceptive
+uv run --locked go2-demo --policy perceptive --terrain rough
+uv run --locked go2-demo --list
+```
+
+For a local policy, use `--checkpoint /path/to/policy.pt`. For a headless check, add `--smoke-steps 20`.
 
 Use Tab or gamepad Y to cycle through flat ground, ramp, stairs, and obstacles. Set the first scene with `--terrain`, or use `--split held-out` for an independent display scene. The terminal prints the current checkpoint source and controls. [Full control mapping](#live-driving-in-mujoco)
 

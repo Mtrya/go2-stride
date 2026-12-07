@@ -11,6 +11,7 @@ import numpy as np
 import torch
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
+from go2_stride.genesis.hip_reward import moving_hip_position_cost
 from go2_stride.genesis.terrain_rewards import (
     climb_posture_scales,
     climb_terrain_mask,
@@ -48,6 +49,8 @@ class VelocityTrackingConfig:
     command_anchor_fraction: float = 0.0
     base_height_target_m: float = 0.25
     stand_still: float = 0.0
+    hip_pos: float = 0.0
+    hip_pos_lateral_scale: float = 0.5
     tracking_linear: float = 1.5
     tracking_linear_error_scale: float = 0.25
     flat_sprint_tracking: float = 0.0
@@ -109,6 +112,10 @@ class VelocityTrackingConfig:
             raise ValueError("The flat forward gait maximum must be finite and at least 0.3 m/s")
         if not isfinite(self.stand_still) or self.stand_still < 0:
             raise ValueError("Stand-still weight must be finite and nonnegative")
+        if not isfinite(self.hip_pos) or self.hip_pos < 0:
+            raise ValueError("Hip position weight must be finite and nonnegative")
+        if not 0 <= self.hip_pos_lateral_scale <= 1:
+            raise ValueError("Hip position lateral scale must be in [0, 1]")
         if not isfinite(self.foot_slip) or self.foot_slip < 0:
             raise ValueError("Foot slip weight must be finite and nonnegative")
         if not isfinite(self.lateral_stance_penalty) or self.lateral_stance_penalty < 0:
@@ -345,7 +352,15 @@ class Go2VelocityTracking:
         if config.stand_still:
             self._zero_motion_steps = torch.zeros_like(self.episode_steps)
             self._stand_delay_steps = max(1, round(0.24 / control.period_s))
+        if config.stand_still or config.hip_pos:
             self._nominal_qpos = self._tensor(control.nominal_joint_pos_rad)
+        if config.hip_pos:
+            self._hip_indices = tuple(
+                index
+                for index, name in enumerate(control.joint_names)
+                if name.endswith("_hip_joint")
+            )
+            self._nominal_hip_pos = self._nominal_qpos[list(self._hip_indices)]
         if config.turn_entry_flat_envs:
             flat_envs = (
                 torch.arange(num_envs, device=self.device)
@@ -809,6 +824,12 @@ class Go2VelocityTracking:
                 if climb_command is not None:
                     stumble = stumble & climb_command
             reward -= config.feet_stumble * stumble
+        if config.hip_pos:
+            reward -= config.hip_pos * moving_hip_position_cost(
+                state.joint_pos[:, self._hip_indices] - self._nominal_hip_pos,
+                self.commands,
+                config.hip_pos_lateral_scale,
+            )
         if config.stand_still:
             stopping = (self.commands == 0).all(dim=-1)
             self._zero_motion_steps.copy_(torch.where(stopping, self._zero_motion_steps + 1, 0))

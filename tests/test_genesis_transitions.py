@@ -6,13 +6,12 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from go2_stride.genesis.env import Go2VelocityTracking, State, VelocityTrackingConfig
+from go2_stride.genesis.terrain_commands import TerrainManeuvers
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScales
 
 
 def _batch_task(*, terrain: bool):
-    pytest.importorskip("genesis")
-    from go2_stride.genesis.env import Go2VelocityTracking, State, VelocityTrackingConfig
-
     task = Go2VelocityTracking.__new__(Go2VelocityTracking)
     task.num_envs = 4
     task.device = "cpu"
@@ -125,6 +124,71 @@ def _batch_task(*, terrain: bool):
             advance=advance,
         )
     return task
+
+
+def test_maneuver_honors_terrain_entry_and_updates_bootstrap_commands():
+    task = _batch_task(terrain=True)
+    eligible = torch.tensor([True, False, False, False])
+    task.terrain.crossing[:2] = True
+    task.terrain.crossing_commands[:2] = torch.tensor([0.5, 0.0, 0.0])
+    task._terrain_maneuvers = TerrainManeuvers(eligible, 1.0, 0.04, task.control.period_s, 3)
+    task._terrain_maneuvers.reset(torch.ones_like(eligible))
+    task.commands[:2] = task.terrain.crossing_commands[:2]
+    task.command_steps = 10
+
+    transition = task.step(torch.zeros(4, 12))
+
+    assert not transition.terminated[0] and not transition.truncated[0]
+    torch.testing.assert_close(task.commands[0], torch.zeros(3))
+    torch.testing.assert_close(task.commands[1], task.terrain.crossing_commands[1])
+    torch.testing.assert_close(transition.next_critic_obs[0, :3], torch.zeros(3))
+    torch.testing.assert_close(task.observations()[0][0, :3], torch.zeros(3))
+
+
+def test_maneuver_waits_until_the_existing_crossing_pause_finishes():
+    task = _batch_task(terrain=True)
+    eligible = torch.tensor([True, False, False, False])
+    task.terrain.crossing[0] = True
+    task._terrain_maneuvers = TerrainManeuvers(eligible, 1.0, 0.04, task.control.period_s, 3)
+    task._terrain_maneuvers.reset(torch.ones_like(eligible))
+    task.crossing_pause_steps = 2
+    task.episode_steps[0] = 2
+    task._sample_commands(torch.zeros_like(eligible))
+    assert task._terrain_maneuvers.start_step[0] == -1
+    torch.testing.assert_close(task.commands[0], torch.zeros(3))
+    task.episode_steps[0] = 4
+    task._sample_commands(torch.zeros_like(eligible))
+    assert task._terrain_maneuvers.start_step[0] == 4
+
+
+def test_maneuver_sequence_is_seeded_bounded_and_reset_per_episode():
+    eligible = torch.tensor([True, False, True])
+    course = torch.tensor([[1.0, 0, 0], [0.5, 0, 0], [0.4, 0, 0]])
+    schedule = TerrainManeuvers(eligible, 1.0, 0.9, 0.2, 1)
+    duplicate = TerrainManeuvers(eligible, 1.0, 0.9, 0.2, 1)
+    for candidate in (schedule, duplicate):
+        candidate.reset(torch.ones_like(eligible))
+    torch.testing.assert_close(schedule.first_turn, duplicate.first_turn)
+    before_entry = schedule.commands(course, torch.full((3,), 3), torch.full((3,), 0.8))
+    torch.testing.assert_close(before_entry, course)
+
+    def command(step):
+        return schedule.commands(course, torch.full((3,), step), torch.ones(3))
+
+    entering = command(5)
+    torch.testing.assert_close(entering[eligible], torch.zeros(2, 3))
+    torch.testing.assert_close(entering[~eligible], course[~eligible])
+    first = command(5 + schedule.stop_steps)
+    second = command(5 + schedule.stop_steps + schedule.turn_steps)
+    torch.testing.assert_close(first[eligible, 0], torch.tensor([0.8, 0.32]))
+    torch.testing.assert_close(second[eligible, 0], torch.tensor([1.0, 0.48]))
+    torch.testing.assert_close(first[eligible, 1:], -second[eligible, 1:])
+    torch.testing.assert_close(command(5 + schedule.stop_steps + 2 * schedule.turn_steps), course)
+    schedule.reset(torch.tensor([True, False, False]))
+    assert schedule.start_step.tolist() == [-1, -1, 5]
+    torch.testing.assert_close(
+        schedule.commands(course, torch.tensor([0, 20, 20]), torch.ones(3)), course
+    )
 
 
 def test_slip_cost_uses_consecutive_support_and_clears_on_reset():

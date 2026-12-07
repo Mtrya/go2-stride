@@ -1,16 +1,17 @@
 """Batched Go2 velocity tracking in Genesis World."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 from itertools import accumulate
 from math import isclose, isfinite
+from typing import TYPE_CHECKING
 
-import genesis as gs
-import mujoco
 import numpy as np
 import torch
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
-from go2_stride.genesis.terrain import TerrainCurriculum, TerrainCurriculumConfig
+from go2_stride.genesis.terrain_commands import TerrainManeuvers
 from go2_stride.genesis.turn_entry import TurnEntryCurriculum
 from go2_stride.interface import (
     ACTION_SIZE,
@@ -23,9 +24,11 @@ from go2_stride.interface import (
     observation_torch,
     world_to_base_torch,
 )
-from go2_stride.mujoco.terrain import KINDS
 from go2_stride.perception import heading_probe_positions_xy, scale_height_contrast
 from go2_stride.robot import GO2_STANDING_BASE_POS_M, GO2_STANDING_BASE_QUAT_WXYZ
+
+if TYPE_CHECKING:
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
 
 
 @dataclass(frozen=True)
@@ -178,6 +181,7 @@ class State:
 
 class Go2VelocityTracking:
     _climb_posture_scales: torch.Tensor | None = None
+    _terrain_maneuvers: TerrainManeuvers | None = None
 
     def __init__(
         self,
@@ -190,6 +194,12 @@ class Go2VelocityTracking:
         forward_height_probes_m: tuple[tuple[float, float], ...] = (),
         forward_height_contrast_scale: float = 1.0,
     ) -> None:
+        import genesis as gs
+        import mujoco
+
+        from go2_stride.genesis.terrain import TerrainCurriculum
+        from go2_stride.mujoco.terrain import KINDS, ROUGH_KINDS
+
         if config.command_anchor[0] > control.forward_speed_limit_m_s or (
             config.command_ranges is not None
             and config.command_ranges[0][1] > control.forward_speed_limit_m_s
@@ -242,6 +252,16 @@ class Go2VelocityTracking:
             if terrain_config is not None
             else None
         )
+        if self.terrain is not None and terrain_config.maneuver_fraction:
+            kind = self.terrain.kind
+            maneuvers = kind.new_tensor([KINDS.index(name) for name in ("ramp", *ROUGH_KINDS)])
+            self._terrain_maneuvers = TerrainManeuvers(
+                torch.isin(kind, maneuvers),
+                terrain_config.maneuver_fraction,
+                self.terrain.start_x_m + 0.15,
+                control.period_s,
+                terrain_seed,
+            )
         self.robot = self.scene.add_entity(
             gs.morphs.MJCF(
                 file=str(scene_file.with_name("go2.xml")), align=False, visualization=False
@@ -382,8 +402,8 @@ class Go2VelocityTracking:
                 self._climb_posture_scales = scales
         all_envs = torch.ones(num_envs, dtype=torch.bool, device=self.device)
         self._reset(all_envs)
-        self._sample_commands(all_envs)
         self.state = self._read_state()
+        self._sample_commands(all_envs)
         self.physics = self._compare_models(model, joint_ids, limits, substeps)
 
     def _compare_models(self, model, joint_ids, limits, substeps) -> dict:
@@ -450,8 +470,10 @@ class Go2VelocityTracking:
         return torch.as_tensor(data, dtype=torch.float32, device=self.device)
 
     def _foot_sphere(self, link_index: int):
+        from genesis import GEOM_TYPE
+
         return next(
-            geom for geom in self.robot.links[link_index].geoms if geom.type == gs.GEOM_TYPE.SPHERE
+            geom for geom in self.robot.links[link_index].geoms if geom.type == GEOM_TYPE.SPHERE
         )
 
     def _read_state(self) -> State:
@@ -486,6 +508,8 @@ class Go2VelocityTracking:
         if self.config.foot_slip:
             self._previous_foot_support.masked_fill_(done[:, None], False)
         self.episode_steps.masked_fill_(done, 0)
+        if self._terrain_maneuvers is not None:
+            self._terrain_maneuvers.reset(done)
         if self.config.stand_still:
             self._zero_motion_steps.masked_fill_(done, 0)
 
@@ -514,16 +538,28 @@ class Go2VelocityTracking:
             commands = torch.where(
                 anchor_sample < self.config.command_anchor_fraction, self.command_anchor, commands
             )
+        command_mask = mask
         if self.terrain is not None:
             crossing_command = self.terrain.crossing_commands
+            if self._terrain_maneuvers is not None:
+                base_x_m = self.state.base_pos[:, 0]
+                pause_ended = self.episode_steps >= self.command_steps + self.crossing_pause_steps
+                if self.crossing_pause_steps:
+                    base_x_m = base_x_m.masked_fill(~pause_ended, -torch.inf)
+                crossing_command = self._terrain_maneuvers.commands(
+                    crossing_command, self.episode_steps, base_x_m
+                )
             if self.crossing_pause_steps:
                 paused = (self.episode_steps >= self.command_steps) & (
                     self.episode_steps < self.command_steps + self.crossing_pause_steps
                 )
                 crossing_command = torch.where(paused[:, None], 0, crossing_command)
                 mask = mask | self.terrain.crossing
+                command_mask = mask
+            if self._terrain_maneuvers is not None:
+                command_mask = command_mask | self._terrain_maneuvers.selected
             commands = torch.where(self.terrain.crossing[:, None], crossing_command, commands)
-        self.commands.copy_(torch.where(mask[:, None], commands, self.commands))
+        self.commands.copy_(torch.where(command_mask[:, None], commands, self.commands))
         if self.control.base_height_range_m is not None:
             low, high = self.control.base_height_range_m
             target = torch.empty_like(self._height_commands_m).uniform_(low, high)
@@ -831,8 +867,8 @@ class Go2VelocityTracking:
         if self.terrain is not None:
             self.terrain.advance(done, crossed & ~terminated, outside)
         self._reset(done)
-        self._sample_commands(done | (self.episode_steps % self.command_steps == 0))
         self.state = self._read_state()
+        self._sample_commands(done | (self.episode_steps % self.command_steps == 0))
         # Critic inputs start with the actor frame, whose first fields are the
         # scaled commands. Only these fields change for continuing environments;
         # ended rows keep their pre-reset timeout target or terminated zeros.

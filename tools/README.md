@@ -117,3 +117,22 @@ uv run --locked python tools/eval_terrain_candidate.py \
 ```
 
 Use a fresh output directory for each run; the tool refuses to overwrite an existing one.
+
+## Train turns and stops on rough terrain
+
+In a Genesis training config, set `maneuver_fraction = 0.15` in the existing
+`[terrain]` section to select 15% of ramp, rough and rubble episodes for a
+maneuver. The default is zero. Selected robots follow the normal crossing
+command until their bases reach 0.15 m past the terrain entrance. They stop
+for 1.2 s, then take two 0.8 s oblique sections with opposite yaw and lateral
+commands. The sections use 80% and 120% of the nominal crossing speed,
+capped at 1.0 m/s, before resuming the nominal crossing. The first turn
+direction is sampled at each reset. Start with these commands on
+`rough-development` to include rough and rubble.
+
+For a development comparison, use the same checkpoint, training budget and
+seeds with `maneuver_fraction` set to 0 and 0.15. Use the fixed acceptance
+cases `ramp`, `rough` and `rubble` to compare on-terrain stops, oblique
+tracking, route completion and falls. Also replay `stairs`, `obstacles`,
+`stand` and `running-stop` to check for changes in capabilities outside
+the training intervention. Retain trajectory CSVs and follow-view videos.

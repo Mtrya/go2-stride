@@ -38,6 +38,7 @@ def _batch_task(*, terrain: bool):
     task.crossing_pause_steps = 0
     task.episode_steps = torch.tensor([1, 0, 3, 3])
     task.command_limits = torch.tensor(COMMAND_LIMITS)
+    task.command_min = -task.command_limits
     task.command_low, task.command_high = torch.tensor(task.config.command_ranges).T
     task.commands = torch.tensor(
         [[-0.5, 0.2, 0.3], [0.4, -0.2, 0.3], [-0.4, 0.1, -0.3], [0.7, -0.4, 1.2]]

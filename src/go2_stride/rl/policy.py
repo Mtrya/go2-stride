@@ -12,7 +12,7 @@ from torch import nn
 from torch.distributions import Normal
 from torch.nn.functional import softplus
 
-from go2_stride.interface import ACTION_SIZE, COMMAND_LIMITS, OBSERVATION_SIZE, ControlConfig
+from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE, ControlConfig
 
 
 @dataclass(frozen=True)
@@ -345,7 +345,7 @@ def policy_checkpoint(policy: ActorCritic, control: ControlConfig) -> dict:
         "policy_config": asdict(policy.config),
         "control_config": asdict(control),
         "joint_names": control.joint_names,
-        "command_limits": COMMAND_LIMITS,
+        "command_limits": control.command_max,
         "state_dict": policy.state_dict(),
     }
 
@@ -368,11 +368,12 @@ def policy_from_checkpoint(
 ) -> tuple[ActorCritic, ControlConfig]:
     if payload["joint_names"] != ControlConfig.joint_names:
         raise ValueError("Policy checkpoint uses a different Go2 joint order")
-    if payload["command_limits"] != COMMAND_LIMITS:
+    control = ControlConfig(**payload["control_config"])
+    if payload["command_limits"] != control.command_max:
         raise ValueError("Policy checkpoint uses different command bounds")
     policy = ActorCritic(PolicyConfig(**payload["policy_config"])).to(device)
     policy.load_state_dict(payload["state_dict"])
-    return policy.eval(), ControlConfig(**payload["control_config"])
+    return policy.eval(), control
 
 
 def load_policy(

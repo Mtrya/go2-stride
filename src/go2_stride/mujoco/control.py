@@ -7,7 +7,7 @@ import torch
 
 from go2_stride.interface import (
     ACTION_SIZE,
-    COMMAND_LIMITS,
+    COMMAND_MIN,
     OBSERVATION_SIZE,
     ControlConfig,
     joint_targets_numpy,
@@ -60,7 +60,7 @@ class MuJoCoPolicy:
         self._control = control
         self._substeps = step_count(control.period_s, sim.dt_s)
         self._parameter = next(policy.parameters())
-        self._command_limits = np.asarray(COMMAND_LIMITS)
+        self.command_max = np.asarray(control.command_max)
         self._previous_action = np.zeros(ACTION_SIZE, dtype=np.float32)
         self._nominal_targets = dict(
             zip(control.joint_names, control.nominal_joint_pos_rad, strict=True)
@@ -82,7 +82,7 @@ class MuJoCoPolicy:
         command = np.asarray(requested_command, dtype=np.float64)
         if command.shape != (3,) or not np.isfinite(command).all():
             raise ValueError("Expected three finite velocity command components")
-        self.command = np.clip(command, -self._command_limits, self._command_limits)
+        self.command = np.clip(command, COMMAND_MIN, self.command_max)
         control = self._control
         state = self.telemetry
         observation = observation_numpy(

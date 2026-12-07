@@ -13,7 +13,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from go2_stride.interface import COMMAND_LIMITS, ControlConfig
+from go2_stride.interface import COMMAND_MIN, ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z, step_count
 from go2_stride.mujoco.policy import ReverseBlendPolicy, load_mujoco_policy
 from go2_stride.mujoco.sim import Go2MuJoCoSim, ObstacleContact
@@ -33,14 +33,14 @@ class CommandSegment:
     def __post_init__(self) -> None:
         if not isfinite(self.duration_s) or self.duration_s <= 0:
             raise ValueError("Command duration must be finite and positive")
-        for axis, value, limit in zip(
+        for axis, value, lower in zip(
             ("vx_m_s", "vy_m_s", "wz_rad_s"),
             (self.vx_m_s, self.vy_m_s, self.wz_rad_s),
-            COMMAND_LIMITS,
+            COMMAND_MIN,
             strict=True,
         ):
-            if not isfinite(value) or abs(value) > limit:
-                raise ValueError(f"{axis} must be within ±{limit}, got {value}")
+            if not isfinite(value) or value < lower or (axis != "vx_m_s" and value > -lower):
+                raise ValueError(f"Invalid {axis} command: {value}")
 
 
 DEFAULT_EVAL_SCHEDULE: tuple[CommandSegment, ...] = (
@@ -138,6 +138,11 @@ def evaluate_policy_in_mujoco(
     """Run deterministic policy rollout in headless MuJoCo over ``schedule``."""
     if not schedule:
         raise ValueError("The evaluation schedule is empty")
+    if any(segment.vx_m_s > control.forward_speed_limit_m_s for segment in schedule):
+        raise ValueError(
+            f"Schedule exceeds the checkpoint's forward speed limit of "
+            f"{control.forward_speed_limit_m_s:g} m/s"
+        )
     sim = Go2MuJoCoSim(scene_path=scene_path, track_obstacle_contact=obstacle_contacts is not None)
     controller = MuJoCoPolicy(sim, policy, control)
     segment_steps = [step_count(segment.duration_s, control.period_s) for segment in schedule]

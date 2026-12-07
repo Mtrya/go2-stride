@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig
@@ -12,10 +13,13 @@ def test_gamepad_preserves_three_independent_axes_and_center() -> None:
     np.testing.assert_array_equal(gamepad_command(-0.1, 0, 0.08), np.zeros(3))
     np.testing.assert_allclose(gamepad_command(-0.55, -1.0, 0.325), (1.0, 0.25, -0.375))
     np.testing.assert_allclose(gamepad_command(2, -2, -2), np.array(COMMAND_LIMITS) * (1, -1, 1))
+    np.testing.assert_allclose(gamepad_command(0, -1, 0, 1.5), (1.5, 0, 0))
+    np.testing.assert_allclose(gamepad_command(0, 1, 0, 1.5), (-1, 0, 0))
 
 
-def test_held_combined_commands_reach_the_actor_after_torso_contact(tmp_path) -> None:
-    control = ControlConfig()
+@pytest.mark.parametrize("speed_limit", (1.0, 1.5))
+def test_held_combined_commands_reach_the_actor_after_torso_contact(tmp_path, speed_limit) -> None:
+    control = ControlConfig(forward_speed_limit_m_s=speed_limit)
     checkpoint = tmp_path / "standing.pt"
     source = ActorCritic()
     with torch.no_grad():
@@ -41,7 +45,7 @@ def test_held_combined_commands_reach_the_actor_after_torso_contact(tmp_path) ->
     finally:
         hook.remove()
 
-    limits = np.array(COMMAND_LIMITS) * (1, -1, 1)
+    limits = (speed_limit, -0.5, 1.5)
     np.testing.assert_allclose(observations, np.tile(limits, (5, 1)))
     np.testing.assert_allclose(controller.command, limits)
     assert telemetry.sim_time_s >= 0.1 - 1e-9

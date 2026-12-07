@@ -367,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
         actor_state = policy.initial_actor_state((env.num_envs,))
         with (args.output / "training.jsonl").open("w", buffering=1) as log:
             for iteration in range(1, training.iterations + 1):
+                env.set_training_update(iteration - 1)
                 rollout.initial_actor_state = actor_state
                 errors = torch.zeros(3, device=env.device)
                 falls = torch.zeros((), device=env.device, dtype=torch.long)
@@ -420,6 +421,8 @@ def main(argv: list[str] | None = None) -> int:
                         metrics["terrain"]["maneuver_command_steps"] = maneuver_step_counts(
                             sampled_phases, env.terrain.kind, env.terrain.kinds
                         )
+                if (noise_metrics := env.perception_noise_metrics()) is not None:
+                    metrics["height_scan_noise"] = noise_metrics
                 if environment.pure_yaw_stance_min_rad_s is not None:
                     metrics["pure_yaw_stance"] = env.pure_yaw_stance_metrics()
                     # The Gaussian's standard deviation is shared across rollout states.

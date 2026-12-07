@@ -53,6 +53,7 @@ def replay(
     policy,
     control,
     scene: Path,
+    kind: str,
     speed: float,
     wait_s: float,
     mask_s: float,
@@ -80,6 +81,7 @@ def replay(
     commands = np.zeros((wait + step_count(16.0, period), 3))
     commands[wait:, 0] = speed
     feet = []
+    clearance = [] if kind in ("stairs", "obstacles") else None
     clip = FollowVideo(output / "rollout.mp4", sim.model, period) if video else nullcontext()
     with clip as recording:
         summary, body = _rollout(
@@ -90,7 +92,7 @@ def replay(
             feet,
             recording,
             None,
-            None,
+            clearance,
             measure_height=True,
             motion_samples=None,
             push_axis="y",
@@ -100,9 +102,14 @@ def replay(
         body, goal_x_m=geometry["route_goal_x_m"], half_width_m=geometry["route_half_width_m"]
     )
     contact = sim.first_obstacle_contact
+    cleared_at = clearance[0].first_all_feet_clear_s if clearance else None
+    cleared = clearance is None or cleared_at is not None
     metrics = {
         **asdict(summary),
-        "passed": reached and summary.finite and not summary.fell,
+        "passed": reached and cleared and summary.finite and not summary.fell,
+        "route_completed": reached,
+        "first_all_feet_clear_s": cleared_at,
+        "clearance_required": clearance is not None,
         "masked_frames": masked.masked_frames if masked else 0,
         "mask_delivered": masked is None or masked.masked_frames == len(masked.window),
         "first_contact_s": None if contact is None else contact.sim_time_s,
@@ -131,6 +138,7 @@ def evaluate(checkpoint: Path, output: Path, scene_cache: Path) -> dict:
                     policy,
                     control,
                     scene,
+                    kind,
                     speed,
                     wait_s,
                     mask_s,

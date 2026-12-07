@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from go2_stride.interface import ControlConfig
+from go2_stride.perception import HEIGHT_PROBES_M
 from go2_stride.rl.policy import PolicyConfig, load_policy
 
 CONFIG_SECTIONS = frozenset({"training", "environment", "terrain", "control", "policy", "ppo"})
@@ -124,20 +125,28 @@ def continuation_report(config_path: str | Path, checkpoint_path: str | Path) ->
     settings = read_settings(config_path)
     if unknown := settings.keys() - CONFIG_SECTIONS:
         raise ValueError(f"Unknown config sections: {', '.join(sorted(unknown))}")
-    model = build_model_settings(settings)
+    has_terrain = "terrain" in settings
+    model = build_model_settings(
+        settings, terrain_probe_count=len(HEIGHT_PROBES_M) if has_terrain else 0
+    )
     initial_policy, initial_control = load_policy(checkpoint_path)
     mismatches = (
         []
         if compatible_control(initial_control, model.control)
         else _differences("control", initial_control, model.control)
     )
-    mismatches += _differences("policy", initial_policy.config, model.flat_policy_config)
+    policy_checks = [
+        (config, _differences("policy", initial_policy.config, config))
+        for config in (model.policy_config, model.flat_policy_config)
+    ]
+    expected_policy, policy_mismatches = min(policy_checks, key=lambda check: len(check[1]))
+    mismatches += policy_mismatches
     return {
         "config": str(config_path),
         "checkpoint": str(checkpoint_path),
-        "has_terrain": "terrain" in settings,
+        "has_terrain": has_terrain,
         "compatible": not mismatches,
         "mismatches": mismatches,
         "control": asdict(model.control),
-        "policy": asdict(model.flat_policy_config),
+        "policy": asdict(expected_policy),
     }

@@ -393,7 +393,9 @@ def test_fixed_maximum_obstacles_keep_the_course_speed_and_outcome_counts() -> N
         )
         terrain = env.terrain
         obstacles = KINDS.index("obstacles")
-        fixed, regular, other_layout = (terrain.kind == obstacles).nonzero(as_tuple=True)[0].tolist()
+        fixed, regular, other_layout = (
+            (terrain.kind == obstacles).nonzero(as_tuple=True)[0].tolist()
+        )
         assert terrain.level[[fixed, regular, other_layout]].tolist() == [2, 0, 0]
         assert terrain.metrics()["level_counts"][KINDS.index("stairs")] == [2, 0, 1]
         assert env.commands[[fixed, regular], 0].tolist() == pytest.approx([0.34, 0.50])

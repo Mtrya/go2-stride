@@ -66,3 +66,43 @@ OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH="$PWD/src:$PWD/tools" \
   uv run --locked python "$run/evaluate.py" "$baseline/blind/training" "$run" "$run/rerun"
 python "$run/audit.py" "$baseline/blind/training" "$run" "$run/evaluation"
 ```
+
+## 新版开发规程的独立回放
+
+[#378](https://github.com/Mtrya/go2-stride/issues/378) 使用既有三份第 300 次权重，在 [MuJoCo 4.1.0 新版套件](https://github.com/Mtrya/go2-stride/commit/e40e6345ed90bc9a4656a125f5ac79f63478e23e) 复核初始静止、横移后停、转向后停、六向组合、持续起伏和起伏地面侧推。三份权重分别来自[本体 MLP 基线](https://github.com/Mtrya/go2-stride/releases/tag/encoded-forward-probe-80mm-t4)的 `blind/training/policy-0300.pt`，以及[同预算滑窗与 GRU](https://github.com/Mtrya/go2-stride/releases/tag/multiaxis-history-t4)的 `window/training/policy-0300.pt` 和 `gru/training/policy-0300.pt`。使用原 checkpoint 的速度范围与原生 Actor，开发地形种子为 4919。
+
+```bash
+for actor in mlp window gru; do
+  uv run --locked python tools/eval_acceptance.py "$actor.pt" "$actor-dev" --split dev --case stand --case stop-after-lateral --case stop-after-yaw --case six-directions --case rough --case push-left --no-video
+done
+```
+
+同一权重先按相同起伏路线复跑一次无推力对照，与 35 N、0.16 s 侧推的等时轨迹配对。施力前两条轨迹的已记录机身位置和速度都逐步相同。峰值侧移为相对无推力分支的最大世界 Y 偏差。恢复时间从撤力起算，要求相对无推力分支的横向速度差进入 0.10 m/s 范围并连续保持 0.50 s。
+
+无推力分支使用同一个 `push-left` 用例，仅把推力设为 `None`。以任一 Actor 权重为例。
+
+```bash
+PYTHONPATH=tools uv run --locked python - mlp.pt mlp-zero/push-left <<'PYTHON'
+from dataclasses import replace
+from pathlib import Path
+import sys
+
+from eval_acceptance import cases, evaluate_case
+from go2_stride.mujoco.policy import load_mujoco_policy
+
+policy, control = load_mujoco_policy(Path(sys.argv[1]))
+case = replace(cases("dev")["push-left"], push=None)
+evaluate_case(case, policy, control, Path(sys.argv[2]), "dev", video=False, flat_forward_height=False)
+PYTHON
+```
+
+
+| Actor | 初始静止四足同时着地 | 起伏路线 | 侧推路线 | 侧推后峰值相对侧移（m） | 横速恢复（s） |
+| --- | ---: | --- | --- | ---: | ---: |
+| MLP | 0% | 到终点 | 到终点 | 0.180 | 1.14 |
+| 滑窗 | 100% | 未到终点 | 到终点 | 0.354 | 3.10 |
+| GRU | 100% | 未到终点 | 未到终点 | 0.368 | 0.06 |
+
+滑窗与 GRU 通过初始静止，MLP 全程都没有同时四足着地。三个 Actor 的横移、转向和六向组合用例均未整体通过。GRU 的横速恢复最快，侧移峰值也最大，受到侧推后的机身末位置为 x = 1.34 m。对照分支走到了终点。MLP 的侧移峰值最小，起伏和侧推都到达终点，但两种路线的完整判定仍因停步失败。滑窗只有侧推分支到达终点，其配对轨迹也需要同时保留。
+
+GRU 在这组固定权重、固定开发几何上取得的是首次横速恢复优势。累计侧移、通过性和多向能力分别有其他排序。下一轮结构比较应先保证训练样本有足够的非前进指令，并同时报告三项扰动指标。这也与 [Motion Mamba 2.0](https://arxiv.org/html/2611.29897#S4.SS4) 的启发边界一致。其历史状态按已接受动作窗口更新，另由低层控制器跟踪生成的动作。Go2 对照用的是同一个控制步里的直接动作推理。 [两条推力分支、完整输出及统计](https://github.com/Mtrya/go2-stride/releases/tag/go2-streaming-rough-replay)

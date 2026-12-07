@@ -51,9 +51,13 @@ class VelocityTrackingConfig:
     upright: float = 0.7
     base_height: float = 3.0
     vertical_velocity: float = 0.4
+    climb_upright_scale: float = 1.0
+    climb_base_height_scale: float = 1.0
+    climb_vertical_velocity_scale: float = 1.0
     roll_pitch_rate: float = 0.03
     action_rate: float = 0.012
     torque: float = 0.05
+    feet_stumble: float = 0.0
     foot_air_time: float = 0.4
     stair_hind_clearance: float = 0.0
     obstacle_swing_clearance: float = 0.0
@@ -99,6 +103,15 @@ class VelocityTrackingConfig:
             raise ValueError("Foot slip weight must be finite and nonnegative")
         if not isfinite(self.lateral_stance_penalty) or self.lateral_stance_penalty < 0:
             raise ValueError("Lateral stance penalty must be finite and nonnegative")
+        for name, scale in (
+            ("upright", self.climb_upright_scale),
+            ("base height", self.climb_base_height_scale),
+            ("vertical velocity", self.climb_vertical_velocity_scale),
+        ):
+            if not isfinite(scale) or scale < 0:
+                raise ValueError(f"Climb {name} scale must be finite and nonnegative")
+        if not isfinite(self.feet_stumble) or self.feet_stumble < 0:
+            raise ValueError("Feet stumble weight must be finite and nonnegative")
         yaw_min = self.pure_yaw_stance_min_rad_s
         if yaw_min is not None and not 0 < yaw_min <= COMMAND_LIMITS[2]:
             raise ValueError("Pure-yaw stance threshold must be positive and within the yaw limit")
@@ -164,6 +177,8 @@ class State:
 
 
 class Go2VelocityTracking:
+    _climb_posture_scales: torch.Tensor | None = None
+
     def __init__(
         self,
         num_envs: int,
@@ -342,6 +357,29 @@ class Go2VelocityTracking:
             self._hind_radii_m = self._tensor([sphere.data[0] for sphere in self._hind_spheres])
         if self._obstacle_indices is not None:
             self._foot_radii_m = self._tensor([sphere.data[0] for sphere in self._foot_spheres])
+        if self.terrain is not None and any(
+            scale != 1.0
+            for scale in (
+                config.climb_upright_scale,
+                config.climb_base_height_scale,
+                config.climb_vertical_velocity_scale,
+            )
+        ):
+            climb = (self.terrain.kind == KINDS.index("stairs")) | (
+                self.terrain.kind == KINDS.index("obstacles")
+            )
+            if climb.any():
+                scales = torch.ones(num_envs, 3, device=self.device)
+                scales[climb] = self._tensor(
+                    [
+                        [
+                            config.climb_upright_scale,
+                            config.climb_base_height_scale,
+                            config.climb_vertical_velocity_scale,
+                        ]
+                    ]
+                )
+                self._climb_posture_scales = scales
         all_envs = torch.ones(num_envs, dtype=torch.bool, device=self.device)
         self._reset(all_envs)
         self._sample_commands(all_envs)
@@ -647,6 +685,12 @@ class Go2VelocityTracking:
             value = value - config.flat_forward_front_hind_penalty * (straight_forward & front_hind)
         return value
 
+    def _feet_stumble_mask(self, force: torch.Tensor) -> torch.Tensor:
+        """Return environments where a foot hits a mostly vertical surface."""
+        return (
+            torch.norm(force[:, self.feet, :2], dim=-1) > 4.0 * force[:, self.feet, 2].abs()
+        ).any(dim=-1)
+
     def step(self, action: torch.Tensor) -> Transition:
         config = self.config
         measure_hind_clearance = self._stair_indices is not None and self._stair_indices.numel() > 0
@@ -704,6 +748,12 @@ class Go2VelocityTracking:
             truncated = truncated | crossed
             base_height = base_height - self.terrain.height_at(state.base_pos[:, None, :2])[:, 0]
         truncated = truncated & ~terminated
+        if self._climb_posture_scales is not None:
+            upright_scale, base_height_scale, vertical_velocity_scale = (
+                self._climb_posture_scales.unbind(dim=-1)
+            )
+        else:
+            upright_scale = base_height_scale = vertical_velocity_scale = 1.0
         reward = (
             config.tracking_linear
             * torch.exp(-tracking_error_sq[:, :2].sum(dim=-1) / linear_error_scale)
@@ -711,9 +761,13 @@ class Go2VelocityTracking:
             + config.directional_progress * progress
             + config.foot_air_time * touchdown.sum(dim=-1) * moving
             + self._contact_gait_reward(contact)
-            - config.upright * gravity[:, :2].square().sum(dim=-1)
-            - config.base_height * (base_height - self.target_base_height_m).square()
-            - config.vertical_velocity * state.base_velocity[:, 2].square()
+            - config.upright * upright_scale * gravity[:, :2].square().sum(dim=-1)
+            - config.base_height
+            * base_height_scale
+            * (base_height - self.target_base_height_m).square()
+            - config.vertical_velocity
+            * vertical_velocity_scale
+            * state.base_velocity[:, 2].square()
             - config.roll_pitch_rate * state.base_omega[:, :2].square().sum(dim=-1)
             - config.action_rate * (action - self.previous_action).square().sum(dim=-1)
             - config.torque * torque.square().sum(dim=-1)
@@ -724,6 +778,8 @@ class Go2VelocityTracking:
             if self.terrain is not None:
                 sprint = sprint & ~self.terrain.crossing
             reward -= config.flat_sprint_tracking * torch.where(sprint, tracking_error_sq[:, 0], 0)
+        if config.feet_stumble:
+            reward -= config.feet_stumble * self._feet_stumble_mask(force).to(reward.dtype)
         if config.stand_still:
             stopping = (self.commands == 0).all(dim=-1)
             self._zero_motion_steps.copy_(torch.where(stopping, self._zero_motion_steps + 1, 0))

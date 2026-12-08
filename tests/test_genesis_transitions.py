@@ -17,7 +17,9 @@ from go2_stride.genesis.terrain_rewards import climb_posture_scales, climb_terra
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScales
 
 
-def _batch_task(*, terrain: bool):
+def _batch_task(
+    *, terrain: bool, base_z: tuple[float, float, float, float] = (0.31, 0.32, 0.33, 0.35)
+):
     task = Go2VelocityTracking.__new__(Go2VelocityTracking)
     task.num_envs = 4
     task.device = "cpu"
@@ -50,6 +52,8 @@ def _batch_task(*, terrain: bool):
         [[-0.5, 0.2, 0.3], [0.4, -0.2, 0.3], [-0.4, 0.1, -0.3], [0.7, -0.4, 1.2]]
     )
     task.previous_action = torch.zeros(4, 12)
+    task._previous_joint_vel = torch.zeros(4, 12)
+    task._velocity_reference = 1.0 / task.control.observation_scales.dof_vel
     task.air_time_s = torch.zeros(4, 4)
     task._lateral_stance_time_s = None
     task.down = torch.tensor([0.0, 0.0, -1.0])
@@ -69,7 +73,12 @@ def _batch_task(*, terrain: bool):
 
     physical_state = State(
         base_pos=torch.tensor(
-            [[0.05, 0.0, 0.31], [0.08, 0.0, 0.32], [1.5, 0.2, 0.33], [2.0, -0.1, 0.35]]
+            [
+                [0.05, 0.0, base_z[0]],
+                [0.08, 0.0, base_z[1]],
+                [1.5, 0.2, base_z[2]],
+                [2.0, -0.1, base_z[3]],
+            ]
         ),
         base_quat=torch.tensor([[1.0, 0.0, 0.0, 0.0]]).repeat(4, 1),
         base_velocity=torch.arange(12, dtype=torch.float32).reshape(4, 3) * 0.02,
@@ -285,6 +294,82 @@ def test_sprint_posture_cost_only_relaxes_fast_flat_motion_at_standing_height():
     for task in (baseline, treatment):
         task.commands[:, 0] = 1.0
     torch.testing.assert_close(treatment.step(action).reward, baseline.step(action).reward)
+
+
+def test_mechanical_power_penalty_charges_torque_times_joint_velocity():
+    baseline = _batch_task(terrain=False)
+    treatment = _batch_task(terrain=False)
+    forces = torch.arange(48, dtype=torch.float32).reshape(4, 12) * 0.1 - 2.0
+    for task in (baseline, treatment):
+        task.robot.get_dofs_control_force = lambda *args, values=forces: values
+        task.robot.get_links_net_contact_force = lambda: torch.zeros(4, 5, 3)
+        task.episode_steps.zero_()
+        task.command_steps = 20
+    treatment.config = replace(treatment.config, mechanical_power=0.5)
+    action = torch.zeros(4, 12)
+    joint_vel = baseline.state.joint_vel.clone()
+    delta = treatment.step(action).reward - baseline.step(action).reward
+    expected = (
+        -0.5 * (forces * joint_vel).abs().sum(dim=-1) / baseline._velocity_reference
+    )
+    torch.testing.assert_close(delta, expected)
+
+
+def test_joint_acceleration_penalty_charges_velocity_change():
+    baseline = _batch_task(terrain=False)
+    treatment = _batch_task(terrain=False)
+    previous = torch.full((4, 12), 0.7)
+    for task in (baseline, treatment):
+        task._previous_joint_vel = previous.clone()
+        task.robot.get_links_net_contact_force = lambda: torch.zeros(4, 5, 3)
+        task.episode_steps.zero_()
+        task.command_steps = 20
+    treatment.config = replace(treatment.config, dof_acc=0.25)
+    action = torch.zeros(4, 12)
+    joint_vel = baseline.state.joint_vel.clone()
+    delta = treatment.step(action).reward - baseline.step(action).reward
+    expected = -0.25 * (
+        (joint_vel - previous) / baseline._velocity_reference
+    ).square().sum(dim=-1)
+    torch.testing.assert_close(delta, expected)
+    torch.testing.assert_close(treatment._previous_joint_vel, joint_vel)
+
+
+def test_zero_diagonal_contact_disables_the_contact_bonus():
+    task = _batch_task(terrain=False)
+    task.commands[:] = torch.tensor([0.4, 0.0, 0.0])
+    contact = torch.tensor([[True, False, False, True]]).repeat(4, 1)
+    torch.testing.assert_close(task._contact_gait_reward(contact), torch.zeros(4))
+
+
+def test_sprint_height_relax_can_apply_only_above_the_target():
+    baseline = _batch_task(terrain=False, base_z=(0.30, 0.36, 0.31, 0.35))
+    relaxed = _batch_task(terrain=False, base_z=(0.30, 0.36, 0.31, 0.35))
+    upward = _batch_task(terrain=False, base_z=(0.30, 0.36, 0.31, 0.35))
+    for task in (baseline, relaxed, upward):
+        task.control = replace(
+            task.control, standing_height_target_m=0.32, base_height_range_m=(0.18, 0.32)
+        )
+        task._height_commands_m = torch.full((4,), 0.32)
+        task.config = replace(task.config, base_height=2.0, vertical_velocity=0.0)
+        task.commands[:, 0] = torch.tensor([0.0, 1.6, 2.8, 2.8])
+        task.robot.get_links_net_contact_force = lambda: torch.zeros(4, 5, 3)
+        task.episode_steps.zero_()
+        task.command_steps = 20
+    for task in (relaxed, upward):
+        task.config = replace(
+            task.config, sprint_min_forward_m_s=1.6, sprint_base_height_scale=0.5
+        )
+    upward.config = replace(upward.config, sprint_base_height_upward_only=True)
+    action = torch.zeros(4, 12)
+    base_reward = baseline.step(action).reward
+    relaxed_delta = relaxed.step(action).reward - base_reward
+    upward_delta = upward.step(action).reward - base_reward
+    above = torch.tensor([False, True, False, True])
+    below = torch.tensor([False, False, True, False])
+    torch.testing.assert_close(upward_delta[above], relaxed_delta[above])
+    torch.testing.assert_close(upward_delta[below], torch.zeros(1))
+    assert relaxed_delta[below].item() > 0
 
 
 def test_maneuver_honors_terrain_entry_and_updates_bootstrap_commands():

@@ -73,6 +73,7 @@ class VelocityTrackingConfig:
     vertical_velocity: float = 0.4
     sprint_min_forward_m_s: float | None = None
     sprint_base_height_scale: float = 1.0
+    sprint_base_height_upward_only: bool = False
     sprint_vertical_velocity_scale: float = 1.0
     climb_upright_scale: float = 1.0
     climb_base_height_scale: float = 1.0
@@ -82,6 +83,8 @@ class VelocityTrackingConfig:
     roll_pitch_rate: float = 0.03
     action_rate: float = 0.012
     torque: float = 0.05
+    mechanical_power: float = 0.0
+    dof_acc: float = 0.0
     feet_stumble: float = 0.0
     feet_stumble_climb_only: bool = False
     foot_air_time: float = 0.4
@@ -154,6 +157,14 @@ class VelocityTrackingConfig:
         for scale in (self.sprint_base_height_scale, self.sprint_vertical_velocity_scale):
             if not 0 <= scale <= 1:
                 raise ValueError("Sprint posture scales must be between zero and one")
+        if type(self.sprint_base_height_upward_only) is not bool:
+            raise ValueError("Sprint upward-only height relaxation must be a boolean")
+        for name, weight in (
+            ("mechanical power", self.mechanical_power),
+            ("joint acceleration", self.dof_acc),
+        ):
+            if not isfinite(weight) or weight < 0:
+                raise ValueError(f"{name} penalty weight must be finite and nonnegative")
         for name, scale in (
             ("upright", self.climb_upright_scale),
             ("base height", self.climb_base_height_scale),
@@ -380,6 +391,8 @@ class Go2VelocityTracking:
         self.robot.set_dofs_kv([control.kd_nms_per_rad] * ACTION_SIZE, self.dofs)
         self.robot.set_dofs_force_range(lower, upper, self.dofs)
         self.torque_limit = torch.maximum(lower.abs(), upper.abs())
+        self._velocity_reference = 1.0 / control.observation_scales.dof_vel
+        self._previous_joint_vel = torch.zeros((num_envs, ACTION_SIZE), device=self.device)
 
         friction_low, friction_high = config.friction_ratio
         friction = torch.empty(num_envs, 1, device=self.device).uniform_(
@@ -628,6 +641,7 @@ class Go2VelocityTracking:
         if done.any():
             self.robot.set_qpos(qpos, envs_idx=done, zero_velocity=True)
         self.previous_action.masked_fill_(done[:, None], 0)
+        self._previous_joint_vel.masked_fill_(done[:, None], 0)
         self.air_time_s.masked_fill_(done[:, None], 0)
         if self._lateral_stance_time_s is not None:
             self._lateral_stance_time_s.masked_fill_(done[:, None], 0)
@@ -965,6 +979,10 @@ class Go2VelocityTracking:
 
         torque = self.robot.get_dofs_control_force(self.dofs) / self.torque_limit
         velocity = torch.cat((state.base_velocity[:, :2], state.base_omega[:, 2:3]), dim=-1)
+        power_cost = (torque * state.joint_vel).abs().sum(dim=-1) / self._velocity_reference
+        acceleration_cost = (
+            (state.joint_vel - self._previous_joint_vel) / self._velocity_reference
+        ).square().sum(dim=-1)
         tracking_error_sq = (velocity - self.commands).square()
         linear_error_scale = config.tracking_linear_error_scale
         yaw_error_scale = 0.25
@@ -1009,8 +1027,15 @@ class Go2VelocityTracking:
             sprint = (self.commands[:, 0] >= config.sprint_min_forward_m_s) & nominal_height
             if self.terrain is not None:
                 sprint = sprint & ~self.terrain.crossing
+            sprint_height_scale = torch.full_like(base_height, config.sprint_base_height_scale)
+            if config.sprint_base_height_upward_only:
+                sprint_height_scale = torch.where(
+                    base_height > target_height,
+                    sprint_height_scale,
+                    torch.ones_like(base_height),
+                )
             base_height_scale = base_height_scale * torch.where(
-                sprint, config.sprint_base_height_scale, 1.0
+                sprint, sprint_height_scale, 1.0
             )
             vertical_velocity_scale = vertical_velocity_scale * torch.where(
                 sprint, config.sprint_vertical_velocity_scale, 1.0
@@ -1030,6 +1055,8 @@ class Go2VelocityTracking:
             - config.roll_pitch_rate * state.base_omega[:, :2].square().sum(dim=-1)
             - config.action_rate * (action - self.previous_action).square().sum(dim=-1)
             - config.torque * torque.square().sum(dim=-1)
+            - config.mechanical_power * power_cost
+            - config.dof_acc * acceleration_cost
             - config.fall * terminated
         )
         if config.flat_sprint_tracking:
@@ -1089,6 +1116,7 @@ class Go2VelocityTracking:
             if config.penalize_pure_yaw_stance:
                 reward -= config.lateral_stance_penalty * overlong_s.sum(dim=1)
         self.previous_action = action.clone()
+        self._previous_joint_vel.copy_(state.joint_vel)
         _, next_critic_obs = self.observations(perturb_actor=False)
         next_critic_obs = next_critic_obs.masked_fill(terminated[:, None], 0)
 

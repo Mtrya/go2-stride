@@ -22,7 +22,7 @@ from go2_stride.genesis.continuation import (
 from go2_stride.genesis.left_yaw_reference import left_yaw_references
 from go2_stride.genesis.left_yaw_supervision import LeftYawSupervision
 from go2_stride.genesis.terrain_commands import maneuver_step_counts
-from go2_stride.interface import OBSERVATION_SIZE, STANDING_HEIGHT_TARGET_M
+from go2_stride.interface import OBSERVATION_SIZE
 from go2_stride.rl.policy import (
     ActorCritic,
     forward_grid_config,
@@ -54,7 +54,11 @@ def _command_step_counts(commands: torch.Tensor) -> dict[str, int]:
 
 
 def _flat_height_step_counts(
-    commands: torch.Tensor, heights_m: torch.Tensor, flat: torch.Tensor
+    commands: torch.Tensor,
+    heights_m: torch.Tensor,
+    flat: torch.Tensor,
+    *,
+    standing_height_m: float,
 ) -> dict[str, dict[str, int]]:
     straight = (commands[..., 1:] == 0).all(dim=-1)
     forward = commands[..., 0]
@@ -63,7 +67,7 @@ def _flat_height_step_counts(
     groups = torch.stack((stopped, slow_forward))
     # Keep the bands disjoint and count transitions before augmentation.
     low = heights_m <= 0.20
-    standing = (heights_m - STANDING_HEIGHT_TARGET_M).abs() <= 0.005
+    standing = (heights_m - standing_height_m).abs() <= 0.005
     counts = torch.stack((groups, groups & low, groups & standing)).sum(dim=(-2, -1)).T
     return {
         name: dict(zip(("total", "low", "standing"), values, strict=True))
@@ -80,13 +84,15 @@ def _flat_height_transition_counts(
     flat: torch.Tensor,
     done: torch.Tensor,
     previous: torch.Tensor | None,
+    *,
+    standing_height_m: float,
 ) -> tuple[dict[str, int], torch.Tensor]:
     """Count consecutive eligible policy inputs, including across PPO updates."""
     vx, vy, wz = commands.unbind(dim=-1)
     straight = flat & (vy == 0) & (wz == 0)
     stopped = straight & (vx == 0)
     slow_walk = straight & (vx >= 0.35) & (vx <= 0.45)
-    standing = (heights_m - STANDING_HEIGHT_TARGET_M).abs() <= 0.005
+    standing = (heights_m - standing_height_m).abs() <= 0.005
     modes = torch.stack(
         (
             stopped & standing,
@@ -492,7 +498,10 @@ def main(argv: list[str] | None = None) -> int:
                 if control.base_height_range_m is not None:
                     heights = rollout.actor_obs[..., OBSERVATION_SIZE]
                     metrics["flat_height_command_steps"] = _flat_height_step_counts(
-                        sampled_commands, heights, flat
+                        sampled_commands,
+                        heights,
+                        flat,
+                        standing_height_m=control.standing_height_target_m,
                     )
                     height_transitions, previous_height_modes = _flat_height_transition_counts(
                         sampled_commands,
@@ -500,6 +509,7 @@ def main(argv: list[str] | None = None) -> int:
                         flat,
                         rollout.terminated | rollout.truncated,
                         previous_height_modes,
+                        standing_height_m=control.standing_height_target_m,
                     )
                     metrics["flat_height_command_transitions"] = height_transitions
                 if env.terrain is not None:

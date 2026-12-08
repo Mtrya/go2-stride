@@ -63,3 +63,28 @@ uv run --locked python /path/to/run_crouched_reset.py /path/to/go2-proprioceptiv
 用同一份已发布纯本体权重在 #445 的控制实现上跑四组固定开发对照。换站高指令、出生高度及控制上限时保留原名义关节角，仍通过站立、慢走和小跑、跑停及六向，共 4/5 项，平地实测站高为 0.229 m。更换名义大腿与小腿角到 0.69 与 −1.38 rad 的两组都只通过站立，高度和慢走转小跑均出现摔倒。原始权重通过 #410 配方的续训检查，换上完整的新控制配置后被入口拒绝。
 
 关节基准同时改动了观测中的关节位置偏差、出生关节姿态和关节命令的中心。回放的回归出现在更换这一组时，尚无法从这四组区分其中各项作用。原配方可作为续训对照，新站姿仍需训练后按固定开发用例验证。[原始轨迹与复跑说明](https://github.com/Mtrya/go2-stride/releases/tag/go2-410-stance-continuation-audit)
+
+### 新站姿冷启动
+
+`configs/proprioceptive-height-tall-stance.toml` 将 [#445](https://github.com/Mtrya/go2-stride/pull/445) 的 0.315 m 站高、2.8 m/s 前进上限、平地高速姿态放宽和 25% 坡道与台阶下行比例接入纯本体训练。复用 #410 的低姿锚点和髋部代价。随机前进范围为 −1.0 至 2.8 m/s，因此纵向不设要求对称速度范围的最小速度幅值。保留 2.0 m/s 直线锚点。旧控制的两份配置可继续复跑原有同起点对照。
+
+先用新输出目录检查短跑是否正常写出日志和权重，再按配方执行种子 1 的 300 次更新。新站姿和动作基准要求从头初始化。
+
+```sh
+uv sync --locked --extra genesis
+uv run --locked --extra genesis go2-genesis-train --device cuda \
+  --config configs/proprioceptive-height-tall-stance.toml \
+  --num-envs 64 --rollout-steps 8 --iterations 1 --output outputs/410-tall-smoke
+uv run --locked --extra genesis go2-genesis-train --device cuda \
+  --config configs/proprioceptive-height-tall-stance.toml --output outputs/410-tall
+
+for update in 0100 0200 0300; do
+  uv run --locked python tools/eval_acceptance.py \
+    "outputs/410-tall/policy-${update}.pt" "outputs/410-tall-dev-${update}" \
+    --split dev --no-video
+done
+uv run --locked python tools/eval_acceptance.py outputs/410-tall/policy-0300.pt \
+  outputs/410-tall-stairs-down --split dev --case stairs-down
+```
+
+短跑用 64 个环境，让坡道和台阶各分到至少一个下行环境。检查固定开发报告的蹲下、低姿 0.40 m/s 行走、起立与已有跑停指标。下台阶单独报告。训练日志记录实际低姿步数与以 0.315 m 为中心的站高步数及同一回合内的高低切换。若平地正常站高和低姿仍互相拉扯，结合原姿态对照分别判断命令覆盖和闭环响应。冷启动同时引入多项设定，其表现可用来选候选权重，单项贡献需另做匹配对照。预留场景留到候选冻结后。

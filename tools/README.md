@@ -67,7 +67,9 @@ uv run --locked python tools/compare_pre_contact.py \
   --control-feet "$run_dir/flat-feet.csv" --output "$run_dir/pre-contact.csv"
 ```
 
-The tool checks that times and commands agree through the control interval containing the first obstacle contact. The output gives each foot's world coordinates in both runs and the obstacle-minus-control difference at samples strictly before contact. If contact happened before the first foot sample, the CSV contains only its header. A run with no recorded obstacle contact reports a diagnostic. Matched initial states and evaluation settings are part of the experiment setup.
+The tool checks that times, three velocity commands, and any recorded base height commands agree
+through the control interval containing the first obstacle contact. Two traces without height
+commands can still be compared. The output gives each foot's world coordinates in both runs and the obstacle-minus-control difference at samples strictly before contact. If contact happened before the first foot sample, the CSV contains only its header. A run with no recorded obstacle contact reports a diagnostic. Matched initial states and evaluation settings are part of the experiment setup.
 
 ## Replay the six flat routes with a video for each
 

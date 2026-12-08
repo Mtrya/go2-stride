@@ -48,7 +48,12 @@ def _command_prefix(path: Path, contact_s: float) -> list[tuple]:
         time_s, *command = _numbers(row, fields, path)
         if time_s < 0 or time_s <= previous_s:
             raise ValueError(f"{path}: velocity timestamps must increase")
-        steps.append((time_s, tuple(command)))
+        height = row.get("cmd_base_height_m")
+        if height not in ("", None):
+            (height,) = _numbers(row, ("cmd_base_height_m",), path)
+        else:
+            height = None
+        steps.append((time_s, tuple(command), height))
         previous_s = time_s
         # This record holds the command applied during the interval containing contact.
         if not _before(time_s, contact_s):
@@ -104,15 +109,17 @@ def compare(
     control_steps = _command_prefix(control_trajectory, contact_s)
     if len(obstacle_steps) != len(control_steps):
         raise ValueError("velocity traces have different numbers of steps before contact")
-    for (time_s, command), (control_s, control_command) in zip(
+    for (time_s, command, height), (control_s, control_command, control_height) in zip(
         obstacle_steps, control_steps, strict=True
     ):
         if not _same_time(time_s, control_s):
             raise ValueError(f"velocity timestamps differ at {time_s:g} and {control_s:g} s")
         if command != control_command:
             raise ValueError(f"velocity commands differ at {time_s:g} s")
+        if height != control_height:
+            raise ValueError(f"base height commands differ at {time_s:g} s")
 
-    times_s = [time_s for time_s, _ in obstacle_steps[:-1]]
+    times_s = [time_s for time_s, _, _ in obstacle_steps[:-1]]
     obstacle_frames = _foot_frames(obstacle_feet, times_s, contact_s)
     control_frames = _foot_frames(control_feet, times_s, contact_s)
     if body_relative:

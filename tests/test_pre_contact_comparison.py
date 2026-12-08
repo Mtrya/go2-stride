@@ -104,6 +104,38 @@ def test_rejects_incomplete_or_unmatched_runs(tmp_path, changes, message):
     assert not output.exists()
 
 
+@pytest.mark.parametrize(
+    ("control_heights", "error"),
+    (
+        (("0.27", "0.27", "0.16"), None),
+        (("0.27", "0.16", "0.27"), "base height commands differ at 0.04 s"),
+        (("0.27", "", "0.27"), "base height commands differ at 0.04 s"),
+        (("0.27", "nan", "0.27"), "expected finite numbers for cmd_base_height_m"),
+    ),
+)
+def test_compares_height_through_the_interval_containing_contact(tmp_path, control_heights, error):
+    result, output = _compare(tmp_path)
+    assert result.returncode == 0, result.stderr
+    output.unlink()
+    for label, heights in (("obstacle", ("0.27",) * 3), ("control", control_heights)):
+        path = tmp_path / f"{label}-speed.csv"
+        with path.open(newline="") as stream:
+            header, *rows = csv.reader(stream)
+        _write_csv(
+            path,
+            (*header, "cmd_base_height_m"),
+            [(*row, height) for row, height in zip(rows, heights, strict=True)],
+        )
+    result, output = _run_comparison(tmp_path)
+    if error is None:
+        assert result.returncode == 0, result.stderr
+        assert output.exists()
+    else:
+        assert result.returncode == 2, result.stderr
+        assert error in result.stderr
+        assert not output.exists()
+
+
 def test_compares_two_mujoco_exports_before_first_contact(tmp_path):
     import torch
 

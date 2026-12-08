@@ -30,6 +30,17 @@ uv run --locked python tools/probe_tracking_sweep.py stage-a/policy-1000.pt stag
 uv run --locked --extra genesis python genesis_replay_sweep.py stage-a/policy-1000.pt stage-a/config.json genesis.csv
 ```
 
+复跑阶段 B / C 复查（各自权重与 `config.json` 来自对应 Release）：
+
+```sh
+uv run --locked python tools/probe_tracking_sweep.py stage-b2/policy-0600.pt stage-b2/config.json stage-b
+uv run --locked python tools/probe_tracking_sweep.py stage-b2/policy-0600.pt stage-b2/config.json stage-b-0.17 \
+  --vx 0.0,0.4,0.9 --height 0.17
+uv run --locked python tools/probe_tracking_sweep.py stage-c/policy-0200.pt stage-c/config.json stage-c
+uv run --locked python tools/probe_tracking_sweep.py stage-c/policy-0200.pt stage-c/config.json stage-c-0.16 \
+  --vx 0.0,0.4,0.9 --height 0.16
+```
+
 ## 结果
 
 ### 1. 高度指令链路完整，但高度项在预算里几乎可以忽略
@@ -74,13 +85,48 @@ uv run --locked --extra genesis python genesis_replay_sweep.py stage-a/policy-10
 
 `config.json` 里除配方列出的项外，`vertical_velocity = 0.4`、`diagonal_contact = 0.1`、`roll_pitch_rate = 0.03` 以默认值生效。它们在实测预算里很小（分别不超过 0.009、0.09、0.019/步），但配方和记录写的是“8 项无冲突奖励”。
 
+### 4. 阶段 B / C 候选权重的复查
+
+训练侧在本次核查期间推进到了阶段 B、C（#463 贴内记录）。用同一工具复查两个候选，奖励权重取各自运行目录的 `config.json`：
+
+- 阶段 B 候选 `stage-b2/policy-0600.pt`，SHA-256 `244d38050d93b8d24729c8efd689890ca52265b495bad8a0f6407e10b97ffd3a`，来自 [go2-463-stage-b](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-b) 的 `stage-b-policy.tar.gz`（`c2fa4cac…7b63`）。`base_height = 3`，范围 [0.17, 0.32] m。
+- 阶段 C 候选 `stage-c/policy-0200.pt`，SHA-256 `35d58f542af0500e02b57f2bf067790023c7d39fe7a936875c90f7323b44bfdb`，来自 [go2-463-stage-c](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-c) 的 `stage-c-policy.tar.gz`（`a98c0243…773`）。`base_height = 7`、`stand_still = 1.0`，范围 [0.16, 0.32] m。
+
+指令开始后 1–2 s 的实测 vx（m/s，MuJoCo）：
+
+| 权重 | 0.1 | 0.2 | 0.4 | 0.6 | 1.0 | 1.2 | −0.2 | −0.4 | −0.6 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 阶段 A `policy-1000` | 0.00 | 0.32 | 0.60 | 0.79 | 1.10 | 1.29 | 0.00 | 0.00 | 0.00 |
+| 阶段 B `policy-0600` | 0.03 | 0.18 | 0.40 | 0.62 | 1.03 | 1.23 | −0.01 | −0.53 | −0.74 |
+| 阶段 C `policy-0200` | 0.03 | 0.07 | 0.41 | 0.66 | 1.10 | 1.30 | −0.01 | −0.50 | −0.73 |
+
+0.4 m/s 处的接触时序（同一窗口）：
+
+| 权重 | 每足落地点频 Hz | 占空比 | 摆动 s | 摆动离地 mm |
+| --- | ---: | ---: | ---: | ---: |
+| 阶段 A | 4.0 | 0.58 | 0.10 | 23 |
+| 阶段 B | 3.5 | 0.65 | 0.09 | 13 |
+| 阶段 C | 5.0 | 0.79 | 0.04 | 4 |
+
+高度响应（静止均高，括号内为 0.4 m/s 均高）：
+
+| 权重 | `base_height` | 最低指令 | 最高指令 | 静止响应范围 |
+| --- | ---: | ---: | ---: | ---: |
+| 阶段 A | 3 | 0.17 m → 0.336 m（0.321） | 0.32 m → 0.345 m（0.327） | 9 mm |
+| 阶段 B | 3 | 0.17 m → 0.320 m（0.318） | 0.32 m → 0.325 m（0.318） | 5 mm |
+| 阶段 C | 7 | 0.16 m → 0.282 m（0.309） | 0.32 m → 0.313 m（0.317） | 31 mm |
+
+阶段 C 在最低指令下的高度项每步为 −0.105（静止）、−0.156（0.4 m/s）、−0.151（0.9 m/s）；同一时间窗内其余可复算各项的绝对值都不超过 0.009。
+
 ## 结论与边界
 
-1. 高度响应不足可以归因于奖励量级：高度项在 0.156 m 误差下每步只值 0.073，约为同一策略所容忍的速度误差代价的 1/4；`standing_spawn_height_m = 0.34` 只影响重置高度，不参与奖励。把 `base_height` 提到 8–12 属于有依据的对照取值，`base_height_range_m` 下限改回 0.16 只修复入口拒绝。是否真能学会蹲起仍需训练验证：本轮没有训练，不能断言提高权重必然有效。
+1. 高度项量级偏小是阶段 A 不响应的直接原因：0.156 m 误差下每步只值 0.073，约为同一策略所容忍的速度误差代价的 1/4；`standing_spawn_height_m = 0.34` 只影响重置高度，不参与奖励。把权重提到 7（阶段 C）后静止响应扩大到 31 mm，但行走仍不响应（第 4 点），所以量级不是全部原因。`base_height_range_m` 下限改回 0.16 只修复入口拒绝。
 2. 低速偏快不是某一项奖励的方向性偏差，也不是 MuJoCo 带来的。它是策略学到的“指令到速度”映射本身：0.1 m/s 以下为死区，0.3–0.5 m/s 增益约 1.3–1.6，高速段仍偏快 0.12–0.25 m/s，两个模拟器一致。按 #463 贴内的同口径探针，第 600 到 1000 次更新间这条映射没有实质变化（0.4 m/s 实测：0.63 → 0.57 → 0.60）。
-3. 可区分下一步的对照：`tracking_linear_error_scale` 从 0.25 收窄到 0.10，会让 0.20 m/s 误差的损失从 0.30 增到 0.66（0.10 m/s 误差从 0.08 增到 0.19），检验“跟踪核太宽容”；另一组只提高 0–0.6 m/s 的采样比例，检验“采样不足”。两者各自单变量对照，判据沿用 #473：`0.40 m/s` 实测落入 [0.30, 0.50]。
-4. 本轮只覆盖平地和前向指令，没有评价地形、横移、偏航、蹲起过渡的动态过程，也没有阶段 B 或 held-out 成绩。`feet_stumble`、`action_rate`、`fall` 三项无法从 MuJoCo 轨迹复算，未计入预算；`vertical_velocity` 用高度差分近似。
+3. 阶段 B 独立确认低速偏差已消除：0.2 到 1.2 m/s 的误差不超过 0.035，倒走学会。残留的是小指令死区（0.1 m/s 及 −0.2 m/s 仍接近站立）和倒走偏快 0.13–0.14 m/s；阶段 C 在 0.5 m/s 以上偏快 0.03–0.10 m/s。阶段 A 的偏差属于那一阶段的训练状态，不需要为它单独立项。原先提出的两组低速对照（`tracking_linear_error_scale` 0.25 → 0.10；提高 0–0.6 m/s 的采样占比）只在日后再出现同类偏差时才有必要做。
+4. 高度在阶段 C 有进展但主要限于静止：静止响应范围从 9 mm 扩大到 31 mm，行走时只有 8 mm，0.4 m/s、目标 0.16 m 时高度项每步损失 0.156，与一次 0.20 m/s 超调的代价相当，而其余可复算的各项在低姿态下都没有变贵。把权重从 3 提到 7 仍未换来蹲姿行走，单靠继续加权重未必够。阶段 C 同时改了 `stand_still` 与机动比例，阶段 D（只改高度）的结果可以判断这两项是不是干扰因素。采样器目前对高度指令做固定范围的均匀采样，没有课程；按下限逐步加深的高度课程是可以单独检验的下一个变量。
+5. 阶段 C 的低速步态退化有明确的时序特征：0.4 m/s 摆动 0.04 s、抬脚 4 mm、占空比 0.79。阶段 B 的对角小跑抬脚 13 mm，已低于阶段 A 的 23 mm，继续加严停步约束前要留意这个余量。
+6. 本轮只覆盖平地和前向指令，没有评价地形、横移、偏航、蹲起过渡的动态过程。阶段 B / C 候选只做了同样的平地扫描，未复核其开发集成绩与 held-out。`feet_stumble`、`action_rate`、`fall` 三项无法从 MuJoCo 轨迹复算，未计入预算；`vertical_velocity` 用高度差分近似。
 
 ## 证据
 
-[go2-473-reward-budget](https://github.com/Mtrya/go2-stride/releases/tag/go2-473-reward-budget) 共享两组 MuJoCo 扫描的汇总表与每支的速度、足端、关节运动 CSV，Genesis 回放的逐步 CSV 与脚本，以及环境信息。阶段 A 原权重沿用原 Release，不重复发布。
+[go2-473-reward-budget](https://github.com/Mtrya/go2-stride/releases/tag/go2-473-reward-budget) 共享两组 MuJoCo 扫描的汇总表与每支的速度、足端、关节运动 CSV，Genesis 回放的逐步 CSV 与脚本，以及环境信息（`go2-473-reward-budget.tar.gz`）；阶段 B / C 候选的同款扫描在 `go2-473-reward-budget-stage-bc.tar.gz`。阶段 A / B / C 原权重沿用各自的 Release，不重复发布。

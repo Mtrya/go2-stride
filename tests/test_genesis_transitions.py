@@ -339,6 +339,28 @@ def test_maneuver_waits_for_randomized_entry_before_starting():
     assert task._terrain_maneuvers.start_step[0] == 3
 
 
+def test_maneuver_stop_sets_the_configured_hold_steps():
+    eligible = torch.tensor([True])
+    course = torch.tensor([[0.5, 0.0, 0.0]])
+    maneuvers = TerrainManeuvers(eligible, 1.0, 0.0, 0.02, 1, stop_s=0.4)
+    maneuvers.reset(eligible)
+    assert maneuvers.stop_steps == 20
+    start = 5
+    hold = maneuvers.commands(course, torch.tensor([start]), torch.ones(1))
+    torch.testing.assert_close(hold, torch.zeros(1, 3))
+    last_hold = maneuvers.commands(
+        course, torch.tensor([start + maneuvers.stop_steps - 1]), torch.ones(1)
+    )
+    torch.testing.assert_close(last_hold, torch.zeros(1, 3))
+    sign = maneuvers.first_turn
+    first_turn = maneuvers.commands(
+        course, torch.tensor([start + maneuvers.stop_steps]), torch.ones(1)
+    )
+    torch.testing.assert_close(
+        first_turn, torch.stack((0.8 * course[:, 0], 0.10 * sign, 0.30 * sign), dim=-1)
+    )
+
+
 def test_maneuver_sequence_is_seeded_bounded_and_reset_per_episode():
     eligible = torch.tensor([True, False, True])
     course = torch.tensor([[1.0, 0, 0], [0.5, 0, 0], [0.4, 0, 0]])

@@ -237,9 +237,9 @@ def main(argv: list[str] | None = None) -> int:
     ):
         parser.error("Left-yaw supervision requires a proprioceptive MLP checkpoint")
     if sagittal_augmentation and (
-        policy_config.actor_history != "none" or left_yaw_supervision_coef
+        policy_config.actor_history not in ("none", "gru") or left_yaw_supervision_coef
     ):
-        parser.error("Sagittal augmentation requires an MLP without online supervision")
+        parser.error("Sagittal augmentation requires an MLP or GRU without online supervision")
     initial_policy = None
     initial_checkpoint_sha256 = None
     if args.init_window_from_mlp and (
@@ -428,11 +428,13 @@ def main(argv: list[str] | None = None) -> int:
         (args.output / "config.json").write_text(json.dumps(config, indent=2) + "\n")
         start = monotonic()
         actor_state = policy.initial_actor_state((env.num_envs,))
+        mirrored_actor_state = policy.initial_actor_state((env.num_envs,)) if reflection else None
         previous_height_modes = None
         with (args.output / "training.jsonl").open("w", buffering=1) as log:
             for iteration in range(1, training.iterations + 1):
                 env.set_training_update(iteration - 1)
                 rollout.initial_actor_state = actor_state
+                rollout.initial_mirrored_actor_state = mirrored_actor_state
                 errors = torch.zeros(3, device=env.device)
                 falls = torch.zeros((), device=env.device, dtype=torch.long)
                 for step in range(training.rollout_steps):
@@ -442,6 +444,11 @@ def main(argv: list[str] | None = None) -> int:
                         if sampled_phases is not None:
                             sampled_phases[step].copy_(maneuver_phase)
                         sample = learner.sample(actor_obs, critic_obs, actor_state)
+                        if reflection is not None and mirrored_actor_state is not None:
+                            # A learned GRU state has no fixed left/right coordinate transform.
+                            _, mirrored_actor_state = policy.actor_step(
+                                reflection.actor(actor_obs), mirrored_actor_state
+                            )
                         outcome = env.step(sample.action)
                         next_values = policy.value(outcome.next_critic_obs)
                         rollout.add(
@@ -453,9 +460,9 @@ def main(argv: list[str] | None = None) -> int:
                             outcome.terminated,
                             outcome.truncated,
                         )
-                        actor_state = policy.reset_actor_state(
-                            sample.next_actor_state, outcome.terminated | outcome.truncated
-                        )
+                        done = outcome.terminated | outcome.truncated
+                        actor_state = policy.reset_actor_state(sample.next_actor_state, done)
+                        mirrored_actor_state = policy.reset_actor_state(mirrored_actor_state, done)
                         errors += outcome.tracking_error_sq.sum(dim=0)
                         falls += outcome.fell.sum()
 

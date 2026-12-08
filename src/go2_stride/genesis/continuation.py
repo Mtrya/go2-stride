@@ -116,11 +116,26 @@ def _differences(label: str, expected: object, actual: object) -> list[dict]:
     ]
 
 
+def _contains_height_range(
+    initial: tuple[float, float] | None, requested: tuple[float, float] | None
+) -> bool:
+    """A wider requested height range still covers every command the checkpoint saw."""
+    if initial is None or requested is None:
+        return initial == requested
+    return requested[0] <= initial[0] and initial[1] <= requested[1]
+
+
 def compatible_control(initial: ControlConfig, requested: ControlConfig) -> bool:
-    """Allow a wider forward command range while keeping the original control behavior."""
+    """Allow wider forward-speed and height-command ranges with unchanged behavior."""
     return (
         initial.forward_speed_limit_m_s <= requested.forward_speed_limit_m_s
-        and replace(initial, forward_speed_limit_m_s=requested.forward_speed_limit_m_s) == requested
+        and _contains_height_range(initial.base_height_range_m, requested.base_height_range_m)
+        and replace(
+            initial,
+            forward_speed_limit_m_s=requested.forward_speed_limit_m_s,
+            base_height_range_m=requested.base_height_range_m,
+        )
+        == requested
     )
 
 

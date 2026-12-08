@@ -192,7 +192,7 @@ def test_evaluation_reports_first_torso_contact_on_raised_terrain(tmp_path) -> N
           <include file="go2.xml"/>
           <worldbody>
             <geom type="plane" size="0 0 0.1"/>
-            <geom type="box" size="0.09 0.08 0.02" pos="0 0 0.205"/>
+            <geom name="raised_block" type="box" size="0.09 0.08 0.02" pos="0 0 0.205"/>
           </worldbody>
         </mujoco>
     """)
@@ -207,6 +207,11 @@ def test_evaluation_reports_first_torso_contact_on_raised_terrain(tmp_path) -> N
     assert result.finite
     assert len(samples) == result.completed_steps < result.total_steps
     assert result.survival_time_s == samples[-1].sim_time_s
+    assert result.first_fall is not None
+    assert result.first_fall.sim_time_s == result.survival_time_s
+    assert not result.first_fall.tilt_exceeded
+    assert result.first_fall.external_geom == "raised_block"
+    assert result.first_fall.contact_distance_m <= 0
 
 
 def test_checkpoint_accepts_high_speed_and_crouch_schedule(tmp_path) -> None:

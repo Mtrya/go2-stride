@@ -15,6 +15,10 @@ To record representative successful motions, use `--video-all` with repeated
 `--case` arguments. Each executed case writes `rollout.mp4` alongside the same
 acceptance report.
 
+Each rollout's `first_fall` records the first sample that triggered the existing
+fall criterion. It reports the tilt check and, when applicable, the torso and
+external geometry IDs, named external geometry, and signed contact distance.
+
 For the [#409 forward-height comparison](https://github.com/Mtrya/go2-stride/issues/409), run the same acceptance cases and split with the candidate, the candidate with masked height, and the proprioceptive reference. Pass the three output directories to:
 
 ```sh

@@ -136,6 +136,19 @@ LateralPush = PlanarPush
 
 
 @dataclass(frozen=True)
+class FallEvent:
+    """First control sample meeting either fall condition."""
+
+    sim_time_s: float
+    proj_gravity_z: float
+    tilt_exceeded: bool
+    torso_geom_id: int | None
+    external_geom_id: int | None
+    external_geom: str | None
+    contact_distance_m: float | None
+
+
+@dataclass(frozen=True)
 class EvalSummary:
     """Aggregate metrics over a MuJoCo evaluation episode."""
 
@@ -151,6 +164,7 @@ class EvalSummary:
     distance_xy_m: float
     min_base_z_m: float
     final_base_pos_m: tuple[float, float, float]
+    first_fall: FallEvent | None = None
 
 
 def evaluate_policy_in_mujoco(
@@ -253,7 +267,7 @@ def _rollout(
             raise ValueError("Obstacle clearance requires spherical foot collision geometries")
         foot_radii_m = sim.model.geom_size[foot_ids, 0]
     samples: list[TrajectorySample] = []
-    first_fall_s = None
+    first_fall = None
     finite = telemetry.is_finite
     final_pos = telemetry.base_pos_m
     distance_xy_m = 0.0
@@ -299,12 +313,12 @@ def _rollout(
 
         if video is not None:
             video.write(sim.data, final_pos)
-        torso_contact = False
+        torso_contact = None
         refreshed_positions = (
-            first_fall_s is None or foot_samples is not None or motion_samples is not None
+            first_fall is None or foot_samples is not None or motion_samples is not None
         )
         if refreshed_positions:
-            torso_contact = sim.base_has_external_contact()
+            torso_contact = sim.base_external_contact()
         if foot_samples is not None:
             foot_samples.extend(
                 _foot_samples(
@@ -328,8 +342,19 @@ def _rollout(
             trailing_edges_x_m = data.geom_xpos[foot_ids, 0] - foot_radii_m
             if np.all(trailing_edges_x_m > far_edge_x_m):
                 first_all_feet_clear_s = telemetry.sim_time_s
-        if first_fall_s is None and (up > -0.5 or torso_contact):
-            first_fall_s = telemetry.sim_time_s
+        if first_fall is None and (up > -0.5 or torso_contact is not None):
+            torso, external, distance = torso_contact or (None, None, None)
+            first_fall = FallEvent(
+                sim_time_s=telemetry.sim_time_s,
+                proj_gravity_z=up,
+                tilt_exceeded=up > -0.5,
+                torso_geom_id=torso,
+                external_geom_id=external,
+                external_geom=sim.model.geom(external).name or None
+                if external is not None
+                else None,
+                contact_distance_m=distance,
+            )
             if stop_on_fall:
                 break
 
@@ -344,7 +369,7 @@ def _rollout(
         vx_rmse = vy_rmse = wz_rmse = None
 
     survival_time_s = (
-        first_fall_s if first_fall_s is not None else len(samples) * controller.period_s
+        first_fall.sim_time_s if first_fall is not None else len(samples) * controller.period_s
     )
 
     summary = EvalSummary(
@@ -352,7 +377,7 @@ def _rollout(
         total_steps=len(commands),
         completed_steps=len(samples),
         survival_time_s=survival_time_s,
-        fell=first_fall_s is not None,
+        fell=first_fall is not None,
         finite=finite,
         vx_rmse_m_s=vx_rmse,
         vy_rmse_m_s=vy_rmse,
@@ -360,6 +385,7 @@ def _rollout(
         distance_xy_m=distance_xy_m,
         min_base_z_m=min_base_z_m,
         final_base_pos_m=tuple(float(x) for x in final_pos),
+        first_fall=first_fall,
     )
     if obstacle_clearance is not None and far_edge_x_m is not None:
         obstacle_clearance.append(ObstacleClearance(far_edge_x_m, first_all_feet_clear_s))

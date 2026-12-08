@@ -218,17 +218,23 @@ class Go2MuJoCoSim:
 
     def base_has_external_contact(self) -> bool:
         """Check for contact between the torso and objects outside the robot."""
+        return self.base_external_contact() is not None
+
+    def base_external_contact(self) -> tuple[int, int, float] | None:
+        """Return the torso geom, external geom and signed distance in metres."""
         # mj_step integrates qpos after computing contacts for the previous pose.
         mujoco.mj_fwdPosition(self.model, self.data)
         for contact in self.data.contact:
-            if contact.dist > 0 or min(contact.geom) < 0:
+            first, second = map(int, contact.geom)
+            if contact.dist > 0 or min(first, second) < 0:
                 continue
-            first, second = self.model.geom_bodyid[contact.geom]
-            if second == self._base_body_id:
+            body_a, body_b = self.model.geom_bodyid[[first, second]]
+            if body_b == self._base_body_id:
                 first, second = second, first
-            if first == self._base_body_id and self.model.body_rootid[second] != self._base_body_id:
-                return True
-        return False
+                body_a, body_b = body_b, body_a
+            if body_a == self._base_body_id and self.model.body_rootid[body_b] != body_a:
+                return first, second, float(contact.dist)
+        return None
 
     def map_joint_targets_to_actuators(self, joint_targets_rad: Mapping[str, float]) -> np.ndarray:
         """Map a {joint_name: target_angle_rad} dictionary into actuator index order."""

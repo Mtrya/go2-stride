@@ -67,6 +67,24 @@ its layouts, levels, seeds, parameters, and finish positions against the
 frozen training recipe. The course count is null for older inputs without
 that list.
 
+While training is still running on a temporary VM, archive the first saved
+checkpoint and subsequent milestones from the separate verification checkout.
+Use a destination on persistent storage or transfer the new archive off the VM
+before launching the slower development evaluations.
+
+```sh
+uv run --locked python tools/archive_perceptive_checkpoint.py "$RUN_DIR" 100 "$BACKUP_DIR/409-update-0100.tar.gz"
+```
+
+The archive contains the checkpoint, resolved configuration, training log
+through the requested update, and the verification report with the checkpoint
+digest. If the checkpoint is still being written, retry the same command after
+the save finishes. To recheck a downloaded copy, extract it into an empty
+directory and run `inspect_perceptive_run.py` on that directory using the
+published checkpoint hash. The saved policy supports MuJoCo replay and
+initializing a new training run. Resuming the same optimizer state requires
+a separate PPO optimizer snapshot.
+
 ## Compare foot motion before obstacle contact
 
 Use a matched pair of MuJoCo rollouts. Generate stairs and flat scenes from the same pinned model. Evaluate them with the same checkpoint, starting pose, and command schedule. The following uses the stair scene's regular schedule for both runs.

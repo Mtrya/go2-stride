@@ -35,6 +35,26 @@ uv run --locked python tools/eval_perceptive_gentle_stage.py "$weight" "$out/12-
   --stair-rise-mm 12 --flat-forward-height
 ```
 
+### 首触后切换前视输入
+
+在同一个 12 mm 场景中，用同一份种子 1 权重做两条补充回放。一条从真实扫描起步，在首次足端碰撞后的第一个控制边界切成平地读数。另一条从平地读数起步，在自身首次碰撞后恢复真实扫描。两条回放切换前各自与同输入基线的速度和足端轨迹逐行一致，共核对 129 和 130 个控制步。
+
+| 前视输入 | 切换时刻 | 四足清阶 | 最远机身 X |
+| --- | ---: | ---: | ---: |
+| 全程真实 | — | 6.66 s | 2.395 m |
+| 全程遮蔽 | — | 未清阶 | 1.285 m |
+| 真实 → 遮蔽 | 2.58 s | 7.12 s | 2.202 m |
+| 遮蔽 → 真实 | 2.60 s | 6.70 s | 2.298 m |
+
+两条切换回放都跑满 400 步、界内到达且未摔倒。该场景中，即使接触后去掉真实扫描，接触前真实扫描形成的运动状态也能支持清阶；即使接触前一直遮蔽，接触后恢复真实扫描也能完成路线。两次干预从不同接触状态分叉，结果限于这一份权重和固定 12 mm 场景。 [逐帧轨迹与核验脚本](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-stair-contact-switch)
+
+```sh
+uv run --locked python tools/eval_gentle_stair_contact_switch.py \
+  "$weight" "$out/12-real/summary.json" "$out/12-real-to-masked"
+uv run --locked python tools/eval_gentle_stair_contact_switch.py \
+  "$weight" "$out/12-masked/summary.json" "$out/12-masked-to-real"
+```
+
 ## 训练中途归档
 
 在训练开始后，可在另一终端等待第一个计划保存点。输入同一运行的输出目录、更新次数和新的归档路径。脚本校验完整日志、更新计数和权重配置，给出可回载的权重与 SHA-256。

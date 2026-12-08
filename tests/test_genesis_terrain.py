@@ -18,6 +18,24 @@ from go2_stride.mujoco.terrain import (
 )
 
 
+@pytest.mark.parametrize("kind", ("ramp", "stairs"))
+def test_descending_course_reuses_the_uphill_geometry_from_the_high_side(kind):
+    params, seed = TERRAIN_SETS["rough-development"]
+    uphill, _ = terrain_course(kind, params, seed)
+    downhill, finish, spawn_surface = descending_course(kind, params, seed)
+    assert len(uphill) == len(downhill)
+    for original, reflected in zip(uphill, downhill, strict=True):
+        assert reflected.name == original.name
+        assert reflected.half_size_m == original.half_size_m
+        assert reflected.pitch_rad == -original.pitch_rad
+    platform = downhill[-1]
+    assert platform.center_m[0] - platform.half_size_m[0] < 0
+    assert platform.center_m[0] + platform.half_size_m[0] == pytest.approx(params.start_x_m)
+    assert platform.center_m[2] + platform.half_size_m[2] == pytest.approx(spawn_surface)
+    assert spawn_surface > 0
+    assert finish > max(box.center_m[0] + box.half_size_m[0] for box in downhill)
+
+
 def test_descending_ramp_and_stair_resets_and_route_gates() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

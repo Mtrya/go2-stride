@@ -84,6 +84,9 @@ size as `N`. The verifier compares the resolved settings to the original
 run, allowing the new environment count, 300-update budget and stated
 minibatch size. It totals the realized command counts from each rollout.
 Update 100 has the same 2,457,600 transitions as the original update 800.
+For a different training seed, pass `--seed N` to either verifier or archiver.
+The verifier checks the seed in the resolved config and recomputes its course
+manifest. Compare runs using the same seed when holding terrain geometry fixed.
 
 ```sh
 uv run --locked python tools/inspect_perceptive_run.py "$BATCH_DIR" 100 \

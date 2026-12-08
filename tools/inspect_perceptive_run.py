@@ -158,6 +158,7 @@ def comparison_recipe(
     *,
     ablation: str | None,
     batch_minibatch_size: int | None,
+    seed: int | None,
 ) -> dict:
     reference = with_legacy_defaults(json.loads(baseline.read_text(encoding="utf-8")))
     verify_recipe(reference, recipe)
@@ -167,6 +168,8 @@ def comparison_recipe(
     else:
         section, key, value = ABLATIONS[ablation]
         training = recipe["training"] | {"iterations": 800}
+    if seed is not None:
+        training["seed"] = seed
     expected = recipe | {"training": training, section: recipe[section] | {key: value}}
     if "physics" in reference and config.get("physics") != reference["physics"]:
         raise ValueError("Physics settings differ from the baseline")
@@ -175,6 +178,11 @@ def comparison_recipe(
         if name == section:
             requested[key] = value
         observed = config[name].copy()
+        if name == "terrain" and training["seed"] != reference["training"]["seed"]:
+            if "courses" in requested and "courses" not in observed:
+                raise ValueError("Missing course manifest for the comparison seed")
+            requested.pop("courses", None)
+            observed.pop("courses", None)
         if name == "ppo":
             observed.setdefault("sagittal_augmentation", False)
         if observed != requested:
@@ -195,6 +203,7 @@ def inspect_run(
     ablation: str | None = None,
     baseline_config: Path | None = None,
     batch_minibatch_size: int | None = None,
+    seed: int | None = None,
 ) -> dict:
     recipe = read_settings(RECIPE)
     config = with_legacy_defaults(
@@ -204,6 +213,8 @@ def inspect_run(
         raise ValueError("A batch comparison requires a positive minibatch size and no ablation")
     if (ablation is not None or batch_minibatch_size is not None) != (baseline_config is not None):
         raise ValueError("Specify a comparison and the original run's config.json together")
+    if seed is not None and (seed < 0 or baseline_config is None):
+        raise ValueError("A comparison must specify a nonnegative seed")
     if baseline_config is not None:
         recipe = comparison_recipe(
             recipe,
@@ -211,6 +222,7 @@ def inspect_run(
             baseline_config,
             ablation=ablation,
             batch_minibatch_size=batch_minibatch_size,
+            seed=seed,
         )
     verify_recipe(config, recipe)
     training = recipe["training"]
@@ -379,6 +391,7 @@ def inspect_run(
         "checkpoint": checkpoint.name,
         "checkpoint_sha256": digest,
         "verified_updates": update,
+        "training_seed": training["seed"],
         "verified_transitions": update * steps,
         "verified_terrain_courses": verified_courses,
         "noise_modes_seen_after_ramp_start": noise_modes_seen,
@@ -414,6 +427,7 @@ def main():
         help="Verify the #446 1024-environment comparison with the declared PPO minibatch size",
     )
     parser.add_argument("--baseline-config", type=Path, help="Original #409 run's config.json")
+    parser.add_argument("--seed", type=int, help="Expected seed for the selected comparison")
     args = parser.parse_args()
     try:
         result = inspect_run(
@@ -423,6 +437,7 @@ def main():
             ablation=args.ablation,
             baseline_config=args.baseline_config,
             batch_minibatch_size=args.batch_minibatch_size,
+            seed=args.seed,
         )
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         parser.error(str(error))

@@ -139,6 +139,16 @@ def test_inspector_distinguishes_maneuver_exposure_and_course_progress(tmp_path)
     batch = inspect.inspect_run(tmp_path, 100, expected_hash, **options)
     assert batch["verified_transitions"] == 2_457_600
     assert batch["command_step_counts"]["forward"] == 2_447_600
+    assert batch["training_seed"] == 1
+    candidate["training"]["seed"] = 2
+    (tmp_path / "config.json").write_text(json.dumps(candidate), encoding="utf-8")
+    assert (
+        inspect.inspect_run(tmp_path, 100, expected_hash, seed=2, **options)["training_seed"] == 2
+    )
+    with pytest.raises(ValueError, match="prescribed training budget"):
+        inspect.inspect_run(tmp_path, 100, expected_hash, seed=3, **options)
+    candidate["training"]["seed"] = 1
+    (tmp_path / "config.json").write_text(json.dumps(candidate), encoding="utf-8")
     with pytest.raises(ValueError, match="minibatch_size"):
         inspect.inspect_run(tmp_path, 100, baseline_config=baseline, batch_minibatch_size=1024)
     candidate["terrain"]["downhill_fraction"] = 0.25

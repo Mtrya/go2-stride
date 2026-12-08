@@ -152,6 +152,7 @@ def main():
     comparison.add_argument("--ablation", choices=ABLATIONS)
     comparison.add_argument("--batch-minibatch-size", type=int)
     parser.add_argument("--baseline-config", type=Path)
+    parser.add_argument("--seed", type=int, help="Expected seed for the selected comparison")
     args = parser.parse_args()
     if args.resume and not args.watch:
         parser.error("--resume requires --watch")
@@ -160,10 +161,13 @@ def main():
         parser.error("Specify a comparison and the original run's config.json together")
     if args.batch_minibatch_size is not None and args.batch_minibatch_size <= 0:
         parser.error("A batch comparison requires a positive minibatch size")
+    if args.seed is not None and (args.seed < 0 or not comparison_selected):
+        parser.error("A comparison must specify a nonnegative seed")
     verification = {
         "ablation": args.ablation,
         "batch_minibatch_size": args.batch_minibatch_size,
         "baseline_config": args.baseline_config,
+        "seed": args.seed,
     }
     try:
         if args.watch:

@@ -3,13 +3,14 @@
 import argparse
 import json
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hashlib import file_digest
 from math import isclose
 from pathlib import Path
 
 from go2_stride.genesis.continuation import build_model_settings, read_settings
 from go2_stride.genesis.terrain_commands import ManeuverPhase
+from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, terrain_course
 from go2_stride.perception import HEIGHT_PROBES_M
 from go2_stride.rl.policy import load_policy
 
@@ -17,6 +18,42 @@ RECIPE = Path(__file__).resolve().parents[1] / "configs/rough-terrain-perceptive
 PHASES = tuple(phase.name.lower() for phase in ManeuverPhase if phase != ManeuverPhase.INACTIVE)
 TERRAIN_ORDER = ("flat", "ramp", "stairs", "obstacles", "rough", "rubble")
 MANEUVER_TERRAINS = ("ramp", "rough", "rubble")
+
+
+def verify_course_manifest(courses: list, recipe: dict) -> int:
+    """Check the course metadata written by the frozen #409 trainer."""
+    settings = recipe["terrain"]
+    template, _ = TERRAIN_SETS[settings["course_split"]]
+    levels = len(settings["ramp_angles_deg"])
+    expected = {}
+    for kind in KINDS[1:]:
+        layouts = settings["obstacle_layouts_per_level"] if kind == "obstacles" else 1
+        for layout in range(layouts):
+            for level in range(levels):
+                parameters = replace(
+                    template,
+                    ramp_angle_deg=settings["ramp_angles_deg"][level],
+                    stair_rise_m=settings["stair_rises_m"][level],
+                    obstacle_height_m=settings["obstacle_heights_m"][level],
+                    rough_height_m=settings["rough_heights_m"][level],
+                )
+                seed = (
+                    ((recipe["training"]["seed"] + 1) << 32)
+                    + (layout << 16)
+                    + KINDS.index(kind) * levels
+                    + level
+                )
+                _, finish = terrain_course(kind, parameters, seed)
+                expected[kind, layout, level] = (seed, asdict(parameters), finish)
+
+    for course in courses:
+        key = (course["terrain"], course.get("layout", 0), course["level"])
+        observed = (course["seed"], course["parameters"], course["finish_x_m"])
+        if expected.pop(key, None) != observed:
+            raise ValueError(f"Unexpected or repeated course in the training manifest: {key}")
+    if expected:
+        raise ValueError(f"Courses missing from the training manifest: {list(expected)}")
+    return len(courses)
 
 
 def count_matrix(metrics: dict, key: str, rows: int, levels: int, update: int) -> list:
@@ -82,6 +119,8 @@ def inspect_run(directory: Path, update: int, expected_sha256: str | None = None
     ramp_updates = recipe["environment"]["height_scan_noise"]["ramp_updates"]
     if tuple(config["terrain"]["kind_order"]) != TERRAIN_ORDER:
         raise ValueError("Unexpected terrain kind order in the run settings")
+    courses = config["terrain"].get("courses")
+    verified_courses = verify_course_manifest(courses, recipe) if courses is not None else None
     levels = len(recipe["terrain"]["ramp_angles_deg"])
     totals = {kind: Counter(dict.fromkeys(PHASES, 0)) for kind in TERRAIN_ORDER}
     first_maneuver = {kind: dict.fromkeys(PHASES) for kind in MANEUVER_TERRAINS}
@@ -209,6 +248,7 @@ def inspect_run(directory: Path, update: int, expected_sha256: str | None = None
         "checkpoint_sha256": digest,
         "verified_updates": update,
         "verified_transitions": update * steps,
+        "verified_terrain_courses": verified_courses,
         "noise_modes_seen_after_ramp_start": noise_modes_seen,
         "maneuver_command_steps": {kind: totals[kind] for kind in MANEUVER_TERRAINS},
         "first_maneuver_update": first_maneuver,

@@ -56,6 +56,11 @@ and cumulative results by layout and by commanded speed. It also sums sampled co
 for each speed. These are separate breakdowns; the training log does not report results for
 individual layout and speed combinations.
 
+If `config.json` includes the generated course list, the verifier checks
+its layouts, levels, seeds, parameters, and finish positions against the
+frozen training recipe. The course count is null for older inputs without
+that list.
+
 ## Compare foot motion before obstacle contact
 
 Use a matched pair of MuJoCo rollouts. Generate stairs and flat scenes from the same pinned model. Evaluate them with the same checkpoint, starting pose, and command schedule. The following uses the stair scene's regular schedule for both runs.

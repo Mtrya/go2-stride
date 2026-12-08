@@ -64,6 +64,7 @@ def test_inspector_distinguishes_maneuver_exposure_and_course_progress(tmp_path)
     result = inspect.inspect_run(tmp_path, 100, expected_hash.upper())
     assert result["checkpoint_sha256"] == expected_hash
     assert result["verified_transitions"] == 307_200
+    assert result["verified_terrain_courses"] is None
     assert result["first_maneuver_update"]["ramp"] == {
         "stop": 40,
         "first_turn": 42,

@@ -84,8 +84,42 @@ def test_inspector_distinguishes_maneuver_exposure_and_course_progress(tmp_path)
         "failures": [10, 0, 0],
     }
     assert result["terrain_curriculum"]["rubble"]["first_crossing_update"] is None
+    assert "obstacle_speed" not in result
     with pytest.raises(ValueError, match="SHA-256 differs"):
         inspect.inspect_run(tmp_path, 100, "0" * 64)
+
+    for update, record in enumerate(rows, 1):
+        terrain = record["terrain"]
+        crossings = int(update >= 75)
+        failures = update // 20
+        terrain["crossings"][3][0] = crossings
+        terrain["failures"][3][0] = failures
+        terrain["obstacle_layouts"] = {
+            "crossings": [[crossings, 0, 0], [0, 0, 0], [0, 0, 0]],
+            "failures": [[0, 0, 0], [failures, 0, 0], [0, 0, 0]],
+            "route_exits": [[0, 0, 0], [failures, 0, 0], [0, 0, 0]],
+        }
+        terrain["obstacle_speed"] = {
+            "speeds_m_s": [0.34, 0.5, 0.75],
+            "crossings": [[0, 0, 0], [0, 0, 0], [crossings, 0, 0]],
+            "failures": [[failures, 0, 0], [0, 0, 0], [0, 0, 0]],
+            "lane_exits": [[failures, 0, 0], [0, 0, 0], [0, 0, 0]],
+            "command_steps": [100, 75, 50],
+        }
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    result = inspect.inspect_run(tmp_path, 100)
+    assert result["obstacle_layouts"]["layout_ids"] == [0, 1, 2]
+    assert result["obstacle_layouts"]["first_crossing_update"] == [75, None, None]
+    assert result["obstacle_speed"]["first_crossing_update"] == [None, None, 75]
+    assert result["obstacle_speed"]["cumulative_command_steps"] == [10_000, 7_500, 5_000]
+    assert result["obstacle_speed"]["lane_exits"][0] == [5, 0, 0]
+
+    broken = rows[99]["terrain"]["obstacle_layouts"]["crossings"]
+    broken[0][0] = 0
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    with pytest.raises(ValueError, match="Obstacle crossings breakdown differs"):
+        inspect.inspect_run(tmp_path, 100)
+    broken[0][0] = 1
 
     rows[60]["terrain"]["crossings"][1][0] = 0
     log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")

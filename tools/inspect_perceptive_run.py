@@ -19,15 +19,49 @@ TERRAIN_ORDER = ("flat", "ramp", "stairs", "obstacles", "rough", "rubble")
 MANEUVER_TERRAINS = ("ramp", "rough", "rubble")
 
 
-def terrain_matrix(metrics: dict, key: str, levels: int, update: int) -> dict:
+def count_matrix(metrics: dict, key: str, rows: int, levels: int, update: int) -> list:
     matrix = metrics[key]
     if (
-        len(matrix) != len(TERRAIN_ORDER)
+        len(matrix) != rows
         or any(len(row) != levels for row in matrix)
         or any(type(n) is not int or n < 0 for row in matrix for n in row)
     ):
         raise ValueError(f"Invalid terrain {key} matrix at update {update}")
+    return matrix
+
+
+def terrain_matrix(metrics: dict, key: str, levels: int, update: int) -> dict:
+    matrix = count_matrix(metrics, key, len(TERRAIN_ORDER), levels, update)
     return dict(zip(TERRAIN_ORDER, matrix, strict=True))
+
+
+def record_obstacle_breakdown(metrics, buckets, exits_key, totals, levels, update, previous):
+    report = {}
+    for key in ("crossings", "failures", exits_key):
+        matrix = count_matrix(metrics, key, len(buckets), levels, update)
+        if key in totals and [sum(column) for column in zip(*matrix, strict=True)] != totals[key]:
+            raise ValueError(
+                f"Obstacle {key} breakdown differs from terrain totals at update {update}"
+            )
+        if previous and any(
+            curr < last
+            for row, last_row in zip(matrix, previous[key], strict=True)
+            for curr, last in zip(row, last_row, strict=True)
+        ):
+            raise ValueError(f"Cumulative obstacle {key} breakdown decreased at update {update}")
+        report[key] = matrix
+    if any(
+        exits > failures
+        for exit_row, failure_row in zip(report[exits_key], report["failures"], strict=True)
+        for exits, failures in zip(exit_row, failure_row, strict=True)
+    ):
+        raise ValueError(f"Obstacle exits exceed obstacle failures at update {update}")
+    first = previous["first_crossing_update"] if previous else [None] * len(buckets)
+    report["first_crossing_update"] = [
+        update if first_update is None and any(row) else first_update
+        for first_update, row in zip(first, report["crossings"], strict=True)
+    ]
+    return report
 
 
 def inspect_run(directory: Path, update: int, expected_sha256: str | None = None) -> dict:
@@ -56,6 +90,13 @@ def inspect_run(directory: Path, update: int, expected_sha256: str | None = None
     previous_crossings = {kind: [0] * levels for kind in TERRAIN_ORDER}
     failure_counts = {kind: [0] * levels for kind in TERRAIN_ORDER}
     noise_modes_seen = [False, False, False]
+    speeds = recipe["terrain"]["obstacle_crossing_speeds_m_s"]
+    layouts = list(range(recipe["terrain"]["obstacle_layouts_per_level"]))
+    obstacle_groups = {
+        "obstacle_layouts": (layouts, "route_exits"),
+        "obstacle_speed": (speeds, "lane_exits"),
+    }
+    obstacle_reports = {}
     with (directory / "training.jsonl").open(encoding="utf-8") as stream:
         for i in range(1, update + 1):
             line = stream.readline()
@@ -94,6 +135,41 @@ def inspect_run(directory: Path, update: int, expected_sha256: str | None = None
                     if any(b < a for a, b in zip(prior, current, strict=True)):
                         raise ValueError(f"Cumulative {kind} events decreased at update {i}")
             previous_crossings, failure_counts = crossings, failures
+            obstacle_totals = {
+                "crossings": crossings["obstacles"],
+                "failures": failures["obstacles"],
+            }
+            for group, (buckets, exits_key) in obstacle_groups.items():
+                raw = terrain.get(group)
+                if i > 1 and (raw is not None) != (group in obstacle_reports):
+                    raise ValueError(f"Inconsistent {group} breakdown at update {i}")
+                if raw is None:
+                    continue
+                prior = obstacle_reports.get(group)
+                detail = record_obstacle_breakdown(
+                    raw, buckets, exits_key, obstacle_totals, levels, i, prior
+                )
+                if group == "obstacle_speed":
+                    samples = raw["command_steps"]
+                    if (
+                        raw["speeds_m_s"] != speeds
+                        or len(samples) != len(speeds)
+                        or any(type(n) is not int or n < 0 for n in samples)
+                        or sum(samples) > steps
+                    ):
+                        raise ValueError(f"Invalid obstacle speed commands at update {i}")
+                    detail["cumulative_command_steps"] = [
+                        a + b
+                        for a, b in zip(
+                            samples,
+                            prior["cumulative_command_steps"] if prior else [0] * len(speeds),
+                            strict=True,
+                        )
+                    ]
+                    detail["speeds_m_s"] = speeds
+                else:
+                    detail["layout_ids"] = layouts
+                obstacle_reports[group] = detail
             coverage = terrain["maneuver_command_steps"]
             if coverage.keys() != totals.keys():
                 raise ValueError(f"Unexpected maneuver terrains at update {i}")
@@ -136,6 +212,7 @@ def inspect_run(directory: Path, update: int, expected_sha256: str | None = None
         "noise_modes_seen_after_ramp_start": noise_modes_seen,
         "maneuver_command_steps": {kind: totals[kind] for kind in MANEUVER_TERRAINS},
         "first_maneuver_update": first_maneuver,
+        **obstacle_reports,
         "terrain_curriculum": {
             kind: {
                 "first_crossing_update": first_crossing[kind],

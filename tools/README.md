@@ -48,6 +48,11 @@ update. A null means the event has no supporting log entry through that update. 
 can begin before a crossing completes, so use the development evaluation to measure policy
 behavior.
 
+When the log includes the obstacle breakdown, the verifier reports first crossing updates
+and cumulative results by layout and by commanded speed. It also sums sampled command steps
+for each speed. These are separate breakdowns; the training log does not report results for
+individual layout and speed combinations.
+
 ## Compare foot motion before obstacle contact
 
 Use a matched pair of MuJoCo rollouts. Generate stairs and flat scenes from the same pinned model. Evaluate them with the same checkpoint, starting pose, and command schedule. The following uses the stair scene's regular schedule for both runs.

@@ -1,6 +1,7 @@
 """Exercise scaled and normalized checkpoints through both simulator entry points."""
 
 import json
+from dataclasses import replace
 from hashlib import sha256
 
 import numpy as np
@@ -277,6 +278,75 @@ normalize_observations = true
                 str(grid_recipe),
                 "--output",
                 str(output),
+                "--init-policy",
+                str(checkpoint),
+            ]
+        )
+
+
+def test_actor_only_continuation_reinitializes_a_wider_critic(tmp_path):
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.continuation import build_model_settings, read_settings
+    from go2_stride.genesis.train import main as train
+    from go2_stride.rl.policy import ActorCritic, load_policy, save_policy
+
+    config_text = """[training]
+num_envs = 4
+iterations = 1
+rollout_steps = 8
+
+[control]
+base_height_range_m = [0.16, 0.30]
+
+[ppo]
+minibatch_size = 16
+
+[policy]
+forward_height_probes_m = [[0.20, 0.0], [0.40, 0.0]]
+forward_height_encoder_sizes = [8, 4]
+normalize_observations = true
+"""
+    recipe = tmp_path / "training.toml"
+    recipe.write_text(config_text)
+    settings = build_model_settings(
+        read_settings(recipe), terrain_probe_count=0, actor_history=None, history_size=None
+    )
+    wide = replace(
+        settings.policy_config, critic_obs_size=settings.policy_config.critic_obs_size + 3
+    )
+    checkpoint = tmp_path / "wide-critic.pt"
+    save_policy(checkpoint, ActorCritic(wide), settings.control)
+
+    output = tmp_path / "training"
+    assert (
+        train(
+            [
+                "--device",
+                "cpu",
+                "--config",
+                str(recipe),
+                "--output",
+                str(output),
+                "--init-policy",
+                str(checkpoint),
+                "--init-actor-only",
+            ]
+        )
+        == 0
+    )
+    policy, _ = load_policy(output / "policy-0001.pt")
+    assert policy.config.critic_obs_size == settings.policy_config.critic_obs_size
+    assert policy.config.forward_height_probes_m == settings.policy_config.forward_height_probes_m
+
+    with pytest.raises(SystemExit, match="2"):
+        train(
+            [
+                "--device",
+                "cpu",
+                "--config",
+                str(recipe),
+                "--output",
+                str(tmp_path / "rejected"),
                 "--init-policy",
                 str(checkpoint),
             ]

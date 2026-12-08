@@ -29,8 +29,18 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Check the checkpoint against a re-gridded probe set, as --init-forward-grid",
     )
+    parser.add_argument(
+        "--init-actor-only",
+        action="store_true",
+        help="Allow a different critic input width, as --init-actor-only",
+    )
     args = parser.parse_args(argv)
-    report = continuation_report(args.config, args.checkpoint, forward_grid=args.init_forward_grid)
+    report = continuation_report(
+        args.config,
+        args.checkpoint,
+        forward_grid=args.init_forward_grid,
+        actor_only=args.init_actor_only,
+    )
     print(json.dumps(report, indent=2, ensure_ascii=False))
     if not report["compatible"]:
         print(

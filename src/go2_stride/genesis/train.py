@@ -104,6 +104,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Re-grid the forward-height probes of a probe-encoder checkpoint",
     )
+    initializer.add_argument(
+        "--init-actor-only",
+        action="store_true",
+        help="Copy the actor and initialize a fresh critic when the critic input width differs",
+    )
     fixed_references = parser.add_mutually_exclusive_group()
     fixed_references.add_argument(
         "--left-yaw-reference-dir", type=Path, help="Load the fixed Go2 references"
@@ -244,9 +249,14 @@ def main(argv: list[str] | None = None) -> int:
                 forward_grid_config(config, initial_policy.config.forward_height_probes_m)
                 for config in (policy_config, flat_policy_config)
             )
-        if initial_policy.config not in compatible or not compatible_control(
-            initial_control, control
-        ):
+        if args.init_actor_only:
+            policy_compatible = any(
+                replace(initial_policy.config, critic_obs_size=config.critic_obs_size) == config
+                for config in compatible
+            )
+        else:
+            policy_compatible = initial_policy.config in compatible
+        if not policy_compatible or not compatible_control(initial_control, control):
             parser.error(
                 "The initial checkpoint must match the training policy and control settings"
             )

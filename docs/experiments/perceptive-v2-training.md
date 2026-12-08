@@ -56,5 +56,6 @@ Colab 与本地复评一致（未修改 #372 套件，`--split dev --no-video`�
 ### 结论
 
 - 全速 + 120/130 mm + 噪声 + maneuver 的配方在 1800 次内没有超过阶段 G 的平地精度：最优 7/17，丢失了 `speed-change`、`six-directions`、`push-forward` 三项 G 能通过的用例。
+- 训练末次累计 crossings：120 mm 台阶 656 次，130 mm 障碍 0 次。台阶在 Genesis 里已经能反复跨过，障碍最高档仍未建立；开发集 `obstacles` 的接近段与路线也都没有通过。
 - 高度响应从无到有（11 mm），但站高整体压到约 0.29 m 且不跟随目标；课程扩带仍未转化为可用蹲起。
 - 产物：[go2-490-stage-b](https://github.com/Mtrya/go2-stride/releases/tag/go2-490-stage-b)（检查点、训练日志、开发集 CSV、指标、三视角录像），不带 `go2-demo.json`。下一步面向 #494 的高度激励消融或平地精度恢复精调，而不是把该检查点作为候选。

@@ -69,8 +69,9 @@ def test_tall_nominal_stance_settles_at_normal_height_in_genesis() -> None:
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
     from go2_stride.interface import ACTION_SIZE, ControlConfig
 
+    # This pose settles at 0.318 m here and 0.314 m in MuJoCo at the 2 s horizon.
     control = ControlConfig(
-        nominal_joint_pos_rad=(0, 0.69, -1.38) * 4,
+        nominal_joint_pos_rad=(0, 0.72, -1.42) * 4,
         base_height_range_m=(0.16, 0.32),
         standing_height_target_m=0.315,
         standing_spawn_height_m=0.34,

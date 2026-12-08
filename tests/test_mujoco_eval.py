@@ -259,8 +259,9 @@ def test_checkpoint_accepts_high_speed_and_crouch_schedule(tmp_path) -> None:
 
 
 def test_tall_stance_settles_with_four_feet_and_reports_its_target():
+    # This pose settles at 0.314 m here and 0.318 m in Genesis at the 2 s horizon.
     control = ControlConfig(
-        nominal_joint_pos_rad=(0, 0.69, -1.38) * 4,
+        nominal_joint_pos_rad=(0, 0.72, -1.42) * 4,
         base_height_range_m=(0.18, 0.32),
         standing_height_target_m=0.315,
         standing_spawn_height_m=0.34,

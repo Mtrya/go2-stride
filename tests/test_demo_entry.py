@@ -12,6 +12,11 @@ def test_manifest_selects_release_pointers():
 
 
 def test_default_and_alias_terrain_dispatch(monkeypatch, tmp_path, capsys):
+    def unavailable(cache):
+        raise demo.LatestUnavailable("offline test")
+
+    monkeypatch.setattr(demo, "resolve_latest", unavailable)
+    monkeypatch.setenv("GO2_STRIDE_CACHE_DIR", str(tmp_path / "cache-root"))
     checkpoint = tmp_path / "policy.pt"
     checkpoint.write_bytes(b"checkpoint")
     selected = []

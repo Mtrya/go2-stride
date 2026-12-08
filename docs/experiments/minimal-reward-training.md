@@ -116,7 +116,7 @@ MUJOCO_GL=egl uv run --locked python tools/eval_acceptance.py \
 
 ## 演示入口
 
-零参数 `uv run go2-demo` 现在默认解析到最新的、带 `go2-demo.json` 标记的 GitHub Release。阶段 B 的干净步态候选 `policy-0600` 已加标记并实测：解析到 `go2-463-stage-b`、校验 SHA-256、在六类地形上跑通冒烟。阶段 C/D 的候选没有加标记，因为低速步态不达标。
+零参数 `uv run go2-demo` 现在默认解析到最新的、带 `go2-demo.json` 标记的 GitHub Release。阶段 G 的候选 `policy-0200` 已加标记并实测：解析到 `go2-463-stage-g`、校验 SHA-256、在六类地形上跑通冒烟；此前的标记在阶段 B 的 `policy-0600` 上。阶段 C/D/E 的候选没有加标记，因为低速步态不达标或整体不优于阶段 B。
 
 ## 阶段 E：只拉停步旋钮的隔离验证
 
@@ -128,15 +128,38 @@ MUJOCO_GL=egl uv run --locked python tools/eval_acceptance.py \
 
 结论：在 #463 允许的 `stand_still`/`maneuver_fraction` 区间内继续加权收益很小；下一步应转向停步动作本身（更长的停步窗口、停步后半段单独惩罚未支撑足，或前/后足同时触地的塑形项），这会引入新的训练项，需要负责人确认约束。
 
+## 阶段 F：把台阶与障碍固定在最高档
+
+阶段 B–E 的最高档台阶/障碍只在课程里占一小部分，训练侧通过次数不足以推动开发集路线。阶段 F 从阶段 B 候选 `policy-0600` 续训 300 次，只把台阶与障碍各一半环境固定在最高档（`stair_fixed_max_fraction = 0.50`、`obstacle_fixed_max_fraction = 0.50`，[configs/stage-f-stairs-obstacles.toml](../../configs/stage-f-stairs-obstacles.toml)），其余保持阶段 B，观察最高档暴露本身能否解决 120 mm 台阶与 130 mm 障碍。
+
+检查点 0100/0200 7/17、0300 8/17；0300 的通过项与阶段 B 相同。训练末次最高档 crossings 达到台阶 117 次、障碍 404 次。
+
+开发集的关键变化在障碍：F200 与 F300 都跑通障碍路线（`route_completed=true`，F300 在 9.58 s 达成四足离地），最终 x 从阶段 B 的 2.09 m 推到 3.76/3.98 m；剩余失败项只是 `approach/vy_rmse` 与停步指标。台阶仍停在第一/二级：F200 上到第一级（终点 z=0.44 m）但未继续，F300 退回第一级前（x=0.56 m、z=0.33 m），路线未完成；坡面、起伏、碎块与低/高摩擦仍只差地形停步。
+
+结论：最高档暴露足以让策略学会 130 mm 障碍路线，但没有解决 120 mm 台阶。开发集 `stairs` 用例的接近段速度是 0.45 m/s，而阶段 B–F 的 `stair_crossing_speed_m_s` 都是 0.34；阶段 G 只改这一项验证接近速度假设。
+
+## 阶段 G：台阶接近速度 0.45 m/s 的隔离验证
+
+阶段 F 解决了障碍路线，但台阶仍停住。开发集 `stairs` 用例的接近段是 0.45 m/s，而阶段 B–F 的 `stair_crossing_speed_m_s` 都是 0.34。阶段 G 从阶段 F 的 `policy-0300` 续训 300 次，唯一变量是把 `stair_crossing_speed_m_s` 提到 0.45（[configs/stage-g-stairs-speed.toml](../../configs/stage-g-stairs-speed.toml)），其余保持阶段 F。
+
+检查点扫描：0100 8/17、**0200 10/17**、0300 9/17。候选 `policy-0200`（SHA-256 `1a84bd8437ffe2bc7ad6e22d9f93bb2cdcdcfb7f3760a9167fdedf7960a8d350`）通过 `stand`、`stop-after-lateral`、`stop-after-yaw`、`walk-and-trot`、`running-stop`、`speed-change`、`six-directions`、`push-left`、`push-forward`、`low-friction`；补充诊断 `stairs-down` 与 `sprint-stop` 都通过。这是目前开发集的最好成绩（阶段 C 9/17、阶段 B 8/17）。
+
+台阶速度假设不成立：0200 停在第一级前（终点 x=0.39 m、z=0.34 m），0300 也在第一级前（x=0.52 m、z=0.33 m）；0100 上到第一级（z=0.46 m）但没有继续。障碍路线保持通过：0200 终点 x=4.03 m，9.42 s 达成四足离地；训练末次最高档 crossings 台阶 216 次、障碍 500 次。
+
+平地复放：0.4/0.6/1.2 m/s 指令实测 0.403/0.626/1.263；倒走 −0.3/−0.5/−0.75/−1.0 实测 −0.351/−0.599/−0.866/−1.052；1.6/2.0/2.4/2.8 实测 1.660/1.979/2.170/2.276，无摔倒。0.4 m/s 对角支撑 19.0/19.5%、摆动离地 22.9 mm；2.0 m/s 腾空 2.5%、离地 33.5 mm。三视角录像交独立视觉判读：0.4 m/s 是干净、对称、有屈腿抬脚的对角小跑，足印在髋/肩正下方、后足不外展；1.2 m/s 干净挺拔；2.0 m/s 每步有可见腾空相、落地稳定。高度仍未跟踪：0.18–0.31 m 指令实测 0.310–0.325 m。
+
+结论：0.45 m/s 接近速度不足以解决 120 mm 台阶，台阶需要更直接的地形课程或奖励/地形参数改动；障碍路线在阶段 G 中保持通过。`policy-0200` 的平地步态干净、开发集 10/17，已作为零参数演示的最新权重。
+
 
 ## 结论与下一步
 
 1. 阶段 A 越过“原地冻结”，阶段 B 把平地能力补齐：0.4–1.2 m/s 跟踪误差在 0.03 m/s 内，倒走 −0.89/−0.99，2.0 m/s 出现真实腾空相；坡面、起伏、碎块与两种摩擦地形都能跑完路线，`sprint-stop` 通过。
-2. 开发集从阶段 A 的 1/17 提升到阶段 B 的 8/17。剩余缺口按影响排序：地形停步（5 项地形只差这一条）、120 mm 台阶路线、130 mm 障碍路线、`height` 指令、`push-forward` 扰动恢复、`extreme` 极限指令。
+2. 开发集从阶段 A 的 1/17 提升到阶段 G 的 10/17。剩余缺口按影响排序：地形停步（5 项地形只差这一条）、120 mm 台阶路线、`height` 指令、`extreme` 极限指令；130 mm 障碍路线已在阶段 F/G 跑通，`push-forward` 在阶段 G 通过。
 3. 最终检查点会退化：`policy-0800` 从 8/17 掉到 1/17，表现为走完后零指令停不住。后续训练固定“逐检查点评开发集、择优发布”，不默认取最后一点。
 4. 阶段 C 把开发集推到 9/17、`stairs-down`/`sprint-stop` 通过、高度部分跟踪，但 0.4 m/s 退化成四拍爬行。阶段 D 只保留高度改动，0.4 m/s 仍退化，说明高度项本身与低速步态冲突。
 5. 阶段 E 证明停步旋钮可以在不破坏低速步态的前提下使用，但无法把地形停步推到 0.98 的四足判据；失败形态是前足支撑、后足悬空的分载站姿（Insight #479），下一步需要停步动作本身的新训练项或更长的停步窗口。
-6. 当前干净步态基线仍是阶段 B 的 `policy-0600`（8/17），已作为零参数演示的最新权重；高度控制需要独立的解耦方案，不再在主策略上加大 `base_height`。
+6. 当前干净步态基线是阶段 G 的 `policy-0200`（10/17），已作为零参数演示的最新权重；阶段 B 的 `policy-0600` 保留为上一个标记版本。高度控制需要独立的解耦方案，不再在主策略上加大 `base_height`。
+7. 阶段 F 把台阶与障碍各一半固定在最高档，障碍路线跑通、台阶仍停住；阶段 G 把训练台阶接近速度对齐开发集的 0.45 m/s，仍未解决 120 mm 台阶。地形停步已定位为前足支撑、后足悬空的分载站姿（Insight #479），按负责人决策等待 #477 高度课程合入后用 3.5–4.0 s 的更长停步窗口继续。
 
 ## 产物
 
@@ -150,3 +173,5 @@ MUJOCO_GL=egl uv run --locked python tools/eval_acceptance.py \
 - 阶段 C 权重与报告：[go2-463-stage-c](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-c)，候选 `policy-0200.pt` SHA-256 `35d58f542af0500e02b57f2bf067790023c7d39fe7a936875c90f7323b44bfdb`
 - 阶段 D 权重与报告：[go2-463-stage-d](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-d)，候选 `policy-0200.pt` SHA-256 `b7e0c9d8d38db6a84e2b604e438deee15b535e81c73c6c772ec2ce7cfffb2835`
 - 阶段 E 权重与报告：[go2-463-stage-e](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-e)，候选 `policy-0200.pt` SHA-256 `0a00b0d6ad2618af10fd35eae29f00f0698c1d1c1d934bf9165059223018bac3`
+- 阶段 F 权重与报告：[go2-463-stage-f](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-f)，`policy-0300.pt` SHA-256 `cc6133f3cf280771f88757df5a82402788a1459991f5cec77f2dd8159f51728f`（阶段 G 的初始权重）；0100/0200 检查点与三个检查点的开发集原始报告在同一 Release
+- 阶段 G 权重与报告：[go2-463-stage-g](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-g)，候选 `policy-0200.pt` SHA-256 `1a84bd8437ffe2bc7ad6e22d9f93bb2cdcdcfb7f3760a9167fdedf7960a8d350`；同一 Release 有 `stage-g-policy.tar.gz`、`stage-g-dev-all.tar.gz`、训练日志、指标、三视角录像与 `go2-demo.json` 标记

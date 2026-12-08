@@ -342,6 +342,51 @@ def test_zero_diagonal_contact_disables_the_contact_bonus():
     torch.testing.assert_close(task._contact_gait_reward(contact), torch.zeros(4))
 
 
+def test_stall_termination_ends_a_persistent_slow_forward_row():
+    task = _batch_task(terrain=False)
+    task.config = replace(
+        task.config,
+        stall_termination_s=0.06,
+        stall_speed_m_s=0.08,
+        stall_min_command_m_s=0.3,
+    )
+    task._stall_steps = torch.zeros(4, dtype=torch.long)
+    task._stall_step_limit = 3
+    task._stall_terminated_count = 0
+    task.commands[:] = torch.tensor([0.4, 0.0, 0.0])
+    task.robot.get_links_net_contact_force = lambda: torch.zeros(4, 5, 3)
+    task.episode_steps.zero_()
+    task.command_steps = 20
+    action = torch.zeros(4, 12)
+    terminated = [task.step(action).terminated.clone() for _ in range(3)]
+    assert terminated[-1][0]
+    assert not terminated[-1][1:].any()
+    assert task._stall_terminated_count == 1
+
+
+def test_stall_termination_ignores_pure_yaw_and_stop_commands():
+    for command in ((0.0, 0.0, 1.0), (0.0, 0.0, 0.0)):
+        task = _batch_task(terrain=False)
+        task.config = replace(
+            task.config,
+            stall_termination_s=0.06,
+            stall_speed_m_s=0.08,
+            stall_min_command_m_s=0.3,
+        )
+        task._stall_steps = torch.zeros(4, dtype=torch.long)
+        task._stall_step_limit = 3
+        task._stall_terminated_count = 0
+        task.commands[:] = torch.tensor(command)
+        task.robot.get_links_net_contact_force = lambda: torch.zeros(4, 5, 3)
+        task.episode_steps.zero_()
+        task.command_steps = 20
+        action = torch.zeros(4, 12)
+        for _ in range(4):
+            transition = task.step(action)
+        assert not transition.terminated.any()
+        assert task._stall_terminated_count == 0
+
+
 def test_sprint_height_relax_can_apply_only_above_the_target():
     baseline = _batch_task(terrain=False, base_z=(0.30, 0.36, 0.31, 0.35))
     relaxed = _batch_task(terrain=False, base_z=(0.30, 0.36, 0.31, 0.35))

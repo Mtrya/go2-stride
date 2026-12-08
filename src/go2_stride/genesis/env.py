@@ -99,6 +99,9 @@ class VelocityTrackingConfig:
     flat_forward_front_hind_penalty: float = 0.0
     flat_forward_gait_max_m_s: float | None = None
     fall: float = 2.0
+    stall_termination_s: float | None = None
+    stall_speed_m_s: float = 0.08
+    stall_min_command_m_s: float = 0.30
     friction_ratio: tuple[float, float] = (0.75, 1.25)
     foot_slip: float = 0.0
     lateral_stance_penalty: float = 0.0
@@ -176,6 +179,15 @@ class VelocityTrackingConfig:
         ):
             if not isfinite(weight) or weight < 0:
                 raise ValueError(f"{name} penalty weight must be finite and nonnegative")
+        stall_s = self.stall_termination_s
+        if stall_s is not None and (not isfinite(stall_s) or stall_s <= 0):
+            raise ValueError("Stall termination window must be finite and positive")
+        if not isfinite(self.stall_speed_m_s) or self.stall_speed_m_s <= 0:
+            raise ValueError("Stall speed threshold must be finite and positive")
+        if not isfinite(self.stall_min_command_m_s) or self.stall_min_command_m_s <= 0:
+            raise ValueError("Stall command threshold must be finite and positive")
+        if self.stall_speed_m_s >= self.stall_min_command_m_s:
+            raise ValueError("Stall speed threshold must be below the command threshold")
         for name, scale in (
             ("upright", self.climb_upright_scale),
             ("base height", self.climb_base_height_scale),
@@ -263,6 +275,9 @@ class Go2VelocityTracking:
     _climb_terrain_mask: torch.Tensor | None = None
     _terrain_maneuvers: TerrainManeuvers | None = None
     _height_curriculum: HeightCommandCurriculum | None = None
+    _stall_steps: torch.Tensor | None = None
+    _stall_step_limit: int = 0
+    _stall_terminated_count: int = 0
 
     def __init__(
         self,
@@ -314,6 +329,10 @@ class Go2VelocityTracking:
             )
         self.max_episode_steps = round(config.episode_s / control.period_s)
         self.command_steps = round(config.command_hold_s / control.period_s)
+        if config.stall_termination_s is not None:
+            self._stall_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
+            self._stall_step_limit = max(1, round(config.stall_termination_s / control.period_s))
+            self._stall_terminated_count = 0
         if self.max_episode_steps < 1 or self.command_steps < 1:
             raise ValueError("Episode and command durations must span at least one control step")
         pause_s = terrain_config.crossing_pause_s if terrain_config is not None else 0.0
@@ -665,6 +684,8 @@ class Go2VelocityTracking:
             self.robot.set_qpos(qpos, envs_idx=done, zero_velocity=True)
         self.previous_action.masked_fill_(done[:, None], 0)
         self._previous_joint_vel.masked_fill_(done[:, None], 0)
+        if self._stall_steps is not None:
+            self._stall_steps.masked_fill_(done, 0)
         self.air_time_s.masked_fill_(done[:, None], 0)
         if self._lateral_stance_time_s is not None:
             self._lateral_stance_time_s.masked_fill_(done[:, None], 0)
@@ -796,6 +817,14 @@ class Go2VelocityTracking:
         if self._height_curriculum is None:
             return None
         return self._height_curriculum.metrics()
+
+    def stall_termination_metrics(self) -> dict | None:
+        if self._stall_steps is None:
+            return None
+        return {
+            "window_steps": self._stall_step_limit,
+            "terminated": self._stall_terminated_count,
+        }
 
     def perception_noise_metrics(self) -> dict | None:
         noise = self._height_scan_noise
@@ -1042,6 +1071,16 @@ class Go2VelocityTracking:
             terminated = terminated | outside
             truncated = truncated | crossed
             base_height = base_height - self.terrain.height_at(state.base_pos[:, None, :2])[:, 0]
+        if self._stall_steps is not None:
+            linear_command = torch.linalg.norm(self.commands[:, :2], dim=-1)
+            slow = torch.linalg.norm(state.base_velocity[:, :2], dim=-1) < config.stall_speed_m_s
+            stalling = (linear_command >= config.stall_min_command_m_s) & slow & ~terminated
+            self._stall_steps = torch.where(
+                stalling, self._stall_steps + 1, torch.zeros_like(self._stall_steps)
+            )
+            stalled = (self._stall_steps >= self._stall_step_limit) & ~terminated
+            self._stall_terminated_count += int(stalled.sum())
+            terminated = terminated | stalled
         truncated = truncated & ~terminated
         target_height = self.target_base_height_m
         if self._height_curriculum is not None:

@@ -105,9 +105,10 @@ class LiveView:
         self.context.free()
 
 
-def _switch_pressed(window, pad) -> bool:
-    return glfw.get_key(window, glfw.KEY_TAB) == glfw.PRESS or (
-        pad is not None and pad.buttons[glfw.GAMEPAD_BUTTON_Y] == glfw.PRESS
+def _switch_buttons(window, pad) -> tuple[bool, bool]:
+    return (
+        glfw.get_key(window, glfw.KEY_TAB) == glfw.PRESS,
+        pad is not None and pad.buttons[glfw.GAMEPAD_BUTTON_Y] == glfw.PRESS,
     )
 
 
@@ -121,14 +122,16 @@ def _drive(
     scene_index: int,
     more_scenes: bool,
     crouch_height_m: float | None = None,
-) -> bool:
-    """Run one scene; return true when the operator asks to switch terrain."""
+    *,
+    scene_switch: dict[str, bool] | None = None,
+) -> dict[str, bool] | None:
+    """Run one scene and return the triggering buttons if the operator switches terrain."""
     glfw.set_key_callback(window, gear.select)
     view = LiveView(controller)
     next_tick = next_status = next_draw = monotonic()
     previous_reset = False
     pad = glfw.get_gamepad_state(joystick)
-    previous_switch = _switch_pressed(window, pad)
+    previous_switch = any(_switch_buttons(window, pad))
     previous_down = pad is not None and pad.buttons[glfw.GAMEPAD_BUTTON_LEFT_BUMPER] == glfw.PRESS
     previous_up = pad is not None and pad.buttons[glfw.GAMEPAD_BUTTON_RIGHT_BUMPER] == glfw.PRESS
     reset_count = 0
@@ -137,10 +140,11 @@ def _drive(
         while not glfw.window_should_close(window):
             glfw.poll_events()
             if glfw.get_key(window, glfw.KEY_ESCAPE) == glfw.PRESS:
-                return False
+                return None
             pad = glfw.get_gamepad_state(joystick)
             reset = glfw.get_key(window, glfw.KEY_R) == glfw.PRESS
-            switch = _switch_pressed(window, pad)
+            tab, gamepad_y = _switch_buttons(window, pad)
+            switch = tab or gamepad_y
             stop = glfw.get_key(window, glfw.KEY_SPACE) == glfw.PRESS
             command, keyboard_active = _keyboard_command(window, gear.speed_m_s)
             crouch = glfw.get_key(window, glfw.KEY_C) == glfw.PRESS
@@ -165,7 +169,7 @@ def _drive(
                     command = gamepad_command(*sticks, gear.speed_m_s)
             previous_down, previous_up = down, up
             if switch and not previous_switch and more_scenes:
-                return True
+                return {"tab": tab, "gamepad_y": gamepad_y}
             if reset and not previous_reset:
                 controller.reset()
                 reset_count += 1
@@ -197,7 +201,7 @@ def _drive(
                         "a": pad_stop,
                         "b": pad_crouch,
                         "x": pad_reset,
-                        "y": pad.buttons[glfw.GAMEPAD_BUTTON_Y] == glfw.PRESS,
+                        "y": gamepad_y,
                         "left_bumper": down,
                         "right_bumper": up,
                     }
@@ -210,23 +214,22 @@ def _drive(
                     or controller.sim.base_has_external_contact()
                 )
                 if trace is not None:
-                    trace.write(
-                        json.dumps(
-                            {
-                                "scene_index": scene_index,
-                                "scene": str(controller.sim.scene_path),
-                                "reset": reset_count,
-                                "sim_time_s": telemetry.sim_time_s,
-                                "command": controller.command.tolist(),
-                                "target_base_height_m": height_m,
-                                "input": inputs,
-                                "measured": measured.tolist(),
-                                "base_pos_m": telemetry.base_pos_m.tolist(),
-                                "fell": fell,
-                            }
-                        )
-                        + "\n"
-                    )
+                    row = {
+                        "scene_index": scene_index,
+                        "scene": str(controller.sim.scene_path),
+                        "reset": reset_count,
+                        "sim_time_s": telemetry.sim_time_s,
+                        "command": controller.command.tolist(),
+                        "target_base_height_m": height_m,
+                        "input": inputs,
+                        "measured": measured.tolist(),
+                        "base_pos_m": telemetry.base_pos_m.tolist(),
+                        "fell": fell,
+                    }
+                    if scene_switch is not None:
+                        row["scene_switch"] = scene_switch
+                        scene_switch = None
+                    trace.write(json.dumps(row) + "\n")
                 next_tick += controller.period_s
             if now >= next_status:
                 cmd_text = ", ".join(f"{value:+.2f}" for value in controller.command)
@@ -244,7 +247,7 @@ def _drive(
                 next_draw = now + 1 / 30
     finally:
         view.close()
-    return False
+    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -299,10 +302,11 @@ def main(argv: list[str] | None = None) -> int:
             recording = args.trace_out.open("x", buffering=1)
         with recording as trace:
             index = 0
+            scene_switch = None
             while not glfw.window_should_close(window):
                 glfw.set_window_title(window, f"Go2 Stride | {names[index]}")
                 controller = MuJoCoPolicy(Go2MuJoCoSim(paths[index]), policy, control)
-                if not _drive(
+                scene_switch = _drive(
                     window,
                     controller,
                     gear,
@@ -312,7 +316,9 @@ def main(argv: list[str] | None = None) -> int:
                     index,
                     len(paths) > 1,
                     heights[0] if heights is not None else None,
-                ):
+                    scene_switch=scene_switch,
+                )
+                if scene_switch is None:
                     break
                 index = (index + 1) % len(paths)
     except FloatingPointError as error:

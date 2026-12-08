@@ -142,7 +142,7 @@ uv run --locked go2-mujoco-teleop policy.pt \
 
 Omit the terrain directories to start on the default flat scene, or let `go2-demo` assemble them. The terminal shows the active terrain, commanded and measured `(vx, vy, wz)`, fall status, and resets.
 
-Both `--trace-out` and `go2-demo --record` save each control tick's commands and measurements, along with the selected forward gear, whether keyboard direction keys were held, and the sampled gamepad sticks and buttons. In the JSONL trace, `input.gamepad_slot` uses the same 1–16 numbering as `--gamepad`, and `input.gamepad` is `null` when GLFW provides no gamepad state for that slot. Scene switches are visible in `scene_index`. Session replay uses the recorded commands and can read traces made before the input fields were added.
+Both `--trace-out` and `go2-demo --record` save each control tick's commands and measurements, along with the selected forward gear, whether keyboard direction keys were held, and the sampled gamepad sticks and buttons. In the JSONL trace, `input.gamepad_slot` uses the same 1–16 numbering as `--gamepad`, and `input.gamepad` is `null` when GLFW provides no gamepad state for that slot. The first control tick after a terrain switch includes a `scene_switch` field with the triggering `tab` and `gamepad_y` button states. Session replay uses the recorded commands and can read traces made before the input fields were added.
 
 | Input | Keyboard | Gamepad |
 | --- | --- | --- |

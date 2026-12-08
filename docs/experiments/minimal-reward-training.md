@@ -118,13 +118,25 @@ MUJOCO_GL=egl uv run --locked python tools/eval_acceptance.py \
 
 零参数 `uv run go2-demo` 现在默认解析到最新的、带 `go2-demo.json` 标记的 GitHub Release。阶段 B 的干净步态候选 `policy-0600` 已加标记并实测：解析到 `go2-463-stage-b`、校验 SHA-256、在六类地形上跑通冒烟。阶段 C/D 的候选没有加标记，因为低速步态不达标。
 
+## 阶段 E：只拉停步旋钮的隔离验证
+
+从阶段 B 候选再起一个只改停步的 300 次精调（[configs/stage-e-stop-only.toml](../../configs/stage-e-stop-only.toml)）：`stand_still = 1.0`、`maneuver_fraction = 0.15`，`base_height = 3.0` 与高度范围 `[0.17, 0.32]` 保持阶段 B。
+
+检查点 0100 7/17、0200/0300 **8/17**；候选 `policy-0200`（SHA-256 `0a00b0d6…3018bac3`）的通过项与阶段 B 相同，`sprint-stop` 通过，`stairs-down` 仍差 `descent/vx_rmse`。三视角录像确认 0.4 m/s 仍是干净对角小跑，1.2/2.0 m/s 干净、挺拔、稳定——停步旋钮没有破坏低速步态。
+
+但五项地形仍全部失败于 `terrain-stop`：坡面四足着地 0.20、起伏/碎块 0.00、低摩擦 0.80、高摩擦 0.14，抬脚 1–8 次。起伏/碎块的停步阶段水平速度只有 0.011–0.015 m/s、关节速度 0.032、滑移 0.002，机器人已经停住；`feet.csv` 显示前足接触、后足悬空 8–53 mm，是前/后分载站姿而不是继续行走。`stand_still` 的未支撑惩罚在 2 s 窗口里没能把后足放回地面。详见 Insight [#479](https://github.com/Mtrya/go2-stride/issues/479)。
+
+结论：在 #463 允许的 `stand_still`/`maneuver_fraction` 区间内继续加权收益很小；下一步应转向停步动作本身（更长的停步窗口、停步后半段单独惩罚未支撑足，或前/后足同时触地的塑形项），这会引入新的训练项，需要负责人确认约束。
+
+
 ## 结论与下一步
 
 1. 阶段 A 越过“原地冻结”，阶段 B 把平地能力补齐：0.4–1.2 m/s 跟踪误差在 0.03 m/s 内，倒走 −0.89/−0.99，2.0 m/s 出现真实腾空相；坡面、起伏、碎块与两种摩擦地形都能跑完路线，`sprint-stop` 通过。
 2. 开发集从阶段 A 的 1/17 提升到阶段 B 的 8/17。剩余缺口按影响排序：地形停步（5 项地形只差这一条）、120 mm 台阶路线、130 mm 障碍路线、`height` 指令、`push-forward` 扰动恢复、`extreme` 极限指令。
 3. 最终检查点会退化：`policy-0800` 从 8/17 掉到 1/17，表现为走完后零指令停不住。后续训练固定“逐检查点评开发集、择优发布”，不默认取最后一点。
 4. 阶段 C 把开发集推到 9/17、`stairs-down`/`sprint-stop` 通过、高度部分跟踪，但 0.4 m/s 退化成四拍爬行。阶段 D 只保留高度改动，0.4 m/s 仍退化，说明高度项本身与低速步态冲突。
-5. 当前干净步态基线仍是阶段 B 的 `policy-0600`（8/17），已作为零参数演示的最新权重；高度控制需要独立的解耦方案，不再在主策略上加大 `base_height`。
+5. 阶段 E 证明停步旋钮可以在不破坏低速步态的前提下使用，但无法把地形停步推到 0.98 的四足判据；失败形态是前足支撑、后足悬空的分载站姿（Insight #479），下一步需要停步动作本身的新训练项或更长的停步窗口。
+6. 当前干净步态基线仍是阶段 B 的 `policy-0600`（8/17），已作为零参数演示的最新权重；高度控制需要独立的解耦方案，不再在主策略上加大 `base_height`。
 
 ## 产物
 
@@ -137,3 +149,4 @@ MUJOCO_GL=egl uv run --locked python tools/eval_acceptance.py \
 - 阶段 B 三视角录像：`front/side/rear-{0.4,1.2,2}.mp4`（0.4/1.2/2.0 m/s）
 - 阶段 C 权重与报告：[go2-463-stage-c](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-c)，候选 `policy-0200.pt` SHA-256 `35d58f542af0500e02b57f2bf067790023c7d39fe7a936875c90f7323b44bfdb`
 - 阶段 D 权重与报告：[go2-463-stage-d](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-d)，候选 `policy-0200.pt` SHA-256 `b7e0c9d8d38db6a84e2b604e438deee15b535e81c73c6c772ec2ce7cfffb2835`
+- 阶段 E 权重与报告：[go2-463-stage-e](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-e)，候选 `policy-0200.pt` SHA-256 `0a00b0d6ad2618af10fd35eae29f00f0698c1d1c1d934bf9165059223018bac3`

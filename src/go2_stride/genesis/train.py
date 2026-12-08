@@ -267,9 +267,10 @@ def main(argv: list[str] | None = None) -> int:
             "--init-forward-grid requires --init-policy and an MLP actor with a probe encoder"
         )
     if args.init_policy is not None:
-        initial_policy, initial_control = load_policy(args.init_policy)
         with args.init_policy.open("rb") as checkpoint:
             initial_checkpoint_sha256 = file_digest(checkpoint, "sha256").hexdigest()
+            checkpoint.seek(0)
+            initial_policy, initial_control = load_policy(checkpoint)
         if policy_config.actor_history == "window":
             window_widths = (
                 initial_policy.config.hidden_sizes

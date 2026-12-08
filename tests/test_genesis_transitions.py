@@ -134,6 +134,32 @@ def _batch_task(*, terrain: bool):
     return task
 
 
+@pytest.mark.parametrize("upper", (1.0, 2.0, 2.8))
+def test_command_floor_uses_each_direction_limit(monkeypatch, upper):
+    task = _batch_task(terrain=False)
+    task.config = replace(
+        task.config,
+        command_ranges=((-1.0, upper), (-0.3, 0.3), (-1.2, 1.2)),
+        command_min_abs_vx_m_s=0.25,
+        mix_command_axes=True,
+        command_mode_weights=(1, 0, 0, 1, 0),
+    )
+    task._command_mode_boundaries = torch.tensor([1, 1, 1, 2, 2])
+    task._command_mode_total = 2
+    task.command_low, task.command_high = torch.tensor(task.config.command_ranges).T
+    units = torch.tensor([[0.0, 0.5, 0.5], [0.25, 0.5, 0.5], [0.5, 0.5, 0.5], [0.9, 0.5, 0.5]])
+    monkeypatch.setattr(torch, "rand_like", lambda _: units)
+    monkeypatch.setattr(torch, "randint", lambda *args, **kwargs: torch.zeros(4, 1))
+    task._sample_commands(torch.tensor([True, True, True, True]))
+    torch.testing.assert_close(
+        task.commands[:, 0], torch.tensor([-1.0, -0.625, 0.25, upper * 0.8 + 0.05])
+    )
+    torch.testing.assert_close(task.commands[:, 1:], torch.zeros(4, 2))
+    monkeypatch.setattr(torch, "randint", lambda *args, **kwargs: torch.ones(4, 1))
+    task._sample_commands(torch.ones(4, dtype=torch.bool))
+    torch.testing.assert_close(task.commands, torch.zeros(4, 3))
+
+
 def test_hip_position_cost_changes_only_the_moving_reward_rows():
     baseline = _batch_task(terrain=False)
     treatment = _batch_task(terrain=False)

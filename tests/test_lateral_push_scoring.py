@@ -1,4 +1,5 @@
 import json
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,24 @@ from go2_stride.mujoco.eval import main as evaluate
 from go2_stride.rl.policy import ActorCritic, save_policy
 
 SCRIPT = Path(__file__).resolve().parents[1] / "tools" / "score_lateral_push.py"
+
+
+@pytest.mark.parametrize("axis", ["x", "y", None])
+def test_lateral_push_scoring_checks_the_world_axis(monkeypatch, axis) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    score = runpy.run_path(str(SCRIPT))["score"]
+    control = {"total_steps": 1, "fell": False, "finite": True}
+    push = {"start_s": 0.0, "duration_s": 0.02, "force_n": 25.0}
+    if axis is not None:
+        push["world_axis"] = axis
+    disturbed = dict(control, lateral_push=push)
+    samples = [(0.02, 0.0, 0.0, 0.0, 0.0, 0.0)]
+    args = ((control, samples), (disturbed, samples), 0.10, 0.50)
+    if axis == "x":
+        with pytest.raises(ValueError, match="world y axis"):
+            score(*args)
+    else:
+        assert score(*args)["during_push_samples"] == 1
 
 
 def test_lateral_push_scoring_uses_the_matching_reference(tmp_path) -> None:

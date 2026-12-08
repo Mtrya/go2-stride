@@ -64,6 +64,18 @@ The script needs FFmpeg for video encoding (and an OpenGL context). See
 [the independent gait review](../docs/experiments/scaled-flat-gait-review.md)
 for the frame-by-frame judgement and the accompanying foot-contact analysis.
 
+## Price a policy's tracking errors in training reward
+
+`tools/probe_tracking_sweep.py` replays a checkpoint on the default flat scene over a list of forward commands, each from the same standing start (2 s at rest, 4 s commanded, 1 s at rest again). For every command and each 1 s window of the commanded phase it writes measured forward speed, standing height, contact timing ( touchdowns per foot, duty, swing time and clearance) and the terms of a training reward recomputed from the MuJoCo trajectory. Use it to see what a policy gives up when it ignores a command axis, before spending GPU time on a reward change.
+
+```bash
+uv run --locked python tools/probe_tracking_sweep.py policy.pt configs/stage-a-minimal-clean.toml sweep
+uv run --locked python tools/probe_tracking_sweep.py policy.pt runs/stage-a/config.json crouch-0.17 \
+  --vx 0.0,0.4,0.9 --height 0.17
+```
+
+The config argument is a training TOML or a run's `config.json`; only its reward weights are read. `sweep.csv` holds one row per command and window, with one `term_<name>` column per reward term; the per-run speed, foot and motion CSVs sit beside it. `action_rate`, `feet_stumble` and `fall` need simulator signals the trajectory lacks and are not included, and `vertical_velocity` uses the height difference between steps. The result directory must not exist.
+
 ## Preflight an `--init-policy` continuation
 
 `go2-genesis-train` rejects `--init-policy` unless the checkpoint's control and

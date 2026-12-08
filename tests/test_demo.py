@@ -41,9 +41,8 @@ def _fake_gh(tmp_path, monkeypatch, releases, markers):
         (marker_dir / f"{tag}.json").write_text(json.dumps(body), encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    script = bin_dir / "gh"
+    script = bin_dir / "gh.py"
     script.write_text(
-        f"#!{sys.executable}\n"
         "import shutil, sys\n"
         "from pathlib import Path\n"
         f"payload = Path({str(payload)!r})\n"
@@ -59,8 +58,17 @@ def _fake_gh(tmp_path, monkeypatch, releases, markers):
         "    sys.exit(2)\n",
         encoding="utf-8",
     )
-    script.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    # Windows cannot execute a shebang script. Keep the real child-process
+    # boundary, but run the fixture through this test environment's Python.
+    monkeypatch.setattr(demo_module, "_gh", lambda: str(script))
+    run = subprocess.run
+
+    def run_fixture(command, **kwargs):
+        if command[0] == str(script):
+            command = [sys.executable, *command]
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(demo_module.subprocess, "run", run_fixture)
 
 
 def _marker(tag, sha, terrain="flat", split="rough-development"):

@@ -84,6 +84,35 @@ uv run --locked go2-mujoco-eval /tmp/go2-smoke/policy-0001.pt
 
 Each run records its effective settings in `config.json`, metrics in `training.jsonl`, and checkpoints as `policy-NNNN.pt`. A TOML file passed to `--config` overrides the training, environment, control, policy, and PPO settings; the terrain and perceptive curricula start from published checkpoints with `--init-policy` (validate first with `tools/check_init_policy.py`, see [tools/README.md](tools/README.md)). Recurrent actors (GRU/SSM) and sliding-window history are available via `--actor-history`.
 
+For a new policy, add the following settings to its training TOML for a taller
+standing posture, a faster forward gear, and downhill practice. Repeat the
+three nominal joint targets in the documented FL, FR, RL, RR order. Set the
+forward bound in `command_ranges` as well so the trainer samples this gear.
+
+```toml
+[control]
+nominal_joint_pos_rad = [0, 0.69, -1.38, 0, 0.69, -1.38, 0, 0.69, -1.38, 0, 0.69, -1.38]
+standing_spawn_height_m = 0.34
+standing_height_target_m = 0.315
+base_height_range_m = [0.16, 0.32]
+forward_speed_limit_m_s = 2.8
+
+[environment]
+command_ranges = [[-1.0, 2.8], [-0.5, 0.5], [-1.5, 1.5]]
+sprint_min_forward_m_s = 1.6
+sprint_base_height_scale = 0.5
+sprint_vertical_velocity_scale = 0.25
+
+[terrain]
+downhill_fraction = 0.25
+```
+
+The live viewer reads the standing target and forward gear from the checkpoint.
+The lower bound includes the fixed acceptance test's 0.16 m command.
+The sprint scales apply on flat ground at normal commanded height.
+`downhill_fraction` assigns the stated share of eligible ramp and stair
+environments to courses that start on top and finish past the bottom edge.
+
 ## Evaluate in MuJoCo
 
 ```sh

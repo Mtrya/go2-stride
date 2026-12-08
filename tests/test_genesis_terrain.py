@@ -12,9 +12,54 @@ from go2_stride.mujoco.terrain import STANDARD_KINDS as KINDS
 from go2_stride.mujoco.terrain import (
     TERRAIN_SETS,
     TerrainParameters,
+    descending_course,
     generate_terrain,
     terrain_course,
 )
+
+
+def test_descending_ramp_and_stair_resets_and_route_gates() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        count = len(KINDS) * 2
+        control = ControlConfig(standing_height_target_m=0.315, standing_spawn_height_m=0.34)
+        env = Go2VelocityTracking(
+            count, control, VelocityTrackingConfig(), TerrainCurriculumConfig(downhill_fraction=0.5)
+        )
+        terrain = env.terrain
+        positions = env.robot.get_pos().clone()
+        assert terrain.downhill.sum().item() == 2
+        for kind in ("ramp", "stairs"):
+            indices = (terrain.kind == KINDS.index(kind)).nonzero(as_tuple=True)[0]
+            down = indices[terrain.downhill[indices]].item()
+            up = indices[~terrain.downhill[indices]].item()
+            course = next(
+                course
+                for course in terrain.courses
+                if course["terrain"] == kind
+                and course["level"] == 0
+                and course.get("direction") == "downhill"
+            )
+            _, finish, start = descending_course(
+                kind, TerrainParameters(**course["parameters"]), course["seed"]
+            )
+            assert positions[down, 2].item() == pytest.approx(0.34 + start)
+            assert positions[up, 2].item() == pytest.approx(0.34)
+            assert terrain.crossing_commands[down, 0].item() > 0
+            probes = torch.stack((positions[down, :2], positions[down, :2]))
+            probes[1, 0] = finish
+            heights = terrain.height_at(probes[None], env_indices=torch.tensor([down]))
+            torch.testing.assert_close(heights, torch.tensor([[start, 0.0]]))
+            positions[down, 0] = finish + 0.01
+        crossed, outside = terrain.route_status(positions)
+        assert crossed.tolist() == terrain.downhill.tolist()
+        assert not outside.any()
+    finally:
+        gs.destroy()
 
 
 def test_stair_clearance_cost_at_the_final_tread() -> None:

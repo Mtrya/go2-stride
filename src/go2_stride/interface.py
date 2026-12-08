@@ -11,6 +11,7 @@ from go2_stride.robot import (
     GO2_DEFAULT_KD_NMS_PER_RAD,
     GO2_DEFAULT_KP_NM_PER_RAD,
     GO2_JOINT_NAMES,
+    GO2_STANDING_BASE_POS_M,
     GO2_STANDING_JOINT_POS_RAD,
 )
 
@@ -53,6 +54,8 @@ class ControlConfig:
     observation_scales: ObservationScales = field(default_factory=ObservationScales)
     forward_speed_limit_m_s: float = COMMAND_LIMITS[0]
     base_height_range_m: tuple[float, float] | None = None
+    standing_height_target_m: float = STANDING_HEIGHT_TARGET_M
+    standing_spawn_height_m: float = GO2_STANDING_BASE_POS_M[2]
     joint_names: ClassVar[tuple[str, ...]] = GO2_JOINT_NAMES
 
     def __post_init__(self) -> None:
@@ -80,11 +83,19 @@ class ControlConfig:
             if not isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be finite and nonnegative")
 
+        for name in ("standing_height_target_m", "standing_spawn_height_m"):
+            value = getattr(self, name)
+            if not isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive")
         if self.base_height_range_m is not None:
             low, high = self.base_height_range_m
-            if not 0 < low < STANDING_HEIGHT_TARGET_M <= high or not isfinite(high):
+            if not 0 < low < self.standing_height_target_m <= high or not isfinite(high):
                 raise ValueError("Height range must include crouching and the standing target")
             object.__setattr__(self, "base_height_range_m", (low, high))
+
+    @property
+    def standing_spawn_pos_m(self) -> tuple[float, float, float]:
+        return (*GO2_STANDING_BASE_POS_M[:2], self.standing_spawn_height_m)
 
     @property
     def command_max(self) -> tuple[float, float, float]:
@@ -124,7 +135,7 @@ def observation_numpy(
     joint_vel_rad_s: np.ndarray,
     previous_action: np.ndarray,
     control: ControlConfig,
-    target_base_height_m: np.ndarray | float = STANDING_HEIGHT_TARGET_M,
+    target_base_height_m: np.ndarray | float | None = None,
 ) -> np.ndarray:
     """Pack command, base gyro, projected gravity, joint offsets, velocities, and action."""
     low = np.asarray(COMMAND_MIN, dtype=command.dtype)
@@ -134,6 +145,8 @@ def observation_numpy(
     scales = control.observation_scales
     height = ()
     if control.base_height_range_m is not None:
+        if target_base_height_m is None:
+            target_base_height_m = control.standing_height_target_m
         target = np.broadcast_to(
             np.asarray(target_base_height_m, dtype=command.dtype), command.shape[:-1]
         )
@@ -160,7 +173,7 @@ def observation_torch(
     joint_vel_rad_s: torch.Tensor,
     previous_action: torch.Tensor,
     control: ControlConfig,
-    target_base_height_m: torch.Tensor | float = STANDING_HEIGHT_TARGET_M,
+    target_base_height_m: torch.Tensor | float | None = None,
 ) -> torch.Tensor:
     """Pack the same fields as observation_numpy, on the training device."""
     low = command.new_tensor(COMMAND_MIN)
@@ -169,6 +182,8 @@ def observation_torch(
     scales = control.observation_scales
     height = ()
     if control.base_height_range_m is not None:
+        if target_base_height_m is None:
+            target_base_height_m = control.standing_height_target_m
         target = torch.as_tensor(target_base_height_m, dtype=command.dtype, device=command.device)
         target = target.broadcast_to(command.shape[:-1])
         height = (target.clamp(*control.base_height_range_m).unsqueeze(-1),)

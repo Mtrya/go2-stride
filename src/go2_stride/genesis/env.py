@@ -30,7 +30,6 @@ from go2_stride.interface import (
     COMMAND_LIMITS,
     COMMAND_MIN,
     OBSERVATION_SIZE,
-    STANDING_HEIGHT_TARGET_M,
     ControlConfig,
     joint_targets_torch,
     observation_torch,
@@ -72,6 +71,9 @@ class VelocityTrackingConfig:
     upright: float = 0.7
     base_height: float = 3.0
     vertical_velocity: float = 0.4
+    sprint_min_forward_m_s: float | None = None
+    sprint_base_height_scale: float = 1.0
+    sprint_vertical_velocity_scale: float = 1.0
     climb_upright_scale: float = 1.0
     climb_base_height_scale: float = 1.0
     climb_vertical_velocity_scale: float = 1.0
@@ -146,6 +148,12 @@ class VelocityTrackingConfig:
             raise ValueError("Foot slip weight must be finite and nonnegative")
         if not isfinite(self.lateral_stance_penalty) or self.lateral_stance_penalty < 0:
             raise ValueError("Lateral stance penalty must be finite and nonnegative")
+        sprint_min = self.sprint_min_forward_m_s
+        if sprint_min is not None and (not isfinite(sprint_min) or sprint_min <= 0):
+            raise ValueError("Sprint minimum forward speed must be finite and positive")
+        for scale in (self.sprint_base_height_scale, self.sprint_vertical_velocity_scale):
+            if not 0 <= scale <= 1:
+                raise ValueError("Sprint posture scales must be between zero and one")
         for name, scale in (
             ("upright", self.climb_upright_scale),
             ("base height", self.climb_base_height_scale),
@@ -227,6 +235,7 @@ class State:
 
 
 class Go2VelocityTracking:
+    _downhill_courses: bool = False
     _climb_posture_scales: torch.Tensor | None = None
     _probe_dropout_start: torch.Tensor | None = None
     _climb_terrain_mask: torch.Tensor | None = None
@@ -327,11 +336,12 @@ class Go2VelocityTracking:
             if terrain_config is not None
             else None
         )
+        self._downhill_courses = bool(terrain_config and terrain_config.downhill_fraction)
         if self.terrain is not None and terrain_config.maneuver_fraction:
             kind = self.terrain.kind
             maneuvers = kind.new_tensor([KINDS.index(name) for name in ("ramp", *ROUGH_KINDS)])
             self._terrain_maneuvers = TerrainManeuvers(
-                torch.isin(kind, maneuvers),
+                torch.isin(kind, maneuvers) & ~self.terrain.downhill,
                 terrain_config.maneuver_fraction,
                 self.terrain.start_x_m + 0.15,
                 control.period_s,
@@ -379,7 +389,7 @@ class Go2VelocityTracking:
         initial_qpos = self.robot.get_qpos()[0].clone()
         base_qpos = base.joints[0].qs_idx_local
         initial_qpos[base_qpos] = self._tensor(
-            (*GO2_STANDING_BASE_POS_M, *GO2_STANDING_BASE_QUAT_WXYZ)
+            (*control.standing_spawn_pos_m, *GO2_STANDING_BASE_QUAT_WXYZ)
         )
         initial_qpos[[joint.qs_idx_local[0] for joint in joints]] = self._tensor(
             control.nominal_joint_pos_rad
@@ -455,7 +465,8 @@ class Go2VelocityTracking:
             )
         self._stair_indices = None
         if self.terrain is not None and config.stair_hind_clearance:
-            self._stair_indices = (self.terrain.kind == KINDS.index("stairs")).nonzero().flatten()
+            climbing_stairs = (self.terrain.kind == KINDS.index("stairs")) & ~self.terrain.downhill
+            self._stair_indices = climbing_stairs.nonzero().flatten()
         self._obstacle_indices = None
         if self.terrain is not None and config.obstacle_swing_clearance:
             obstacle_indices = (self.terrain.kind == KINDS.index("obstacles")).nonzero().flatten()
@@ -483,10 +494,13 @@ class Go2VelocityTracking:
         if self.terrain is not None and (
             climb_scales != (1.0, 1.0, 1.0) or config.feet_stumble_climb_only
         ):
-            self._climb_terrain_mask = climb_terrain_mask(
-                self.terrain.kind,
-                self.terrain.kinds,
-                include_rough=config.climb_relax_rough,
+            self._climb_terrain_mask = (
+                climb_terrain_mask(
+                    self.terrain.kind,
+                    self.terrain.kinds,
+                    include_rough=config.climb_relax_rough,
+                )
+                & ~self.terrain.downhill
             )
             self._climb_posture_scales = climb_posture_scales(
                 self._climb_terrain_mask, climb_scales
@@ -541,7 +555,7 @@ class Go2VelocityTracking:
         if self._terrain_entry is not None:
             spawn_position[0] -= self._terrain_entry.offset_m[0]
         genesis["initial_base_position_m"] = spawn_position.tolist()
-        mujoco_model["initial_base_position_m"] = list(GO2_STANDING_BASE_POS_M)
+        mujoco_model["initial_base_position_m"] = list(self.control.standing_spawn_pos_m)
 
         genesis_feet, mujoco_feet = {}, {}
         for leg, link_idx in zip(("FL", "FR", "RL", "RR"), self.feet, strict=True):
@@ -600,6 +614,8 @@ class Go2VelocityTracking:
             qpos = qpos.repeat(self.num_envs, 1)
             x, y, z = self.base_qpos_xyz
             qpos[:, y] += self.terrain.origin_y()
+            if self._downhill_courses:
+                qpos[:, z] += self.terrain.spawn_surface_m()
             if self._terrain_entry is not None:
                 self._terrain_entry.reset(done)
                 qpos[:, x] += self._terrain_entry.offset_m
@@ -970,7 +986,7 @@ class Go2VelocityTracking:
             base_height = base_height - self.terrain.height_at(state.base_pos[:, None, :2])[:, 0]
         truncated = truncated & ~terminated
         target_height = self.target_base_height_m
-        nominal_height = abs(target_height - STANDING_HEIGHT_TARGET_M) <= 0.025
+        nominal_height = abs(target_height - self.control.standing_height_target_m) <= 0.025
         climb_command = None
         if self._climb_terrain_mask is not None and config.climb_min_forward_m_s is not None:
             climb_command = (self.commands[:, 0] > config.climb_min_forward_m_s) & nominal_height
@@ -983,6 +999,16 @@ class Go2VelocityTracking:
             )
         else:
             upright_scale = base_height_scale = vertical_velocity_scale = 1.0
+        if config.sprint_min_forward_m_s is not None:
+            sprint = (self.commands[:, 0] >= config.sprint_min_forward_m_s) & nominal_height
+            if self.terrain is not None:
+                sprint = sprint & ~self.terrain.crossing
+            base_height_scale = base_height_scale * torch.where(
+                sprint, config.sprint_base_height_scale, 1.0
+            )
+            vertical_velocity_scale = vertical_velocity_scale * torch.where(
+                sprint, config.sprint_vertical_velocity_scale, 1.0
+            )
         reward = (
             config.tracking_linear
             * torch.exp(-tracking_error_sq[:, :2].sum(dim=-1) / linear_error_scale)

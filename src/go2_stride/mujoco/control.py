@@ -8,7 +8,6 @@ import torch
 from go2_stride.interface import (
     ACTION_SIZE,
     COMMAND_MIN,
-    STANDING_HEIGHT_TARGET_M,
     ControlConfig,
     joint_targets_numpy,
     observation_numpy,
@@ -19,7 +18,6 @@ from go2_stride.mujoco.policy import ActionBlendPolicy
 from go2_stride.mujoco.sim import Go2MuJoCoSim, StepTelemetry
 from go2_stride.perception import scale_height_contrast
 from go2_stride.rl.policy import ActorCritic
-from go2_stride.robot import GO2_STANDING_BASE_POS_M
 
 
 def step_count(duration_s: float, step_s: float) -> int:
@@ -76,15 +74,16 @@ class MuJoCoPolicy:
         )
         self.telemetry = self.reset()
 
-    def reset(
-        self, base_pos_m: tuple[float, float, float] = GO2_STANDING_BASE_POS_M
-    ) -> StepTelemetry:
+    def reset(self, base_pos_m: tuple[float, float, float] | None = None) -> StepTelemetry:
         self._previous_action.fill(0)
         self._actor_state = self.policy.initial_actor_state()
         self.command = np.zeros(3)
-        self.target_base_height_m = STANDING_HEIGHT_TARGET_M
+        self.target_base_height_m = self._control.standing_height_target_m
         self._ticks = 0
-        self.telemetry = self.sim.reset_to_standing(self._nominal_targets, base_pos_m=base_pos_m)
+        self.telemetry = self.sim.reset_to_standing(
+            self._nominal_targets,
+            base_pos_m=self._control.standing_spawn_pos_m if base_pos_m is None else base_pos_m,
+        )
         return self.telemetry
 
     @torch.inference_mode()
@@ -106,7 +105,9 @@ class MuJoCoPolicy:
             ):
                 raise ValueError(f"Base height command must be within {bounds} m")
         self.target_base_height_m = (
-            STANDING_HEIGHT_TARGET_M if target_base_height_m is None else target_base_height_m
+            control.standing_height_target_m
+            if target_base_height_m is None
+            else target_base_height_m
         )
         state = self.telemetry
         observation = observation_numpy(

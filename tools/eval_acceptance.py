@@ -559,14 +559,26 @@ def evaluate_case(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    development = cases("dev")
+    running_stop = development["running-stop"]
+    sprint_stop = replace(
+        running_stop,
+        segments=(
+            *running_stop.segments[:-1],
+            ("run", CommandSegment(2, 2.8, 0, 0)),
+            running_stop.segments[-1],
+        ),
+        supplementary=True,
+    )
+    optional_development = {"stairs-down": STAIRS_DOWN, "sprint-stop": sprint_stop}
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--split", choices=SPLITS, default="dev")
     parser.add_argument(
         "--case",
-        choices=(*cases("dev"), "stairs-down"),
+        choices=(*development, *optional_development),
         action="append",
-        help="Repeat to select multiple cases; stairs-down is an opt-in development diagnostic",
+        help="Repeat to select cases, including opt-in stairs-down and sprint-stop diagnostics",
     )
     parser.add_argument("--no-video", action="store_true", help="Skip rendering failed cases")
     parser.add_argument(
@@ -575,8 +587,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Replace forward geometry with a flat surface under the base",
     )
     args = parser.parse_args(argv)
-    if args.split != "dev" and "stairs-down" in (args.case or ()):
-        parser.error("stairs-down is available only on the development split")
+    for name in args.case or ():
+        if args.split != "dev" and name in optional_development:
+            parser.error(f"{name} is available only on the development split")
     policy, control = load_mujoco_policy(args.checkpoint)
     if args.flat_forward_height and not policy.config.forward_height_probes_m:
         parser.error("--flat-forward-height requires a checkpoint with forward height probes")
@@ -585,8 +598,9 @@ def main(argv: list[str] | None = None) -> int:
         digest = file_digest(checkpoint, "sha256").hexdigest()
     available = cases(args.split)
     selected = args.case or tuple(available)
-    if "stairs-down" in selected:
-        available["stairs-down"] = STAIRS_DOWN
+    available.update(
+        (name, optional_development[name]) for name in selected if name in optional_development
+    )
     results = {}
     for name in dict.fromkeys(selected):
         results[name] = evaluate_case(
@@ -612,7 +626,7 @@ def main(argv: list[str] | None = None) -> int:
         "terrain": ("ramp", "stairs", "obstacles", "rough", "rubble"),
         "perturbation": ("push-left", "push-forward", "low-friction", "high-friction"),
         "operator": ("extreme",),
-        "supplementary": ("ramp-platform", "stairs-down"),
+        "supplementary": ("ramp-platform", *optional_development),
     }
     grouped = {
         name: {

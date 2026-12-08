@@ -134,7 +134,8 @@ def test_generated_protocol_exports_video_and_foot_trace(tmp_path) -> None:
             "--video-out",
             str(video),
         ],
-        env=os.environ | {"MUJOCO_GL": "egl", "LIBGL_ALWAYS_SOFTWARE": "1"},
+        env=os.environ
+        | ({"MUJOCO_GL": "egl", "LIBGL_ALWAYS_SOFTWARE": "1"} if sys.platform == "linux" else {}),
         check=False,
         capture_output=True,
         text=True,

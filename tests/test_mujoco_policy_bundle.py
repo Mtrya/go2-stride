@@ -90,10 +90,11 @@ def test_bundle_runs_through_evaluation_and_live_entry(tmp_path, monkeypatch):
 
     commands = []
 
-    def enter_live(_window, controller, *_args):
+    def enter_live(_window, controller, *_args, scene_switch=None):
+        assert scene_switch is None
         controller.step([-0.30, 0.15, -0.25])
         commands.append(controller.command.tolist())
-        return False
+        return None
 
     for name in (
         "init",

@@ -436,76 +436,78 @@ def evaluate_case(
     if case.route and clearance and clearance[0].first_all_feet_clear_s is None:
         reasons.append("all_feet_clearance")
     if case.extreme:
-        stand_ticks = step_count(schedule[0].duration_s, control.period_s)
+        full_start = sum(step_count(seg.duration_s, control.period_s) for seg in schedule[:-1])
         full_stick = [
             row
-            for row in trajectory[stand_ticks:]
+            for row in trajectory[full_start:]
             if row.cmd_vy_m_s == 0.5 and row.cmd_wz_rad_s == 1.5
         ]
+        zero_schedule = (*schedule[:-1], replace(STOP, duration_s=schedule[-1].duration_s))
+        torque_delta = None
+        compared_ticks = 0
+        zero_completed_ticks = None
         if not full_stick:
             reasons.append("full_stick_not_exercised")
         else:
-            first_stick_s = full_stick[0].sim_time_s
             zero_motion: list[MotionSample] = []
             _, zero_trajectory = evaluate_policy_in_mujoco(
                 policy,
                 control,
-                (*schedule[:-1], replace(STOP, duration_s=schedule[-1].duration_s)),
+                zero_schedule,
                 scene,
                 motion_samples=zero_motion,
                 flat_forward_height=flat_forward_height,
             )
-            full_start = sum(step_count(seg.duration_s, control.period_s) for seg in schedule[:-1])
+            zero_completed_ticks = len(zero_trajectory)
             paired_end = min(len(zero_motion), len(motion), full_start + 10)
             full_torque = [row.actuator_torque_nm for row in motion[full_start:paired_end]]
             zero_torque = [row.actuator_torque_nm for row in zero_motion[full_start:paired_end]]
+            compared_ticks = len(full_torque)
             torque_delta = _rms(np.array(full_torque) - zero_torque) if full_torque else None
             if torque_delta is None or torque_delta < 0.5:
                 reasons.append("no_measurable_command_response")
-            _, flat_full = evaluate_policy_in_mujoco(
-                policy, control, schedule, flat_forward_height=flat_forward_height
-            )
-            _, flat_zero = evaluate_policy_in_mujoco(
-                policy,
-                control,
-                (*schedule[:-1], replace(STOP, duration_s=schedule[-1].duration_s)),
-                flat_forward_height=flat_forward_height,
-            )
-            flat_end = min(
-                len(flat_full), len(flat_zero), full_start + step_count(0.6, control.period_s)
-            )
-            flat_delta = None
-            if flat_end > full_start:
-                flat_delta = np.mean(
-                    [
-                        (
-                            full.meas_vx_m_s - zero.meas_vx_m_s,
-                            full.meas_vy_m_s - zero.meas_vy_m_s,
-                            full.meas_wz_rad_s - zero.meas_wz_rad_s,
-                        )
-                        for full, zero in zip(
-                            flat_full[full_start:flat_end],
-                            flat_zero[full_start:flat_end],
-                            strict=True,
-                        )
-                    ],
-                    axis=0,
-                ).tolist()
-            if flat_delta is None or np.any(np.array(flat_delta) < (0.20, 0.065, 0.18)):
-                reasons.append("no_signed_flat_control_response")
-            phases.append(
-                {
-                    "phase": "operator-intent",
-                    "full_stick_ticks": len(full_stick),
-                    "first_full_stick_s": first_stick_s,
-                    "torque_delta_vs_zero_rms_nm": torque_delta,
-                    "compared_ticks": len(full_torque),
-                    "zero_branch_completed_ticks": len(zero_trajectory),
-                    "flat_paired_mean_velocity_delta": flat_delta,
-                    "flat_compared_ticks": max(0, flat_end - full_start),
-                    "fall_s": rollout.survival_time_s if rollout.fell else None,
-                }
-            )
+
+        _, flat_full = evaluate_policy_in_mujoco(
+            policy, control, schedule, flat_forward_height=flat_forward_height
+        )
+        _, flat_zero = evaluate_policy_in_mujoco(
+            policy, control, zero_schedule, flat_forward_height=flat_forward_height
+        )
+        flat_end = min(
+            len(flat_full), len(flat_zero), full_start + step_count(0.6, control.period_s)
+        )
+        flat_delta = None
+        if flat_end > full_start:
+            flat_delta = np.mean(
+                [
+                    (
+                        full.meas_vx_m_s - zero.meas_vx_m_s,
+                        full.meas_vy_m_s - zero.meas_vy_m_s,
+                        full.meas_wz_rad_s - zero.meas_wz_rad_s,
+                    )
+                    for full, zero in zip(
+                        flat_full[full_start:flat_end],
+                        flat_zero[full_start:flat_end],
+                        strict=True,
+                    )
+                ],
+                axis=0,
+            ).tolist()
+        if flat_delta is None or np.any(np.array(flat_delta) < (0.20, 0.065, 0.18)):
+            reasons.append("no_signed_flat_control_response")
+        phases.append(
+            {
+                "phase": "operator-intent",
+                "full_stick_ticks": len(full_stick),
+                "first_full_stick_s": full_stick[0].sim_time_s if full_stick else None,
+                "torque_delta_vs_zero_rms_nm": torque_delta,
+                "compared_ticks": compared_ticks,
+                "zero_branch_completed_ticks": zero_completed_ticks,
+                "flat_paired_mean_velocity_delta": flat_delta,
+                "flat_compared_ticks": max(0, flat_end - full_start),
+                "fall_s": rollout.survival_time_s if rollout.fell else None,
+            }
+        )
     if video and (reasons or case.extreme) and trajectory:
         evaluate_policy_in_mujoco(
             policy,

@@ -19,6 +19,7 @@ import pytest
 
 from go2_stride.genesis.continuation import (
     build_model_settings,
+    compatible_control,
     continuation_report,
     read_settings,
 )
@@ -82,6 +83,16 @@ def test_legacy_terrain_config_is_rejected(reference_checkpoint):
     assert "control.observation_scales" in fields
     assert "policy.hidden_sizes" in fields
     assert "policy.initial_std" in fields
+
+
+def test_wider_height_command_range_stays_compatible():
+    initial = ControlConfig(base_height_range_m=(0.17, 0.32))
+    wider = ControlConfig(base_height_range_m=(0.16, 0.32))
+
+    assert compatible_control(initial, wider)
+    assert not compatible_control(wider, initial)
+    assert not compatible_control(initial, ControlConfig(base_height_range_m=None))
+    assert compatible_control(ControlConfig(), ControlConfig())
 
 
 def test_custom_stance_compares_angle_values_from_toml_and_checkpoint(tmp_path):

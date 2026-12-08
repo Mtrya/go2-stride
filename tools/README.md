@@ -36,7 +36,8 @@ and the two separate operator and supplementary cases against the fixed split
 definitions. It expects every case to have a rollout, including failed cases,
 and checks that the velocity, body state, and foot CSVs contain the reported
 number of control samples with matching timestamps and four named feet at
-every step. It also recomputes the reported acceptance totals. Omit the flag
+every step. The velocity and explicit height commands must also match the
+fixed schedule tick by tick. It recomputes the reported acceptance totals. Omit the flag
 for a comparison of selected diagnostic cases.
 
 For stairs and obstacles the comparison also reports the first lane exit and

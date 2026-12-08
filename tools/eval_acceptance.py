@@ -340,6 +340,16 @@ def _missing_capability(case: Case, control: ControlConfig) -> list[str]:
     return reasons
 
 
+def case_schedule(case: Case) -> tuple[CommandSegment, ...]:
+    """Resolve the fixed height targets applied during a case."""
+    return tuple(
+        replace(segment, target_base_height_m=STANDING_HEIGHT_TARGET_M)
+        if phase == "rise" and segment.target_base_height_m is None
+        else segment
+        for phase, segment in case.segments
+    )
+
+
 def evaluate_case(
     case: Case,
     policy,
@@ -367,12 +377,7 @@ def evaluate_case(
         )
     )
     scenario = json.loads((scene.parent / "terrain.json").read_text())
-    schedule = tuple(
-        replace(segment, target_base_height_m=STANDING_HEIGHT_TARGET_M)
-        if phase == "rise" and segment.target_base_height_m is None
-        else segment
-        for phase, segment in case.segments
-    )
+    schedule = case_schedule(case)
     feet: list[FootSample] = []
     motion: list[MotionSample] = []
     clearance: list[ObstacleClearance] | None = (
@@ -629,6 +634,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     report = {
         "checkpoint_sha256": digest,
+        "control_period_s": control.period_s,
         "split": args.split,
         "groups": grouped,
         "forward_height": "flat" if args.flat_forward_height else "actual",

@@ -4,11 +4,11 @@ import argparse
 import csv
 import json
 from dataclasses import asdict, replace
-from itertools import islice
+from itertools import chain, islice, repeat
 from math import isfinite
 from pathlib import Path
 
-from compare_pre_contact import FEET, POSITION, _rows, _same_time, compare
+from compare_pre_contact import COMMAND, FEET, POSITION, _rows, _same_time, compare
 
 FRONT_FEET = ("FL", "FR")
 
@@ -17,32 +17,49 @@ def load_report(directory):
     return json.loads((directory / "summary.json").read_text(encoding="utf-8"))
 
 
-def verify_rollout_traces(directory, rollout):
+def verify_rollout_traces(directory, rollout, schedule, period_s):
+    from go2_stride.mujoco.control import step_count
+
+    counts = [step_count(segment.duration_s, period_s) for segment in schedule]
+    if rollout["total_steps"] != sum(counts):
+        raise ValueError(f"{directory}: total steps differ from the fixed schedule")
     completed = rollout["completed_steps"]
     if type(completed) is not int or not 0 <= completed <= rollout["total_steps"]:
         raise ValueError(f"{directory}: invalid completed step count")
-    velocity = list(_rows(directory / "velocity.csv", ("sim_time_s",)))
+    velocity = list(_rows(directory / "velocity.csv", ("sim_time_s", *COMMAND)))
     body = list(_rows(directory / "body.csv", ("sim_time_s",)))
     feet = list(_rows(directory / "feet.csv", ("sim_time_s", "foot")))
     if len(velocity) != completed or len(body) != completed or len(feet) != completed * len(FEET):
         raise ValueError(f"{directory}: trace sample counts differ from the rollout")
-    previous = 0.0
-    for index, (sample, motion) in enumerate(zip(velocity, body, strict=True)):
+    commands = chain.from_iterable(
+        repeat(segment, count) for segment, count in zip(schedule, counts, strict=True)
+    )
+    for index, (sample, motion, segment) in enumerate(
+        zip(velocity, body, islice(commands, completed), strict=True)
+    ):
         time = float(sample["sim_time_s"])
         contacts = feet[index * len(FEET) : (index + 1) * len(FEET)]
         if (
-            not isfinite(time)
-            or time <= previous
+            not _same_time(time, (index + 1) * period_s)
             or not _same_time(float(motion["sim_time_s"]), time)
             or {row["foot"] for row in contacts} != set(FEET)
             or not all(_same_time(float(row["sim_time_s"]), time) for row in contacts)
         ):
             raise ValueError(f"{directory}: misaligned trace sample at control step {index + 1}")
-        previous = time
+        if tuple(float(sample[axis]) for axis in COMMAND) != (
+            segment.vx_m_s,
+            segment.vy_m_s,
+            segment.wz_rad_s,
+        ):
+            raise ValueError(f"{directory}: velocity command differs at control step {index + 1}")
+        if segment.target_base_height_m is not None:
+            height = sample.get("cmd_base_height_m")
+            if height in (None, "") or float(height) != segment.target_base_height_m:
+                raise ValueError(f"{directory}: height command differs at control step {index + 1}")
 
 
 def verify_full_suite(report, arm, directory):
-    from eval_acceptance import SPLITS, cases
+    from eval_acceptance import SPLITS, case_schedule, cases
 
     from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT
     from go2_stride.mujoco.terrain import TERRAIN_SETS, route_half_width_m, terrain_course
@@ -58,6 +75,10 @@ def verify_full_suite(report, arm, directory):
         raise ValueError(f"{arm}: incomplete suite, missing {missing}, unexpected {unexpected}")
     terrain_split = SPLITS[split]
     defaults, seed = TERRAIN_SETS[terrain_split]
+    # Legacy reports contain no explicit control period. The fixed suite used 50 Hz.
+    period_s = report.get("control_period_s", 0.02)
+    if not isfinite(period_s) or period_s <= 0:
+        raise ValueError(f"{arm}: invalid control period")
     passed = total = 0
     for name, case in expected.items():
         item = results[name]
@@ -81,7 +102,7 @@ def verify_full_suite(report, arm, directory):
             raise ValueError(f"{arm}/{name}: does not use the fixed scene")
         if item["passed"] != (not item["reasons"]):
             raise ValueError(f"{arm}/{name}: inconsistent verdict")
-        verify_rollout_traces(directory / name, item["rollout"])
+        verify_rollout_traces(directory / name, item["rollout"], case_schedule(case), period_s)
         if not case.extreme and not case.supplementary:
             total += 1
             passed += item["passed"]

@@ -1,0 +1,41 @@
+[training]
+num_envs = 1024
+iterations = 300
+rollout_steps = 24
+checkpoint_every = 100
+seed = 1
+
+[environment]
+mix_command_axes = true
+command_ranges = [[-0.35, 0.75], [-0.25, 0.25], [-0.65, 0.65]]
+command_mode_weights = [1, 1, 1, 1, 6]
+command_anchor = [0.5, 0.0, 0.0]
+command_anchor_fraction = 0.3333333333333333
+
+[terrain]
+course_split = "exploration"
+ramp_angles_deg = [2.0, 4.0, 6.0, 8.0]
+stair_rises_m = [0.012, 0.025, 0.045, 0.08]
+obstacle_heights_m = [0.012, 0.03, 0.055, 0.08]
+
+[control]
+forward_speed_limit_m_s = 2.0
+base_height_range_m = [0.16, 0.30]
+action_scale_rad = 0.50
+
+[control.observation_scales]
+command = [2.0, 2.0, 0.25]
+ang_vel = 0.25
+dof_vel = 0.05
+lin_vel = 2.0
+
+[policy]
+hidden_sizes = [512, 256, 128]
+normalize_observations = true
+forward_height_grid_m = { x = [-0.4, -0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1], y = [-0.45, -0.35, -0.25, -0.15, -0.05, 0.05, 0.15, 0.25, 0.35, 0.45] }
+forward_height_encoder = "cnn"
+forward_height_encoder_sizes = [8, 16, 24]
+
+[ppo]
+sagittal_augmentation = true
+minibatch_size = 1024

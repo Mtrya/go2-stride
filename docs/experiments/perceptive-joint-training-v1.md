@@ -25,6 +25,8 @@ uv run --locked python tools/compare_perceptive_acceptance.py dev-actual dev-mas
 
 ## 失败时序
 
+补跑的第 400 次检查点通过平地站立，水平速度 RMS 为 0.00118 m/s，四足同时着地 100%，零抬脚。第 500 次已退化为 0.23128 m/s、四足同时着地 2%、16 次抬脚。首次训练地形中途变指令见于第 509 次，因此站立退化在已有检查点上先于该样本出现。[第 400 和 500 次的原始轨迹](https://github.com/Mtrya/go2-stride/releases/tag/go2-409-joint-v1-stand-0400-0500)
+
 固定开发路线中，左前足分别在 0.754 和 0.728 秒碰到第一级台阶和首块障碍。1.50–2.30 秒仍要求前进 0.45 m/s，实测前进速度 RMS 已降至 0.030 和 0.012 m/s。台阶回放没有非足部地形接触，障碍的首个非足部接触样本在 2.42 秒。两组都未清障。录像和逐步轨迹已交给 [#446](https://github.com/Mtrya/go2-stride/issues/446#issuecomment-7506449258)。[复核归档](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-first-obstacle-independent)
 
 训练源码的中途变指令覆盖坡面、连续起伏和碎块，台阶和离散障碍使用独立的入场等待与偏移配置。回放显示这两条路线的前进受阻早于首次零速指令。后续优先对照首级难度与入场设置，再用首次成功穿越和独立平地站立检查比较配方。当前没有候选可冻结，预留集留待最终验证。

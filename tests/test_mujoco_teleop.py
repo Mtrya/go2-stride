@@ -1,8 +1,14 @@
+import json
+from io import StringIO
+from types import SimpleNamespace
+
+import glfw
 import numpy as np
 import pytest
 import torch
 
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig
+from go2_stride.mujoco import teleop
 from go2_stride.mujoco.control import MuJoCoPolicy
 from go2_stride.mujoco.sim import Go2MuJoCoSim
 from go2_stride.mujoco.teleop import gamepad_command
@@ -15,6 +21,98 @@ def test_gamepad_preserves_three_independent_axes_and_center() -> None:
     np.testing.assert_allclose(gamepad_command(2, -2, -2), np.array(COMMAND_LIMITS) * (1, -1, 1))
     np.testing.assert_allclose(gamepad_command(0, -1, 0, 1.5), (1.5, 0, 0))
     np.testing.assert_allclose(gamepad_command(0, 1, 0, 1.5), (-1, 0, 0))
+
+
+def test_drive_records_sampled_controls_with_the_applied_commands(monkeypatch) -> None:
+    def gamepad(*pressed):
+        axes = [0.0] * 6
+        axes[glfw.GAMEPAD_AXIS_LEFT_X] = -0.55
+        axes[glfw.GAMEPAD_AXIS_LEFT_Y] = -1.0
+        axes[glfw.GAMEPAD_AXIS_RIGHT_X] = 0.55
+        buttons = [glfw.RELEASE] * 15
+        for button in pressed:
+            buttons[button] = glfw.PRESS
+        return SimpleNamespace(axes=axes, buttons=buttons)
+
+    states = [
+        gamepad(glfw.GAMEPAD_BUTTON_RIGHT_BUMPER),
+        gamepad(),
+        gamepad(glfw.GAMEPAD_BUTTON_A, glfw.GAMEPAD_BUTTON_B),
+        None,
+    ]
+    index = -1
+
+    def poll():
+        nonlocal index
+        index += 1
+
+    def read_gamepad(slot):
+        assert slot == 2
+        return states[index] if index >= 0 else None
+
+    controller = SimpleNamespace(
+        period_s=0.02,
+        sim=SimpleNamespace(scene_path="scene.xml", base_has_external_contact=lambda: False),
+    )
+
+    def step(command, *, target_base_height_m):
+        controller.command = command.copy()
+        return SimpleNamespace(
+            sim_time_s=(index + 1) * controller.period_s,
+            base_pos_m=np.array([0.0, 0.0, 0.27]),
+            base_quat_wxyz=np.array([1.0, 0.0, 0.0, 0.0]),
+            base_linear_vel_world_m_s=np.zeros(3),
+            base_angular_vel_rad_s=np.zeros(3),
+        )
+
+    controller.step = step
+    monkeypatch.setattr(glfw, "poll_events", poll)
+    monkeypatch.setattr(glfw, "get_gamepad_state", read_gamepad)
+    monkeypatch.setattr(
+        glfw,
+        "get_key",
+        lambda _window, key: glfw.PRESS if index == 1 and key == glfw.KEY_A else glfw.RELEASE,
+    )
+    monkeypatch.setattr(glfw, "window_should_close", lambda _window: index == len(states) - 1)
+    monkeypatch.setattr(glfw, "set_key_callback", lambda *_args: None)
+    monkeypatch.setattr(teleop, "monotonic", lambda: max(index, 0) * 0.02000001)
+    monkeypatch.setattr(
+        teleop,
+        "LiveView",
+        lambda _controller: SimpleNamespace(draw=lambda *_: None, close=lambda: None),
+    )
+
+    trace = StringIO()
+    gear = teleop.ForwardGear.for_control(ControlConfig(forward_speed_limit_m_s=2.0))
+    assert not teleop._drive(object(), controller, gear, "flat", 2, trace, 0, False, 0.16)
+    shifted, keyboard, stopped, disconnected = map(json.loads, trace.getvalue().splitlines())
+    assert shifted["input"] == {
+        "forward_gear": 4,
+        "forward_gear_m_s": 2.0,
+        "keyboard_direction_active": False,
+        "gamepad_slot": 3,
+        "gamepad": {
+            "left_x": -0.55,
+            "left_y": -1.0,
+            "right_x": 0.55,
+            "a": False,
+            "b": False,
+            "x": False,
+            "y": False,
+            "left_bumper": False,
+            "right_bumper": True,
+        },
+    }
+    assert shifted["command"] == pytest.approx([2.0, 0.25, -0.75])
+    assert keyboard["input"]["keyboard_direction_active"]
+    assert keyboard["input"]["gamepad"]["left_y"] == -1.0
+    assert keyboard["command"] == [0.0, 0.5, 0.0]
+    assert stopped["input"]["gamepad"]["a"] and stopped["input"]["gamepad"]["b"]
+    assert stopped["command"] == [0.0] * 3
+    assert stopped["target_base_height_m"] == 0.16
+    assert disconnected["input"]["gamepad"] is None
+    assert disconnected["command"] == [0.0] * 3
+    assert disconnected["target_base_height_m"] is None
 
 
 @pytest.mark.parametrize("speed_limit", (1.0, 1.5))

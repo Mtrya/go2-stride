@@ -32,6 +32,8 @@ def score(
     push = push_metrics.get("lateral_push")
     if not push:
         raise ValueError("The disturbed metrics must include the applied lateral_push")
+    if push.get("world_axis", "y") != "y":
+        raise ValueError("Lateral push scoring requires a push along the world y axis")
     start_s, duration_s, force_n = (push[key] for key in ("start_s", "duration_s", "force_n"))
     if (
         not all(map(isfinite, (start_s, duration_s, force_n, speed_tolerance_m_s, hold_s)))

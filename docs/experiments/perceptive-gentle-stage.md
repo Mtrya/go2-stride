@@ -15,3 +15,15 @@ uv run --locked python tools/eval_perceptive_gentle_stage.py \
 在 MuJoCo 4.1.0 WASM CPU 复跑六条路线，每条执行完整 400 步。用 [#351 的历史前视权重](https://github.com/Mtrya/go2-stride/releases/tag/encoded-forward-probe-80mm-t4) 复现了四条回放的首次碰撞、清障和通过判定。真实前视支在 7.02 s 四足清完台阶；遮蔽后未清阶。离散障碍两支均未清障。场景与机器人 XML 的内容相同；跨运行环境的接触后最大前进位置有差异，真实前视障碍支为 2.52 m，原发布为 1.64 m。两次都未到路线终点。
 
 [#409 联合配方的第 300 次权重](https://github.com/Mtrya/go2-stride/releases/tag/go2-409-joint-training-v1) 在两个 80 mm 场景均未触及首块，最远机身位置分别为 9.8 mm 和 8.6 mm。这是已发布的原联合配方参照。第一阶段的新权重尚待发布。
+
+## 训练中途归档
+
+在训练开始后，可在另一终端等待第一个计划保存点。输入同一运行的输出目录、更新次数和新的归档路径。脚本校验完整日志、更新计数和权重配置，给出可回载的权重与 SHA-256。
+
+```sh
+uv run --locked python tools/archive_training_checkpoint.py \
+  "$run" 100 "$backup/gentle-seed1-0100.tar.gz" --wait-seconds 3600
+gh release upload "$release_tag" "$backup/gentle-seed1-0100.tar.gz" --repo Mtrya/go2-stride
+```
+
+上传目标是本次运行已有的 Release。第 200、300 次及续训阶段使用各自的归档文件名。归档保存权重、有效配置和该检查点之前的训练日志。云会话被回收后，可从 Release 取回权重做 MuJoCo 回放或通过 `--init-policy` 开始下一阶段。

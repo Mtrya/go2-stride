@@ -4,7 +4,7 @@ import argparse
 import json
 from dataclasses import asdict, replace
 from hashlib import file_digest
-from math import isfinite
+from math import isclose, isfinite
 from pathlib import Path
 
 from eval_acceptance import SPLITS, cases
@@ -88,6 +88,7 @@ def inspect_arm(root, arm, through_update=None):
     folder = root / stem
     recipe = read_settings(RECIPES / f"proprioceptive-height-{arm}.toml")
     cfg = read_json(folder / "config.json")
+    model = build_model_settings(recipe, terrain_probe_count=len(HEIGHT_PROBES_M))
     training = recipe["training"]
     if cfg["training"] != training:
         raise ValueError(f"{stem} must use the fixed continuation budget")
@@ -100,6 +101,28 @@ def inspect_arm(root, arm, through_update=None):
     anchor_fraction = recipe["environment"].get("flat_posture_anchor_fraction", 0.0)
     if cfg["environment"]["flat_posture_anchor_fraction"] != anchor_fraction:
         raise ValueError(f"{stem} has an unexpected anchor fraction")
+    physics = cfg.get("physics")
+    if not isinstance(physics, dict):
+        raise ValueError(f"{stem} did not record its simulator physics")
+    if physics.get("menagerie_commit") != MUJOCO_MENAGERIE_COMMIT:
+        raise ValueError(f"{stem} used a different Menagerie model")
+    if physics.get("joint_names") != list(model.control.joint_names):
+        raise ValueError(f"{stem} used an unexpected physics joint order")
+    step_s = physics.get("physics_step_s")
+    substeps = physics.get("substeps")
+    if (
+        type(step_s) not in (int, float)
+        or not isfinite(step_s)
+        or step_s <= 0
+        or type(substeps) is not int
+        or substeps < 1
+        or not isclose(step_s * substeps, model.control.period_s)
+    ):
+        raise ValueError(f"{stem} physics does not match the control period")
+    if not all(
+        isinstance(physics.get(name), dict) and physics[name] for name in ("genesis", "mujoco")
+    ):
+        raise ValueError(f"{stem} did not record both Genesis and MuJoCo physics")
     steps = training["num_envs"] * training["rollout_steps"]
     iterations = training["iterations"]
     checkpoint_every = training["checkpoint_every"]
@@ -163,7 +186,6 @@ def inspect_arm(root, arm, through_update=None):
     if required_update not in reports:
         raise ValueError(f"{stem} is missing updates through {required_update}")
 
-    model = build_model_settings(recipe, terrain_probe_count=len(HEIGHT_PROBES_M))
     evaluations = {}
     for i, coverage in reports.items():
         checkpoint = folder / f"policy-{i:04d}.pt"
@@ -195,6 +217,7 @@ def inspect_pair(root, initial, through_update=None):
     anchors["environment"].pop("flat_posture_anchor_fraction")
     for key in (
         "device",
+        "physics",
         "genesis_version",
         "torch_version",
         "training",

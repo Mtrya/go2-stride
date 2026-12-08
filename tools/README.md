@@ -28,8 +28,10 @@ trainer can keep writing subsequent rows. Omit the flag to verify all 300
 updates and all six development reports.
 
 The report verifies the shared starting-checkpoint digest, training budgets,
-and evaluated checkpoint hashes. It also verifies that all development cases
-ran with the frozen scene parameters and commands. The output includes realized
+and evaluated checkpoint hashes. Both training configs must record the same
+Genesis and MuJoCo physics, using the pinned Menagerie model, expected joint
+order, and physics substeps that match the control period. It verifies that all
+development cases ran with the frozen scene parameters and commands. The output includes realized
 low-height and standing samples, plus the development verdicts for both arms.
 When both logs include posture switches, it reports cumulative counts for
 standing to crouching, crouching to standing, and rising at 0.35–0.45 m/s.

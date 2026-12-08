@@ -32,6 +32,7 @@ class TerrainCurriculumConfig:
     crossing_speed_m_s: float = 0.5
     crossing_pause_s: float = 0.0
     maneuver_fraction: float = 0.0
+    maneuver_stop_s: float = 1.2
     flat_envs_per_group: int = 1
     stair_exit_clearance_m: float = 0.0
     stair_crossing_speed_m_s: float | None = None
@@ -84,6 +85,8 @@ class TerrainCurriculumConfig:
             raise ValueError("The crossing pause must be finite and nonnegative")
         if not 0 <= self.maneuver_fraction <= 1:
             raise ValueError("The terrain maneuver fraction must be between zero and one")
+        if not isfinite(self.maneuver_stop_s) or self.maneuver_stop_s <= 0:
+            raise ValueError("The maneuver stop must be finite and positive")
         if not 0 <= self.downhill_fraction <= 1:
             raise ValueError("The downhill fraction must be between zero and one")
         if type(self.obstacle_layouts_per_level) is not int or self.obstacle_layouts_per_level < 1:

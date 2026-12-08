@@ -37,11 +37,12 @@ class TerrainManeuvers:
         start_x_m: float,
         period_s: float,
         seed: int,
+        stop_s: float = 1.2,
     ) -> None:
         self.eligible = eligible
         self.fraction = fraction
         self.start_x_m = start_x_m
-        self.stop_steps = max(1, round(1.2 / period_s))
+        self.stop_steps = max(1, round(stop_s / period_s))
         self.turn_steps = max(1, round(0.8 / period_s))
         self.generator = torch.Generator(device=eligible.device).manual_seed(seed)
         self.selected = torch.zeros_like(eligible)

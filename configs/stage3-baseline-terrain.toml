@@ -1,0 +1,74 @@
+[training]
+num_envs = 1024
+iterations = 300
+rollout_steps = 24
+checkpoint_every = 50
+seed = 1
+
+[environment]
+obstacle_swing_clearance = 5.0
+episode_s = 18.0
+command_ranges = [[-1.0, 1.0], [-0.50, 0.50], [-1.50, 1.50]]
+mix_command_axes = true
+command_mode_weights = [6, 6, 4, 6, 4]
+command_min_abs_vx_m_s = 0.25
+command_min_abs_vy_m_s = 0.12
+command_anchor = [1.80, 0.0, 0.0]
+command_anchor_fraction = 0.10
+command_hold_s = 2.4
+stand_still = 3.0
+stop_linear_error_scale = 0.025
+stop_yaw_error_scale = 0.06
+tracking_yaw = 1.45
+directional_progress = 0.70
+diagonal_contact = 0.10
+base_height = 22.0
+foot_slip = 0.05
+torque = 0.035
+terrain_entry_max_wait_s = 0.9
+terrain_entry_max_offset_m = 0.10
+
+[terrain]
+course_split = "rough-development"
+maneuver_fraction = 0.35
+maneuver_stop_s = 2.0
+ramp_angles_deg = [2.0, 3.0, 4.0, 4.5, 5.0, 6.0, 7.0, 7.5, 8.0]
+stair_rises_m = [0.095, 0.100, 0.105, 0.108, 0.110, 0.112, 0.115, 0.118, 0.120]
+stair_fixed_max_fraction = 0.25
+obstacle_heights_m = [0.030, 0.040, 0.050, 0.060, 0.075, 0.085, 0.095, 0.105, 0.115]
+obstacle_fixed_max_fraction = 0.25
+rough_heights_m = [0.025, 0.035, 0.045, 0.055, 0.070, 0.080, 0.095, 0.105, 0.120]
+flat_envs_per_group = 5
+stair_crossing_speed_m_s = 0.34
+obstacle_layouts_per_level = 3
+obstacle_crossing_speeds_m_s = [0.34, 0.50, 0.75]
+
+[control]
+forward_speed_limit_m_s = 2.0
+base_height_range_m = [0.16, 0.30]
+action_scale_rad = 0.50
+
+[control.observation_scales]
+command = [2.0, 2.0, 0.25]
+ang_vel = 0.25
+dof_vel = 0.05
+lin_vel = 2.0
+
+[policy]
+hidden_sizes = [512, 256, 128]
+normalize_observations = true
+initial_std = 0.5
+forward_height_probes_m = [
+  [0.12, -0.28], [0.12, -0.14], [0.12, 0.00], [0.12, 0.14], [0.12, 0.28],
+  [0.26, -0.28], [0.26, -0.14], [0.26, 0.00], [0.26, 0.14], [0.26, 0.28],
+  [0.40, -0.28], [0.40, -0.14], [0.40, 0.00], [0.40, 0.14], [0.40, 0.28],
+  [0.54, -0.28], [0.54, -0.14], [0.54, 0.00], [0.54, 0.14], [0.54, 0.28],
+  [0.68, -0.28], [0.68, -0.14], [0.68, 0.00], [0.68, 0.14], [0.68, 0.28],
+  [0.82, -0.28], [0.82, -0.14], [0.82, 0.00], [0.82, 0.14], [0.82, 0.28],
+  [0.96, -0.28], [0.96, -0.14], [0.96, 0.00], [0.96, 0.14], [0.96, 0.28],
+]
+forward_height_encoder_sizes = [48, 24]
+
+[ppo]
+sagittal_augmentation = true
+minibatch_size = 4096

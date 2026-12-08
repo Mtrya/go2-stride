@@ -125,7 +125,11 @@ def compatible_control(initial: ControlConfig, requested: ControlConfig) -> bool
 
 
 def continuation_report(
-    config_path: str | Path, checkpoint_path: str | Path, *, forward_grid: bool = False
+    config_path: str | Path,
+    checkpoint_path: str | Path,
+    *,
+    forward_grid: bool = False,
+    actor_only: bool = False,
 ) -> dict:
     """Report whether ``--init-policy`` would accept a checkpoint for a config.
 
@@ -136,6 +140,9 @@ def continuation_report(
     which the trainer also accepts when terrain adds privileged critic probes.
     With ``forward_grid``, the checkpoint may instead carry a different
     forward-height probe grid, as accepted by ``--init-forward-grid``.
+    With ``actor_only``, the checkpoint may carry a different critic input
+    width, as accepted by ``--init-actor-only``; the actor state is copied and
+    the critic is initialized fresh.
     """
     settings = read_settings(config_path)
     if unknown := settings.keys() - CONFIG_SECTIONS:
@@ -167,11 +174,16 @@ def continuation_report(
         (config, _differences("policy", initial_policy.config, config)) for config in configs
     ]
     expected_policy, policy_mismatches = min(policy_checks, key=lambda check: len(check[1]))
+    if actor_only:
+        policy_mismatches = [
+            entry for entry in policy_mismatches if entry["field"] != "policy.critic_obs_size"
+        ]
     mismatches += policy_mismatches
     return {
         "config": str(config_path),
         "checkpoint": str(checkpoint_path),
         "has_terrain": has_terrain,
+        "actor_only": actor_only,
         "compatible": not mismatches,
         "mismatches": mismatches,
         "control": asdict(model.control),

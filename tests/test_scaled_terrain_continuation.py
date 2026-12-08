@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -116,9 +117,32 @@ def test_terrain_critic_does_not_change_actor_compatibility(reference_checkpoint
     assert control == model.control
 
 
-def _run_tool(config: Path, checkpoint: Path) -> tuple[int, dict]:
+def test_actor_only_resume_accepts_a_critic_input_width_mismatch(tmp_path: Path) -> None:
+    settings = read_settings(SCALED_CONFIG)
+    model = build_model_settings(settings, terrain_probe_count=TERRAIN_PROBE_COUNT)
+    wide = replace(model.policy_config, critic_obs_size=model.policy_config.critic_obs_size + 3)
+    checkpoint = tmp_path / "wide-critic.pt"
+    save_policy(checkpoint, ActorCritic(wide), model.control)
+
+    report = continuation_report(SCALED_CONFIG, checkpoint)
+    assert report["compatible"] is False
+    assert [entry["field"] for entry in report["mismatches"]] == ["policy.critic_obs_size"]
+
+    report = continuation_report(SCALED_CONFIG, checkpoint, actor_only=True)
+    assert report["compatible"] is True, report["mismatches"]
+    assert report["actor_only"] is True
+    assert report["mismatches"] == []
+
+    wide_actor = replace(wide, actor_obs_size=wide.actor_obs_size + 1)
+    save_policy(checkpoint, ActorCritic(wide_actor), model.control)
+    report = continuation_report(SCALED_CONFIG, checkpoint, actor_only=True)
+    assert report["compatible"] is False
+    assert "policy.actor_obs_size" in {entry["field"] for entry in report["mismatches"]}
+
+
+def _run_tool(config: Path, checkpoint: Path, *flags: str) -> tuple[int, dict]:
     result = subprocess.run(
-        [sys.executable, str(CHECK_TOOL), str(config), str(checkpoint)],
+        [sys.executable, str(CHECK_TOOL), str(config), str(checkpoint), *flags],
         cwd=REPO,
         capture_output=True,
         text=True,
@@ -135,6 +159,20 @@ def test_check_init_policy_cli(reference_checkpoint):
     status, report = _run_tool(LEGACY_CONFIG, reference_checkpoint)
     assert status == 1
     assert report["compatible"] is False
+
+
+def test_check_init_policy_cli_actor_only(tmp_path: Path) -> None:
+    settings = read_settings(SCALED_CONFIG)
+    model = build_model_settings(settings, terrain_probe_count=TERRAIN_PROBE_COUNT)
+    wide = replace(model.policy_config, critic_obs_size=model.policy_config.critic_obs_size + 3)
+    checkpoint = tmp_path / "wide-critic.pt"
+    save_policy(checkpoint, ActorCritic(wide), model.control)
+
+    status, report = _run_tool(SCALED_CONFIG, checkpoint)
+    assert status == 1
+    status, report = _run_tool(SCALED_CONFIG, checkpoint, "--init-actor-only")
+    assert status == 0
+    assert report["compatible"] is True
 
 
 def test_check_init_policy_cli_accepts_a_terrain_checkpoint(tmp_path: Path) -> None:

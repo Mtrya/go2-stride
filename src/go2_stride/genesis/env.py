@@ -346,6 +346,7 @@ class Go2VelocityTracking:
                 self.terrain.start_x_m + 0.15,
                 control.period_s,
                 terrain_seed,
+                stop_s=terrain_config.maneuver_stop_s,
             )
         self.robot = self.scene.add_entity(
             gs.morphs.MJCF(
@@ -1055,10 +1056,7 @@ class Go2VelocityTracking:
             settled = self._zero_motion_steps >= self._stand_delay_steps
             unsupported = (~contact).to(action.dtype).mean(dim=-1)
             speed = (state.joint_vel / 4.0).square().mean(dim=-1)
-            posture = (state.joint_pos - self._nominal_qpos).square().mean(dim=-1)
-            reward -= (
-                config.stand_still * settled * (unsupported + speed + posture * nominal_height)
-            )
+            reward -= config.stand_still * settled * (unsupported + speed)
         if previous_feet is not None:
             hind_support = contact[self._stair_indices, 2:]
             reward[self._stair_indices] -= config.stair_hind_clearance * self._hind_clearance_cost(

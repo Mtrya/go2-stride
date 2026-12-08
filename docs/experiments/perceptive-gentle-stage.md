@@ -55,6 +55,24 @@ uv run --locked python tools/eval_gentle_stair_contact_switch.py \
   "$weight" "$out/12-masked/summary.json" "$out/12-masked-to-real"
 ```
 
+### 同一状态下的关节目标响应
+
+沿真实扫描轨迹，在首次足端碰撞之前，每个控制步用原有观测和一份只替换 160 个高程读数的观测各推理一次。替代读数为同一时刻基座下的高度查询，保留指令、本体观测和上一动作。两次输出均经策略的有界动作映射得到 12 个关节目标。仿真继续执行原动作，速度和足端轨迹与此前真实组逐字节一致。
+
+| 台阶 | 首触前状态数 | 关节目标 RMS 差中位数 | 最大逐帧 RMS 差 |
+| --- | ---: | ---: | ---: |
+| 12 mm | 129 | 38.0 mrad | 167.9 mrad |
+| 25 mm | 122 | 57.1 mrad | 226.4 mrad |
+
+25 mm 组的单步响应更大，两条闭环分支仍未清阶。对这个固定权重，动作对前视输入敏感的程度与清阶结果可以分开评估。 [逐步关节差及复跑资料](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-same-state-actions)
+
+```sh
+for height in 12 25; do
+  uv run --locked python tools/probe_gentle_stair_actions.py \
+    "$weight" "$out/$height-actions" --stair-rise-mm "$height"
+done
+```
+
 ## 训练中途归档
 
 在训练开始后，可在另一终端等待第一个计划保存点。输入同一运行的输出目录、更新次数和新的归档路径。脚本校验完整日志、更新计数和权重配置，给出可回载的权重与 SHA-256。

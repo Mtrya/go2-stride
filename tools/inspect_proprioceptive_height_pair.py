@@ -11,6 +11,7 @@ from eval_acceptance import SPLITS, cases
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT
 from go2_stride.genesis.continuation import build_model_settings, read_settings
+from go2_stride.genesis.train import HEIGHT_TRANSITIONS
 from go2_stride.mujoco.terrain import TERRAIN_SETS, route_half_width_m, terrain_course
 from go2_stride.perception import HEIGHT_PROBES_M
 from go2_stride.rl.policy import load_policy
@@ -105,6 +106,8 @@ def inspect_arm(root, arm):
         training["checkpoint_every"], iterations + 1, training["checkpoint_every"]
     )
     totals = {name: dict.fromkeys(HEIGHT_BANDS, 0) for name in HEIGHT_GROUPS}
+    transitions = dict.fromkeys(HEIGHT_TRANSITIONS, 0)
+    has_transitions = None
     reports = {}
     with (folder / "training.jsonl").open(encoding="utf-8") as log:
         for i, line in enumerate(log, 1):
@@ -127,8 +130,28 @@ def inspect_arm(root, arm):
                     totals[group][band] += count[band]
             if sum(count["total"] for count in counts.values()) > steps:
                 raise ValueError(f"{stem} logs more flat height samples than transitions at {i}")
+            new_counts = row.get("flat_height_command_transitions")
+            if i == 1:
+                has_transitions = new_counts is not None
+            if has_transitions != (new_counts is not None):
+                raise ValueError(f"{stem} mixes rows with and without height transitions at {i}")
+            if new_counts is not None:
+                if (
+                    new_counts.keys() != transitions.keys()
+                    or any(type(n) is not int or n < 0 for n in new_counts.values())
+                    or sum(new_counts.values()) > steps
+                ):
+                    raise ValueError(f"{stem} has invalid height transitions at {i}")
+                for name, count in new_counts.items():
+                    transitions[name] += count
             if i in saved_updates:
-                reports[i] = {name: counts.copy() for name, counts in totals.items()}
+                reports[i] = {
+                    "cumulative_height_steps": {
+                        name: counts.copy() for name, counts in totals.items()
+                    },
+                }
+                if has_transitions:
+                    reports[i]["cumulative_height_transitions"] = transitions.copy()
     if not reports or max(reports) != iterations:
         raise ValueError(f"{stem} is missing updates through {iterations}")
 
@@ -143,7 +166,7 @@ def inspect_arm(root, arm):
         dev = read_json(root / f"{stem}-dev-{i:04d}" / "summary.json")
         evaluations[i] = {
             "checkpoint_sha256": sha256,
-            "cumulative_height_steps": coverage,
+            **coverage,
             **summarize_dev(dev, sha256),
         }
     return cfg, {
@@ -175,6 +198,12 @@ def inspect_pair(root, initial):
     ):
         if control[key] != anchors[key]:
             raise ValueError(f"The two runs differ at {key}")
+    first_update = min(report["control"]["evaluations"])
+    coverage_key = "cumulative_height_transitions"
+    if (coverage_key in report["control"]["evaluations"][first_update]) != (
+        coverage_key in report["anchors"]["evaluations"][first_update]
+    ):
+        raise ValueError("The two runs differ in height transition logging")
     return report
 
 

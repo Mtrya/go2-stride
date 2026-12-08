@@ -14,7 +14,26 @@ from go2_stride.genesis.perception_noise import (
 )
 from go2_stride.genesis.terrain_commands import TerrainManeuvers, maneuver_step_counts
 from go2_stride.genesis.terrain_rewards import climb_posture_scales, climb_terrain_mask
+from go2_stride.genesis.train import _flat_height_transition_counts
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScales
+
+
+def test_height_switches_count_across_rollouts_but_not_episode_resets():
+    commands = torch.zeros(2, 5, 3)
+    commands[:, 3, 0] = 0.40
+    heights = torch.tensor([[0.27, 0.16, 0.27, 0.18, 0.16], [0.16, 0.27, 0.16, 0.18, 0.27]])
+    flat = torch.tensor([True, True, True, True, False])
+    done = torch.zeros(2, 5, dtype=torch.bool)
+    done[0, 2] = True
+    done[1, 1] = True
+    counts, carry = _flat_height_transition_counts(commands, heights, flat, done, None)
+    assert counts == {"stand_to_crouch": 1, "crouch_to_stand": 1, "walk_low_to_stand_height": 0}
+
+    next_commands = commands[:1].clone()
+    next_commands[0, 2, 2] = 0.50
+    next_heights = torch.tensor([[0.27, 0.16, 0.27, 0.27, 0.16]])
+    counts, _ = _flat_height_transition_counts(next_commands, next_heights, flat, done[:1], carry)
+    assert counts == {"stand_to_crouch": 0, "crouch_to_stand": 1, "walk_low_to_stand_height": 1}
 
 
 def _batch_task(*, terrain: bool):

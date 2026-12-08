@@ -71,6 +71,45 @@ def _flat_height_step_counts(
     }
 
 
+HEIGHT_TRANSITIONS = ("stand_to_crouch", "crouch_to_stand", "walk_low_to_stand_height")
+
+
+def _flat_height_transition_counts(
+    commands: torch.Tensor,
+    heights_m: torch.Tensor,
+    flat: torch.Tensor,
+    done: torch.Tensor,
+    previous: torch.Tensor | None,
+) -> tuple[dict[str, int], torch.Tensor]:
+    """Count consecutive eligible policy inputs, including across PPO updates."""
+    vx, vy, wz = commands.unbind(dim=-1)
+    straight = flat & (vy == 0) & (wz == 0)
+    stopped = straight & (vx == 0)
+    slow_walk = straight & (vx >= 0.35) & (vx <= 0.45)
+    standing = (heights_m - STANDING_HEIGHT_TARGET_M).abs() <= 0.005
+    modes = torch.stack(
+        (
+            stopped & standing,
+            stopped & ((heights_m - 0.16).abs() <= 0.005),
+            slow_walk & ((heights_m - 0.18).abs() <= 0.005),
+            slow_walk & standing,
+        )
+    )
+    outgoing = modes & ~done
+    if previous is None:
+        previous = torch.zeros_like(outgoing[:, :1])
+    predecessors = torch.cat((previous, outgoing[:, :-1]), dim=1)
+    changes = torch.stack(
+        (
+            predecessors[0] & modes[1],
+            predecessors[1] & modes[0],
+            predecessors[2] & modes[3],
+        )
+    )
+    counts = changes.sum(dim=(-2, -1)).tolist()
+    return dict(zip(HEIGHT_TRANSITIONS, counts, strict=True)), outgoing[:, -1:].clone()
+
+
 @dataclass(frozen=True)
 class TrainingConfig:
     num_envs: int = 1024
@@ -389,6 +428,7 @@ def main(argv: list[str] | None = None) -> int:
         (args.output / "config.json").write_text(json.dumps(config, indent=2) + "\n")
         start = monotonic()
         actor_state = policy.initial_actor_state((env.num_envs,))
+        previous_height_modes = None
         with (args.output / "training.jsonl").open("w", buffering=1) as log:
             for iteration in range(1, training.iterations + 1):
                 env.set_training_update(iteration - 1)
@@ -440,9 +480,18 @@ def main(argv: list[str] | None = None) -> int:
                     minimum = vx_magnitudes.masked_fill(vx_magnitudes == 0, torch.inf).amin().item()
                     metrics["min_sampled_abs_vx_m_s"] = minimum if isfinite(minimum) else None
                 if control.base_height_range_m is not None:
+                    heights = rollout.actor_obs[..., OBSERVATION_SIZE]
                     metrics["flat_height_command_steps"] = _flat_height_step_counts(
-                        sampled_commands, rollout.actor_obs[..., OBSERVATION_SIZE], flat
+                        sampled_commands, heights, flat
                     )
+                    height_transitions, previous_height_modes = _flat_height_transition_counts(
+                        sampled_commands,
+                        heights,
+                        flat,
+                        rollout.terminated | rollout.truncated,
+                        previous_height_modes,
+                    )
+                    metrics["flat_height_command_transitions"] = height_transitions
                 if env.terrain is not None:
                     metrics["terrain"] = env.terrain.metrics(sampled_commands)
                     if sampled_phases is not None:

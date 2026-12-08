@@ -89,6 +89,7 @@ def demo():
 
 def test_demo_lists_and_loads_a_checked_release_member_offline(demo, monkeypatch, tmp_path, capsys):
     _offline_latest(monkeypatch)
+    monkeypatch.setenv("GO2_STRIDE_CACHE_DIR", str(tmp_path / "cache-root"))
     default, presets = demo.load_presets(demo.MANIFEST)
     assert default == "perceptive-terrain-command"
     assert {"flat-walking", "forward-stop", "rough-pilot"} <= presets.keys()

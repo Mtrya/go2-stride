@@ -1,6 +1,7 @@
 """Exercise scaled and normalized checkpoints through both simulator entry points."""
 
 import json
+from hashlib import sha256
 
 import numpy as np
 import pytest
@@ -43,6 +44,9 @@ normalize_observations = true
     if actor_history == "ssm":
         args.extend(("--actor-history", "ssm", "--history-size", "96"))
     assert train(args) == 0
+    provenance = json.loads((output / "config.json").read_text())
+    assert "initial_checkpoint" not in provenance
+    assert "initial_checkpoint_sha256" not in provenance
     metrics = json.loads((output / "training.jsonl").read_text())
     assert metrics["min_sampled_abs_vx_m_s"] == 0.5
     assert sum(metrics["command_step_counts"].values()) == 32
@@ -193,6 +197,8 @@ forward_height_encoder_sizes = [8, 4]
     metrics = json.loads((output / "training.jsonl").read_text())
     assert np.isfinite(metrics["posture_reference_mse"])
     provenance = json.loads((output / "config.json").read_text())
+    assert provenance["initial_checkpoint"] == checkpoint.name
+    assert provenance["initial_checkpoint_sha256"] == sha256(checkpoint.read_bytes()).hexdigest()
     assert provenance["actor_reference"]["banks"]["posture"]["frames"] == len(observations)
 
 

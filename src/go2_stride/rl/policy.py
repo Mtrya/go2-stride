@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, replace
 from math import isfinite, log
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import BinaryIO
 
 import torch
 from torch import nn
@@ -610,7 +611,7 @@ def policy_from_checkpoint(
 
 
 def load_policy(
-    path: str | Path, device: str | torch.device = "cpu"
+    path: str | Path | BinaryIO, device: str | torch.device = "cpu"
 ) -> tuple[ActorCritic, ControlConfig]:
     payload = torch.load(path, map_location=device, weights_only=True)
     if "mujoco_policy_format" in payload:

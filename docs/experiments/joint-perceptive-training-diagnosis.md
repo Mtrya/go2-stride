@@ -94,10 +94,11 @@
 | 阶段二最好（stage2b） | 5 级阶梯 | 3/17 |
 | stop1 | stage2b | 3/17（补充用例 `ramp-platform` 通过） |
 | base1 | 公开基线 actor | **10/17** |
+| base2 | base1 | 9/17 |
 
 base1 训练末 reward 2.703、vx 跟踪 RMSE 0.183；训练中台阶 455 次、离散障碍 9 级均有通过，坡面/连续起伏/碎块全级通过。开发集通过 `stand`、`stop-after-lateral`、`stop-after-yaw`、`walk-and-trot`、`running-stop`、`six-directions`、`ramp`、`rough`、`push-left`、`high-friction`。剩余缺口：`speed-change` 只差 `turn-running/vy_rmse`，`height` 差 crouch/low-walk 高度跟踪，`low-friction` 只差 approach/oblique 速度跟踪，`push-forward` 差冲量/恢复与结束站立；`stairs` 已到达路线终点但在 13.7 s 摔倒，`obstacles` 停在第一个 130 mm 障碍前（训练上限 115 mm），`rubble` 压出车道且结束站立不稳，`extreme` 未进入满杆段。
 
-base2 从 base1 续训，离散障碍课程上限提到 130 mm、台阶课程下探到 70 mm，其余不变。
+base2 从 base1 续训，离散障碍课程上限提到 130 mm、台阶课程下探到 70 mm，其余不变。300 次后开发集 9/17：`speed-change` 转为通过，`rubble` 与 `low-friction` 只剩 oblique 速度跟踪，但 `rough`、`push-left` 退化（base1 通过），`obstacles`/`stairs` 仍未通过。净收益为负，base1 仍是最好权重。后续 base3 从 base2 把足端摩擦随机化扩到 0.50–1.50，检验能否补上 `low-friction`。
 
 ## 复跑
 
@@ -115,13 +116,19 @@ uv run --locked --extra genesis go2-genesis-train --device cuda \
   --init-actor-only --seed 1 --output runs/base1
 uv run --locked python tools/eval_acceptance.py runs/base1/policy-0300.pt runs/base1-dev \
   --split dev --no-video
+uv run --locked --extra genesis go2-genesis-train --device cuda \
+  --config configs/stage3-baseline-terrain-130mm-obstacles.toml \
+  --init-policy runs/base1/policy-0300.pt --seed 1 --output runs/base2
+uv run --locked --extra genesis go2-genesis-train --device cuda \
+  --config configs/stage3-baseline-terrain-friction.toml \
+  --init-policy runs/base2/policy-0300.pt --seed 1 --output runs/base3
 ```
 
-阶段一权重、日志与阶段二的 19 份开发集报告已发布：[阶段一](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-gentle)、[阶段二](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2-joint)、[5 级阶梯](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-ladder5)、[阶梯续训](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-ladder5b)、[联合特征第一段](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2b)、[第二段](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2c)、[高速锚定 30%](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-fast3-anchor30)、[停步采样修复](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stop1)、[公开基线续训（10/17）](https://github.com/Mtrya/go2-stride/releases/tag/go2-461-base1)。
+阶段一权重、日志与阶段二的 19 份开发集报告已发布：[阶段一](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-gentle)、[阶段二](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2-joint)、[5 级阶梯](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-ladder5)、[阶梯续训](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-ladder5b)、[联合特征第一段](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2b)、[第二段](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2c)、[高速锚定 30%](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-fast3-anchor30)、[停步采样修复](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stop1)、[公开基线续训（10/17）](https://github.com/Mtrya/go2-stride/releases/tag/go2-461-base1)、[130 mm 障碍课程（9/17）](https://github.com/Mtrya/go2-stride/releases/tag/go2-461-base2)。
 
 ## 待解决
 
-- `stairs` 已能爬完 120 mm 台阶并到达路线终点，但在末段 13.7 s 摔倒；`obstacles` 停在第一个 130 mm 障碍前，训练课程上限只有 115 mm（base2 已提高）；`rubble` 会压出车道且结束站立不稳。
+- `stairs` 已能爬完 120 mm 台阶并到达路线终点，但在末段 13.7 s 摔倒；`obstacles` 停在第一个 130 mm 障碍前，base2 已把训练上限提到 130 mm 但 300 次内仍未通过；`rubble` 会压出车道且结束站立不稳。
 - `height` 的 crouch（0.16 m）与 low-walk 高度跟踪不达标，rise 已通过；`speed-change` 只差 `turn-running/vy_rmse`，`low-friction` 只差 approach/oblique 速度跟踪，`push-forward` 差冲量/恢复与结束站立。
 - base1 的平地步态来自公开基线 actor，35 点前视 MLP 不是 #409 规划的 160 点 CNN；后续需要在不丢能力的前提下升级感知编码。
 - 单种子对照不可靠，下一轮对照与最终训练需要至少两个种子。

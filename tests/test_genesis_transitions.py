@@ -376,6 +376,32 @@ def test_ramp_edge_stop_drives_sampled_and_bootstrap_commands():
     assert edge.metrics() == {"visible_zero_command_steps": 3, "visible_zero_command_episodes": 2}
 
 
+def test_ramp_edge_episode_does_not_log_overridden_maneuver_phases():
+    task = _batch_task(terrain=True)
+    ramps = torch.tensor([True, True, False, False])
+    task.terrain.crossing[:2] = True
+    task.terrain.ramp_edge_visible = lambda *_: torch.tensor([True, False, False, False])
+    task._terrain_maneuvers = TerrainManeuvers(ramps, 1.0, 0.8, task.control.period_s, seed=1)
+    task._ramp_edge_stand = RampEdgeStand(ramps, 1.0, task.control.period_s, seed=2)
+    task._reset(torch.ones_like(ramps))
+    task._ramp_edge_stand.selected[1] = False
+    task.state.base_pos[:2, 0] = 1.5
+    task.episode_steps[:2] = 1
+
+    task._sample_commands(torch.zeros_like(ramps))
+    torch.testing.assert_close(task.commands[:2], torch.zeros(2, 3))
+    assert task.terrain_maneuver_phase.tolist() == [0, 1, 0, 0]
+    chosen = task._ramp_edge_stand.start_step[0]
+    ordinary = task._terrain_maneuvers.start_step[1]
+    task.episode_steps[0] = chosen + task._ramp_edge_stand.stop_steps
+    task.episode_steps[1] = ordinary + task._terrain_maneuvers.stop_steps
+
+    task._sample_commands(torch.zeros_like(ramps))
+    torch.testing.assert_close(task.commands[0], task.terrain.crossing_commands[0])
+    assert task.commands[1, 2] != 0
+    assert task.terrain_maneuver_phase.tolist() == [0, 2, 0, 0]
+
+
 def test_slip_cost_uses_consecutive_support_and_clears_on_reset():
     control = _batch_task(terrain=False)
     test = _batch_task(terrain=False)

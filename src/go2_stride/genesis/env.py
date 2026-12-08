@@ -651,9 +651,13 @@ class Go2VelocityTracking:
                 crossing_command = torch.where(waiting[:, None], 0, crossing_command)
                 crossing_steps = crossing_steps - self._terrain_entry.wait_steps
                 command_mask = command_mask | self._terrain_entry.eligible
+            edge_stand = self._ramp_edge_stand
             if self._terrain_maneuvers is not None:
                 base_x_m = self.state.base_pos[:, 0]
                 eligible_to_start = crossing_steps >= 0
+                if edge_stand is not None:
+                    # Selected ramp episodes use the edge schedule instead.
+                    eligible_to_start = eligible_to_start & ~edge_stand.selected
                 if self.crossing_pause_steps:
                     eligible_to_start = crossing_steps >= (
                         self.command_steps + self.crossing_pause_steps
@@ -672,7 +676,6 @@ class Go2VelocityTracking:
                 command_mask = command_mask | self.terrain.crossing
             if self._terrain_maneuvers is not None:
                 command_mask = command_mask | self._terrain_maneuvers.selected
-            edge_stand = self._ramp_edge_stand
             if edge_stand is not None:
                 ready = crossing_steps >= 0
                 if self.crossing_pause_steps:

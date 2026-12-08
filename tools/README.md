@@ -21,6 +21,12 @@ Pass their common parent directory and the released Demo checkpoint.
 uv run --locked python tools/inspect_proprioceptive_height_pair.py runs /path/to/go2-proprioceptive-run-rough.pt
 ```
 
+During training, add `--through-update 100` or `--through-update 200` to check
+both arms and their development reports through that milestone as soon as the
+files are available. This reads the log only up to the selected update, so the
+trainer can keep writing subsequent rows. Omit the flag to verify all 300
+updates and all six development reports.
+
 The report verifies the shared starting-checkpoint digest, training budgets,
 and evaluated checkpoint hashes. It also verifies that all development cases
 ran with the frozen scene parameters and commands. The output includes realized

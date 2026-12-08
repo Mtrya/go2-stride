@@ -83,7 +83,7 @@ def summarize_dev(report, sha256):
     }
 
 
-def inspect_arm(root, arm):
+def inspect_arm(root, arm, through_update=None):
     stem = f"410-{arm}"
     folder = root / stem
     recipe = read_settings(RECIPES / f"proprioceptive-height-{arm}.toml")
@@ -102,9 +102,15 @@ def inspect_arm(root, arm):
         raise ValueError(f"{stem} has an unexpected anchor fraction")
     steps = training["num_envs"] * training["rollout_steps"]
     iterations = training["iterations"]
-    saved_updates = range(
-        training["checkpoint_every"], iterations + 1, training["checkpoint_every"]
-    )
+    checkpoint_every = training["checkpoint_every"]
+    if through_update is not None and (
+        not 0 < through_update <= iterations or through_update % checkpoint_every
+    ):
+        raise ValueError(
+            f"Select a checkpoint every {checkpoint_every} updates through {iterations}"
+        )
+    required_update = iterations if through_update is None else through_update
+    saved_updates = range(checkpoint_every, required_update + 1, checkpoint_every)
     totals = {name: dict.fromkeys(HEIGHT_BANDS, 0) for name in HEIGHT_GROUPS}
     transitions = dict.fromkeys(HEIGHT_TRANSITIONS, 0)
     has_transitions = None
@@ -152,8 +158,10 @@ def inspect_arm(root, arm):
                 }
                 if has_transitions:
                     reports[i]["cumulative_height_transitions"] = transitions.copy()
-    if not reports or max(reports) != iterations:
-        raise ValueError(f"{stem} is missing updates through {iterations}")
+            if through_update is not None and i == through_update:
+                break
+    if required_update not in reports:
+        raise ValueError(f"{stem} is missing updates through {required_update}")
 
     model = build_model_settings(recipe, terrain_probe_count=len(HEIGHT_PROBES_M))
     evaluations = {}
@@ -170,18 +178,18 @@ def inspect_arm(root, arm):
             **summarize_dev(dev, sha256),
         }
     return cfg, {
-        "transitions": iterations * steps,
+        "transitions": required_update * steps,
         "device": cfg["device"],
         "evaluations": evaluations,
     }
 
 
-def inspect_pair(root, initial):
+def inspect_pair(root, initial, through_update=None):
     if digest(initial) != INITIAL_SHA256:
         raise ValueError("Unexpected released #410 starting checkpoint")
     configs, report = {}, {}
     for arm in ARM_NAMES:
-        configs[arm], report[arm] = inspect_arm(root, arm)
+        configs[arm], report[arm] = inspect_arm(root, arm, through_update)
     control, anchors = (configs[arm] for arm in ARM_NAMES)
     control["environment"].pop("flat_posture_anchor_fraction")
     anchors["environment"].pop("flat_posture_anchor_fraction")
@@ -213,11 +221,15 @@ def main():
         "root", type=Path, help="Directory containing both #410 runs and dev reports"
     )
     parser.add_argument("initial_checkpoint", type=Path, help="Released Demo starting weight")
+    parser.add_argument(
+        "--through-update",
+        type=int,
+        help="Check both runs through an existing saved milestone (100, 200, or 300)",
+    )
     args = parser.parse_args()
     try:
-        print(
-            json.dumps(inspect_pair(args.root, args.initial_checkpoint), indent=2, allow_nan=False)
-        )
+        report = inspect_pair(args.root, args.initial_checkpoint, args.through_update)
+        print(json.dumps(report, indent=2, allow_nan=False))
     except (OSError, KeyError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 

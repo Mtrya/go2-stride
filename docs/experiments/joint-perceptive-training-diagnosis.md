@@ -73,7 +73,31 @@
 | 第一段 | 124 / 588 / 5 | 0.400 | **3/17**（站立组 3/3） |
 | 第二段 | 102 / 571 / 60 | 0.337 | 2/17（`stand`、`stop-after-yaw`） |
 
-第一段是当前最好成绩：`stand`、`stop-after-lateral`、`stop-after-yaw` 全部通过；其余用例主要差在速度跟踪与地形停步细节（`push-left` 只差 `recover/vx_rmse`），坡面判倒、70 mm 台阶未清障。第二段把台阶 40 mm 的训练通过从 5 次提高到 60 次，但开发集没有稳定收益。
+第一段是阶段二的最好成绩：`stand`、`stop-after-lateral`、`stop-after-yaw` 全部通过；其余用例主要差在速度跟踪与地形停步细节（`push-left` 只差 `recover/vx_rmse`），坡面判倒、70 mm 台阶未清障。第二段把台阶 40 mm 的训练通过从 5 次提高到 60 次，但开发集没有稳定收益。该 3/17 后来被从公开基线 actor 续训的 base1（10/17）超过，见下一节。
+
+## 从公开基线恢复能力
+
+阶段二的续训权重丢了公开基线已经通过的平地步态：`walk-and-trot` 的 0.40 m/s 段实测 0.001 m/s（基线 0.475），倒走 −0.75 m/s 实测 0.000（基线 −0.875），trot 的对角支撑占比 0 而基线为 0.40/0.44；同一条 0.27 m 高度指令下，基线站立在 0.290 m，阶段二权重停在 0.220 m。本地 MuJoCo 回放显示先静止 0.2 s 再给 0.40 m/s 会冻结，而直接以 0.40 m/s 起步可以走，0.60/0.90 m/s 从静止也正常，是低速起步的模式塌缩。
+
+已排除的单一修复：
+
+- 移除 `stand_still` 的默认姿态项并加入停步 2.0 s × 50%（stop1）：地形停步的接触/抬脚/关节速度/滑移失分明显改善，但站立仍停在 0.22 m，平地低速与倒走仍冻结。
+- 2.0 m/s 锚定比例从 10% 提高到 30%（fast3）：开发集仍为 3/17，没有净收益。
+
+`182b926` 的非对称指令采样还会把负速度按正向上限缩放，倒走实际被标成 −2.0…−0.25 m/s；main 的 #452 已修复。阶段配方也漏了公开基线的 `diagonal_contact = 0.10`。
+
+**从公开基线 actor 续训**：新增 `--init-actor-only`，在 actor 输入一致、critic 的特权地形输入宽度不同时只复制 actor 与归一化器、重置 critic。[configs/stage3-baseline-terrain.toml](../../configs/stage3-baseline-terrain.toml) 沿用公开基线 `policy-0100.pt`（35 点前视 MLP）的 9 级地形、指令范围/锚定与对角接触，加入地形机动停步 2.0 s × 35%。
+
+| 运行 | 初始化 | 开发集 |
+| --- | --- | ---: |
+| 公开基线 | — | 7/17 |
+| 阶段二最好（stage2b） | 5 级阶梯 | 3/17 |
+| stop1 | stage2b | 3/17（补充用例 `ramp-platform` 通过） |
+| base1 | 公开基线 actor | **10/17** |
+
+base1 训练末 reward 2.703、vx 跟踪 RMSE 0.183；训练中台阶 455 次、离散障碍 9 级均有通过，坡面/连续起伏/碎块全级通过。开发集通过 `stand`、`stop-after-lateral`、`stop-after-yaw`、`walk-and-trot`、`running-stop`、`six-directions`、`ramp`、`rough`、`push-left`、`high-friction`。剩余缺口：`speed-change` 只差 `turn-running/vy_rmse`，`height` 差 crouch/low-walk 高度跟踪，`low-friction` 只差 approach/oblique 速度跟踪，`push-forward` 差冲量/恢复与结束站立；`stairs` 已到达路线终点但在 13.7 s 摔倒，`obstacles` 停在第一个 130 mm 障碍前（训练上限 115 mm），`rubble` 压出车道且结束站立不稳，`extreme` 未进入满杆段。
+
+base2 从 base1 续训，离散障碍课程上限提到 130 mm、台阶课程下探到 70 mm，其余不变。
 
 ## 复跑
 
@@ -85,14 +109,20 @@ uv run --locked --extra genesis go2-genesis-train --device cuda \
   --init-policy runs/stage1/policy-0300.pt --seed 1 --output runs/stage2
 uv run --locked python tools/eval_acceptance.py runs/stage2/policy-0400.pt runs/stage2-dev \
   --split dev --no-video
+uv run --locked --extra genesis go2-genesis-train --device cuda \
+  --config configs/stage3-baseline-terrain.toml \
+  --init-policy perception-terrain-command-control/policy-0100.pt \
+  --init-actor-only --seed 1 --output runs/base1
+uv run --locked python tools/eval_acceptance.py runs/base1/policy-0300.pt runs/base1-dev \
+  --split dev --no-video
 ```
 
-阶段一权重、日志与阶段二的 19 份开发集报告已发布：[阶段一](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-gentle)、[阶段二](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2-joint)、[5 级阶梯](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-ladder5)、[阶梯续训](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-ladder5b)、[联合特征第一段](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2b)、[第二段](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2c)。
+阶段一权重、日志与阶段二的 19 份开发集报告已发布：[阶段一](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-gentle)、[阶段二](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2-joint)、[5 级阶梯](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-ladder5)、[阶梯续训](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-ladder5b)、[联合特征第一段](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2b)、[第二段](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2c)、[高速锚定 30%](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-fast3-anchor30)、[停步采样修复](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stop1)、[公开基线续训（10/17）](https://github.com/Mtrya/go2-stride/releases/tag/go2-461-base1)。
 
 ## 待解决
 
-- 40 mm 以上连续台阶仍未通过：1,200 次阶梯课程只到 25 mm，联合续训后 40 mm 训练通过 60 次但开发集 70 mm 未清障。需要更长的阶梯课程或专门的台阶课程（例如更窄的档位间距、后足净空项）。
-- 全速段（1.5–2.0 m/s 奔跑）与横移仍未学会；开发集的 `walk-and-trot`、`six-directions`、`running-stop`、`height` 均因此失分。2.0 m/s 的锚定样本只占 10%，可能需要单独的高速阶段。
-- 地形停步（`terrain-stop` 的四足着地、抬脚、关节速度、滑移）在坡面与起伏上仍不达标，是 `ramp`、`rough`、`rubble` 失分的主因之一。
+- `stairs` 已能爬完 120 mm 台阶并到达路线终点，但在末段 13.7 s 摔倒；`obstacles` 停在第一个 130 mm 障碍前，训练课程上限只有 115 mm（base2 已提高）；`rubble` 会压出车道且结束站立不稳。
+- `height` 的 crouch（0.16 m）与 low-walk 高度跟踪不达标，rise 已通过；`speed-change` 只差 `turn-running/vy_rmse`，`low-friction` 只差 approach/oblique 速度跟踪，`push-forward` 差冲量/恢复与结束站立。
+- base1 的平地步态来自公开基线 actor，35 点前视 MLP 不是 #409 规划的 160 点 CNN；后续需要在不丢能力的前提下升级感知编码。
 - 单种子对照不可靠，下一轮对照与最终训练需要至少两个种子。
-- 正式验收（预留集、遮蔽对照、Demo 实装）仍以 #409 为准；本轮最好成绩是 3/17，没有可冻结的交付权重。
+- 正式验收（预留集、遮蔽对照、Demo 实装）仍以 #409 为准；当前最好成绩是 base1 的 10/17，仍不是可冻结的交付权重。

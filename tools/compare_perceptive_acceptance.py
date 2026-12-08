@@ -8,7 +8,7 @@ from itertools import islice
 from math import isfinite
 from pathlib import Path
 
-from compare_pre_contact import FEET, POSITION, compare
+from compare_pre_contact import FEET, POSITION, _rows, _same_time, compare
 
 FRONT_FEET = ("FL", "FR")
 
@@ -17,7 +17,31 @@ def load_report(directory):
     return json.loads((directory / "summary.json").read_text(encoding="utf-8"))
 
 
-def verify_full_suite(report, arm):
+def verify_rollout_traces(directory, rollout):
+    completed = rollout["completed_steps"]
+    if type(completed) is not int or not 0 <= completed <= rollout["total_steps"]:
+        raise ValueError(f"{directory}: invalid completed step count")
+    velocity = list(_rows(directory / "velocity.csv", ("sim_time_s",)))
+    body = list(_rows(directory / "body.csv", ("sim_time_s",)))
+    feet = list(_rows(directory / "feet.csv", ("sim_time_s", "foot")))
+    if len(velocity) != completed or len(body) != completed or len(feet) != completed * len(FEET):
+        raise ValueError(f"{directory}: trace sample counts differ from the rollout")
+    previous = 0.0
+    for index, (sample, motion) in enumerate(zip(velocity, body, strict=True)):
+        time = float(sample["sim_time_s"])
+        contacts = feet[index * len(FEET) : (index + 1) * len(FEET)]
+        if (
+            not isfinite(time)
+            or time <= previous
+            or not _same_time(float(motion["sim_time_s"]), time)
+            or {row["foot"] for row in contacts} != set(FEET)
+            or not all(_same_time(float(row["sim_time_s"]), time) for row in contacts)
+        ):
+            raise ValueError(f"{directory}: misaligned trace sample at control step {index + 1}")
+        previous = time
+
+
+def verify_full_suite(report, arm, directory):
     from eval_acceptance import SPLITS, cases
 
     from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT
@@ -56,6 +80,7 @@ def verify_full_suite(report, arm):
             raise ValueError(f"{arm}/{name}: does not use the fixed scene")
         if item["passed"] != (not item["reasons"]):
             raise ValueError(f"{arm}/{name}: inconsistent verdict")
+        verify_rollout_traces(directory / name, item["rollout"])
         if not case.extreme and not case.supplementary:
             total += 1
             passed += item["passed"]
@@ -182,7 +207,7 @@ def compare_reports(real, masked, proprio, output, require_full_suite=False):
         raise ValueError("Only the masked report may use --flat-forward-height")
     if require_full_suite:
         for arm, report in reports.items():
-            verify_full_suite(report, arm)
+            verify_full_suite(report, arm, directories[arm])
 
     results = {arm: report["results"] for arm, report in reports.items()}
     if any(cases.keys() != results["real"].keys() for cases in results.values()):

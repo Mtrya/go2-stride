@@ -120,6 +120,14 @@ archives available.
 uv run --locked python tools/archive_perceptive_checkpoint.py "$RUN_DIR" 1500 "$BACKUP_DIR/409-restart" --watch
 ```
 
+For a #446 comparison, pass the same selector and baseline config used by
+`inspect_perceptive_run.py`. Use a separate directory for each training run.
+
+```sh
+uv run --locked python tools/archive_perceptive_checkpoint.py "$BATCH_DIR" 300 "$BACKUP_DIR/446-batch" \
+  --watch --batch-minibatch-size "$N" --baseline-config "$BASELINE_DIR/config.json"
+```
+
 If the watcher stops while the training files are still available, rerun the
 same command with `--resume`. It checks existing archives against the
 checkpoint, configuration, and log prefix of the same run before continuing

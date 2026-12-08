@@ -1,13 +1,16 @@
 import csv
+import importlib
 import json
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import pytest
 import torch
 
 from go2_stride.interface import ControlConfig
+from go2_stride.mujoco.eval import EvalSummary, TrajectorySample
 from go2_stride.rl.policy import ActorCritic, save_policy
 
 
@@ -95,6 +98,83 @@ def test_ramp_platform_case_extends_the_landing_and_stays_supplementary(tmp_path
     assert extended["protocol"]["scene_overrides"] == {"ramp_platform_m": 4.0}
     assert extended["protocol"]["supplementary"] is True
     # Same route gate: only the landing platform moves.
-    assert extended["scenario"]["route_goal_x_m"] == report["results"]["ramp"]["scenario"][
-        "route_goal_x_m"
+    assert (
+        extended["scenario"]["route_goal_x_m"]
+        == report["results"]["ramp"]["scenario"]["route_goal_x_m"]
+    )
+
+
+def test_extreme_evaluates_flat_response_after_terrain_fall_before_full_stick(
+    tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
+    acceptance = importlib.import_module("eval_acceptance")
+    case = acceptance.cases("dev")["extreme"]
+    control = ControlConfig(forward_speed_limit_m_s=2.0)
+    stage = tmp_path / "scenes" / "stairs"
+    stage.mkdir(parents=True)
+    (stage / "terrain.json").write_text("{}")
+    calls = []
+
+    def evaluate(policy, control, schedule, scene_path=None, **kwargs):
+        calls.append(scene_path)
+        total_steps = sum(round(segment.duration_s / control.period_s) for segment in schedule)
+        steps = 123 if scene_path else total_steps
+        command = schedule[-1]
+        full_stick = command.vy_m_s > 0
+        rows = [
+            TrajectorySample(
+                sim_time_s=(i + 1) * control.period_s,
+                cmd_vx_m_s=0,
+                cmd_vy_m_s=0,
+                cmd_wz_rad_s=0,
+                meas_vx_m_s=1.0 if not scene_path and full_stick and i >= 130 else 0.0,
+                meas_vy_m_s=-0.05 if not scene_path and full_stick and i >= 130 else 0.0,
+                meas_wz_rad_s=1.2 if not scene_path and full_stick and i >= 130 else 0.0,
+                base_x_m=0,
+                base_y_m=0,
+                base_z_m=0.3,
+                proj_gravity_z=-1,
+            )
+            for i in range(steps)
+        ]
+        summary = EvalSummary(
+            scene_path=str(scene_path),
+            total_steps=total_steps,
+            completed_steps=steps,
+            survival_time_s=rows[-1].sim_time_s,
+            fell=bool(scene_path),
+            finite=True,
+            vx_rmse_m_s=0,
+            vy_rmse_m_s=0,
+            wz_rmse_rad_s=0,
+            distance_xy_m=0,
+            min_base_z_m=0.3,
+            final_base_pos_m=(0, 0, 0.3),
+        )
+        return summary, rows
+
+    monkeypatch.setattr(acceptance, "evaluate_policy_in_mujoco", evaluate)
+    monkeypatch.setattr(
+        acceptance, "score_stand", lambda *args: {"reasons": [], "worst_time_s": 1.0}
+    )
+    result = acceptance.evaluate_case(
+        case, object(), control, tmp_path / "extreme", "dev", video=False, flat_forward_height=False
+    )
+
+    assert calls == [stage / "scene.xml", None, None]
+    assert result["reasons"] == [
+        "full_stick_not_exercised",
+        "no_signed_flat_control_response",
     ]
+    assert result["phases"][-1] == {
+        "phase": "operator-intent",
+        "full_stick_ticks": 0,
+        "first_full_stick_s": None,
+        "torque_delta_vs_zero_rms_nm": None,
+        "compared_ticks": 0,
+        "zero_branch_completed_ticks": None,
+        "flat_paired_mean_velocity_delta": pytest.approx([1.0, -0.05, 1.2]),
+        "flat_compared_ticks": 30,
+        "fall_s": pytest.approx(2.46),
+    }

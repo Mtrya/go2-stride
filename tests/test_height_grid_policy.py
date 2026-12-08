@@ -12,6 +12,7 @@ from go2_stride.rl.policy import (
     save_policy,
     write_checkpoint,
 )
+from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer
 from go2_stride.rl.symmetry import Go2SagittalReflection
 
 GRID_X_M = tuple(i / 10 for i in range(-4, 12))
@@ -45,6 +46,65 @@ def test_dense_grid_is_reflected_by_reversing_only_its_columns():
     mirrored = reflection.actor(obs)
     torch.testing.assert_close(mirrored[-160:], scan.flip(-1).flatten())
     torch.testing.assert_close(reflection.actor(mirrored), obs)
+
+
+def test_gru_ppo_mirrors_whole_sequences_with_their_own_carry(monkeypatch):
+    torch.manual_seed(19)
+    model = grid_model("gru", 16)
+    config = model.policy_config
+    policy = ActorCritic(config)
+    reflection = Go2SagittalReflection(
+        model.control, policy.log_std, actor_probes=config.forward_height_probes_m
+    )
+    learner = PPO(policy, PPOConfig(epochs=1, minibatch_size=6), reflection=reflection)
+    rollout = RolloutBuffer(3, 2, config)
+    prior = torch.randn(2, config.actor_obs_size)
+    observations = torch.randn_like(rollout.actor_obs)
+    # The first command identifies the two lanes and survives sagittal reflection.
+    observations[0, :, 0] = torch.tensor([0.0, 1.0])
+    done = torch.tensor([[False, False], [True, False], [False, True]])
+    with torch.no_grad():
+        initial = policy.initial_actor_state((2,))
+        _, state = policy.actor_step(prior, initial)
+        _, mirrored_state = policy.actor_step(reflection.actor(prior), initial)
+        rollout.initial_actor_state = state
+        rollout.initial_mirrored_actor_state = mirrored_state
+        for step, observation in enumerate(observations):
+            critic = torch.cat((observation, torch.zeros(2, 3)), dim=-1)
+            sample = learner.sample(observation, critic, state)
+            rollout.add(
+                observation,
+                critic,
+                sample,
+                torch.tensor([0.5, 1.0]),
+                sample.value,
+                done[step] & torch.tensor([True, False]),
+                done[step] & torch.tensor([False, True]),
+            )
+            state = policy.reset_actor_state(sample.next_actor_state, done[step])
+
+    sequence_distribution = policy.sequence_distribution
+    seen_batch_sizes = []
+
+    def check_batch(batch, carry, reset):
+        seen_batch_sizes.append(batch.shape[1])
+        if batch.shape[1] == 4:
+            order = batch[0, :2, 0].long()
+            torch.testing.assert_close(batch[:, 2:], reflection.actor(observations[:, order]))
+            torch.testing.assert_close(carry[:2], rollout.initial_actor_state[order])
+            torch.testing.assert_close(carry[2:], mirrored_state[order])
+            torch.testing.assert_close(reset, torch.cat((done[:, order], done[:, order]), dim=1))
+        return sequence_distribution(batch, carry, reset)
+
+    monkeypatch.setattr(policy, "sequence_distribution", check_batch)
+    weight = next(policy.actor.height_encoder.parameters())
+    old_weight = weight.detach().clone()
+    metrics = learner.update(rollout)
+    assert seen_batch_sizes == [4, 2]  # PPO sees the paired sequences, adaptive KL the originals.
+    assert metrics["mirrored_samples_per_epoch"] == 6
+    assert not torch.equal(weight, old_weight)
+    rollout.clear()
+    assert rollout.initial_mirrored_actor_state is None
 
 
 def test_mlp_warm_start_rejects_a_convolutional_encoder():

@@ -120,6 +120,7 @@ class RolloutBuffer:
         self.steps = steps
         self.position = 0
         self.initial_actor_state: torch.Tensor | None = None
+        self.initial_mirrored_actor_state: torch.Tensor | None = None
         shape = (steps, num_envs)
         self.actor_obs = torch.empty(*shape, policy.actor_obs_size, device=device)
         self.critic_obs = torch.empty(*shape, policy.critic_obs_size, device=device)
@@ -162,6 +163,7 @@ class RolloutBuffer:
     def clear(self) -> None:
         self.position = 0
         self.initial_actor_state = None
+        self.initial_mirrored_actor_state = None
 
 
 class PPO:
@@ -178,12 +180,12 @@ class PPO:
         self.actor_replays = actor_replays
         self.reflection = reflection
         if reflection is not None and (
-            policy.config.actor_history != "none"
+            policy.config.actor_history not in ("none", "gru")
             or policy.config.actor_obs_size != reflection.actor_size
             or policy.config.critic_obs_size != reflection.critic_size
             or policy.config.action_size != ACTION_SIZE
         ):
-            raise ValueError("Sagittal augmentation requires a matching Go2 MLP layout")
+            raise ValueError("Sagittal augmentation requires a matching Go2 MLP or GRU layout")
         groups = [{"params": policy.parameters()}]
         if config.actor_learning_rate_multiplier != 1.0:
             groups = [
@@ -263,14 +265,23 @@ class PPO:
         )
 
         if self.reflection is not None:
-            actor_obs = torch.cat((actor_obs, self.reflection.actor(actor_obs)))
-            critic_obs = torch.cat((critic_obs, self.reflection.critic(critic_obs)))
-            raw_actions = torch.cat((raw_actions, self.reflection.joints(raw_actions)))
+            sample_dim = 1 if sequence_batch else 0
+            actor_obs = torch.cat((actor_obs, self.reflection.actor(actor_obs)), dim=sample_dim)
+            critic_obs = torch.cat((critic_obs, self.reflection.critic(critic_obs)), dim=sample_dim)
+            raw_actions = torch.cat(
+                (raw_actions, self.reflection.joints(raw_actions)), dim=sample_dim
+            )
             # The reflected behavior policy assigns the original likelihood and advantage
             # to the reflected sample (Mittal et al., ICRA 2024, Eq. 6).
-            old_log_probs = old_log_probs.repeat(2)
-            advantages = advantages.repeat(2)
-            returns = returns.repeat(2)
+            old_log_probs = torch.cat((old_log_probs, old_log_probs), dim=sample_dim)
+            advantages = torch.cat((advantages, advantages), dim=sample_dim)
+            returns = torch.cat((returns, returns), dim=sample_dim)
+            if state is not None:
+                mirrored_state = rollout.initial_mirrored_actor_state
+                if mirrored_state is None or mirrored_state.shape != state.shape:
+                    raise ValueError("A reflected rollout requires a matching mirrored GRU state")
+                state = torch.cat((state, mirrored_state))
+                done = torch.cat((done, done), dim=sample_dim)
 
         def distribution_for(indices: torch.Tensor | slice) -> Normal:
             if state is None:
@@ -361,7 +372,7 @@ class PPO:
             "actor_learning_rate": actor_learning_rate,
         }
         if self.reflection is not None:
-            metrics["mirrored_samples_per_epoch"] = batch_size
+            metrics["mirrored_samples_per_epoch"] = rollout.rewards.numel()
         if supervision is not None:
             supervised_samples = target_selection.sum().item()
             metrics["actor_supervision_samples"] = supervised_samples

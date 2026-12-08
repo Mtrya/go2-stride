@@ -29,6 +29,12 @@ def main(argv=None):
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--flat-forward-height", action="store_true")
+    parser.add_argument(
+        "--stair-rise-mm",
+        type=int,
+        choices=(12, 25, 45, 80),
+        help="Replay only the stairs with this rise on the rough development geometry",
+    )
     args = parser.parse_args(argv)
     policy, control = load_mujoco_policy(args.checkpoint)
     if args.flat_forward_height and not policy.config.forward_height_probes_m:
@@ -37,9 +43,17 @@ def main(argv=None):
         digest = file_digest(stream, "sha256").hexdigest()
     args.output.mkdir(parents=True)
     results = {}
-    for kind, seed in ROUTES.items():
+    routes = ROUTES if args.stair_rise_mm is None else {"stairs": ROUTES["stairs"]}
+    for kind, seed in routes.items():
         directory = args.output / kind
-        scene = generate_terrain(directory / "scene", kind, "exploration", seed=seed)
+        split = "exploration"
+        overrides = None
+        if args.stair_rise_mm is not None:
+            split = "rough-development"
+            overrides = {"stair_rise_m": args.stair_rise_mm / 1000}
+        scene = generate_terrain(
+            directory / "scene", kind, split, seed=seed, parameter_overrides=overrides
+        )
         scenario = json.loads(scene.with_name("terrain.json").read_text())
         feet, clearances, contacts = [], [], []
         rollout, trace = evaluate_policy_in_mujoco(

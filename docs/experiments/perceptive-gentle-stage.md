@@ -16,6 +16,25 @@ uv run --locked python tools/eval_perceptive_gentle_stage.py \
 
 [#409 联合配方的第 300 次权重](https://github.com/Mtrya/go2-stride/releases/tag/go2-409-joint-training-v1) 在两个 80 mm 场景均未触及首块，最远机身位置分别为 9.8 mm 和 8.6 mm。这是已发布的原联合配方参照。第一阶段的新权重尚待发布。
 
+## 第一阶段权重的开发台阶分级
+
+用 [Weiyi 的种子 1 权重](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-gentle) 在固定的 `rough-development` 台阶几何上比较 12、25、45 和 80 mm，每次只改变每级台阶的高度。沿用上述台阶种子与八秒指令。12 和 25 mm 另跑同权重遮蔽支。全部六条 MuJoCo 4.1.0 WASM CPU 回放均执行 400 步，无摔倒或出界。
+
+| 台阶高度 | 真实扫描最远机身 X | 遮蔽最远机身 X | 界内四足清阶 |
+| --- | ---: | ---: | --- |
+| 12 mm | 2.395 m | 1.285 m | 真实扫描 6.66 s |
+| 25 mm | 0.980 m | 0.990 m | 两支均未清阶 |
+| 45 mm | 0.551 m | — | 真实扫描未清阶 |
+| 80 mm | 0.525 m | — | 真实扫描未清阶 |
+
+在两支较早的首次碰撞之前，12 mm 组前足球心相对机身的最大 X／Z 差为 61／50 mm，25 mm 组为 87／76 mm。这些差异包含步态时机和位置的共同变化。12 mm 的固定场景测到了清阶收益，25 mm 的两支均未清阶。
+
+```sh
+uv run --locked python tools/eval_perceptive_gentle_stage.py "$weight" "$out/12-real" --stair-rise-mm 12
+uv run --locked python tools/eval_perceptive_gentle_stage.py "$weight" "$out/12-masked" \
+  --stair-rise-mm 12 --flat-forward-height
+```
+
 ## 训练中途归档
 
 在训练开始后，可在另一终端等待第一个计划保存点。输入同一运行的输出目录、更新次数和新的归档路径。脚本校验完整日志、更新计数和权重配置，给出可回载的权重与 SHA-256。

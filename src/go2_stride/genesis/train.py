@@ -3,6 +3,7 @@
 import argparse
 import json
 from dataclasses import asdict, dataclass, replace
+from hashlib import file_digest
 from importlib.metadata import version
 from math import isfinite
 from pathlib import Path
@@ -183,6 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     ):
         parser.error("Sagittal augmentation requires an MLP or GRU without online supervision")
     initial_policy = None
+    initial_checkpoint_sha256 = None
     if args.init_window_from_mlp and (
         args.init_policy is None or policy_config.actor_history != "window"
     ):
@@ -202,7 +204,10 @@ def main(argv: list[str] | None = None) -> int:
             "--init-forward-grid requires --init-policy and an MLP actor with a probe encoder"
         )
     if args.init_policy is not None:
-        initial_policy, initial_control = load_policy(args.init_policy)
+        with args.init_policy.open("rb") as checkpoint:
+            initial_checkpoint_sha256 = file_digest(checkpoint, "sha256").hexdigest()
+            checkpoint.seek(0)
+            initial_policy, initial_control = load_policy(checkpoint)
         if policy_config.actor_history == "window":
             window_widths = (
                 initial_policy.config.hidden_sizes
@@ -346,6 +351,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         if args.init_policy is not None:
             config["initial_checkpoint"] = args.init_policy.name
+            config["initial_checkpoint_sha256"] = initial_checkpoint_sha256
             if args.init_window_from_mlp:
                 config["init_window_from_mlp"] = True
             if args.init_forward_height:

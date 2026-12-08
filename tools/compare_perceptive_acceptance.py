@@ -161,6 +161,12 @@ def compare_reports(real, masked, proprio, output):
             }
             for arm, result in entries.items()
         }
+        for arm, result in entries.items():
+            rollout = result["rollout"]
+            if rollout is not None:
+                verdicts[arm]["fell"] = rollout["fell"]
+                if "first_fall" in rollout:
+                    verdicts[arm]["first_fall"] = rollout["first_fall"]
         pre_contact = {}
         if case in ("stairs", "obstacles"):
             for arm, result in entries.items():

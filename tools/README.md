@@ -31,6 +31,9 @@ For stairs and obstacles the comparison also reports the first lane exit and
 whether the first all-foot clearance occurred earlier. The acceptance verdict
 comes from the original evaluator.
 
+Each executed case also retains its fall flag. When the original rollout
+includes a first-fall record, the comparison carries it through unchanged.
+
 ## Verify a perceptive training checkpoint
 
 For the frozen [#409 development run](https://github.com/Mtrya/go2-stride/issues/409), review

@@ -46,6 +46,15 @@ uniform-130 的 0.75 m/s 在约 1.62 s 摔倒，未记录到顶面接触。0.50 
 
 [六条新增回放、24 份 CSV、对比表和核验代码](https://github.com/Mtrya/go2-stride/releases/tag/go2-obstacle-top-motion-reference)
 
+## 接触点切向速度
+
+在同一命令加上 `--contact-point-velocity`，可在 `top-contacts.csv` 多记录一列接触点
+瞬时切向速度。用独立的 MuJoCo 数据副本，从球心线速度与角速度算出接触点速度，
+再投影到接触面的两个切向。摘要只对相邻两步保持同足同顶面接触的间隔汇总，
+取各间隔末端的值计算 RMS。原球心指标仍可对应 Genesis 的奖励。两条已发布的
+0.50 m/s 参照上，接触点 RMS 比同帧球心水平速度 RMS 高约 6%。滑速较低的
+uniform-130 仍未界内全清。 [核验轨迹与复算](https://github.com/Mtrya/go2-stride/releases/tag/go2-433-contact-point-slip)
+
 ## 同预算续训对照
 
 从同一个 700 次起点、种子 1 续训。每组使用 1024 个环境、24 步展开、200 次更新，合计 4,915,200 条原始转移。两组配置唯一差异是处理组的 `obstacle_top_slip = 0.10`。用同一原生 MuJoCo 环境比较两份最终权重，先看 mixed-115 和 mixed-125 的两档速度，再看 uniform-130 和固定 #372 开发集。预留地形留到最终验收。两组 CUDA 结果仍待交付。

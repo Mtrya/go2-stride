@@ -56,6 +56,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--speed", type=float, required=True, choices=(0.50, 0.75))
     parser.add_argument("--flat-forward-height", action="store_true")
     parser.add_argument("--video", action="store_true")
+    parser.add_argument(
+        "--contact-point-velocity",
+        action="store_true",
+        help="Record instantaneous tangential foot speed at each top contact",
+    )
     args = parser.parse_args(argv)
     terrain = json.loads((args.terrain_dir / "terrain.json").read_text())
     if terrain["terrain"] != "obstacles" or terrain["split"] != "rough-development":
@@ -76,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
         obstacle_contacts=first_contact,
         obstacle_clearance=clearance,
         top_contact_samples=tops,
+        measure_top_contact_velocity=args.contact_point_velocity,
         flat_forward_height=args.flat_forward_height,
         video_out=args.output / "follow.mp4" if args.video else None,
     )
@@ -83,7 +89,10 @@ def main(argv: list[str] | None = None) -> int:
     save_foot_trajectory_csv(args.output / "feet.csv", feet)
     save_motion_trajectory_csv(args.output / "body.csv", body)
     with (args.output / "top-contacts.csv").open("w", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(TopContact.__dataclass_fields__))
+        fields = list(TopContact.__dataclass_fields__)
+        if not args.contact_point_velocity:
+            fields.remove("contact_tangential_speed_m_s")
+        writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(asdict(sample) for sample in tops)
     report = {
@@ -101,7 +110,9 @@ def main(argv: list[str] | None = None) -> int:
         "lateral": lateral_diagnostics(
             trace, terrain, clearance[0].first_all_feet_clear_s if clearance else None
         ),
-        "foot_placement": summarize_top_contacts(tops, control.period_s),
+        "foot_placement": summarize_top_contacts(
+            tops, control.period_s, include_contact_velocity=args.contact_point_velocity
+        ),
     }
     (args.output / "summary.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return 0 if evaluation.finite else 1

@@ -16,7 +16,7 @@ import numpy as np
 from go2_stride.interface import COMMAND_MIN, ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z, step_count
 from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
-from go2_stride.mujoco.obstacle_contacts import TopContact, sample_top_contacts
+from go2_stride.mujoco.obstacle_contacts import TopContact, TopContactVelocity, sample_top_contacts
 from go2_stride.mujoco.policy import ActionBlendPolicy, load_mujoco_policy
 from go2_stride.mujoco.sim import Go2MuJoCoSim, ObstacleContact, StepTelemetry
 from go2_stride.mujoco.video import FollowVideo
@@ -168,12 +168,15 @@ def evaluate_policy_in_mujoco(
     lateral_push: LateralPush | None = None,
     motion_samples: list[MotionSample] | None = None,
     top_contact_samples: list[TopContact] | None = None,
+    measure_top_contact_velocity: bool = False,
     friction_scale: float = 1.0,
     flat_forward_height: bool = False,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Run deterministic policy rollout in headless MuJoCo over ``schedule``."""
     if not schedule:
         raise ValueError("The evaluation schedule is empty")
+    if measure_top_contact_velocity and top_contact_samples is None:
+        raise ValueError("Top contact velocity requires a top contact sample list")
     if any(segment.vx_m_s > control.forward_speed_limit_m_s for segment in schedule):
         raise ValueError(
             f"Schedule exceeds the checkpoint's forward speed limit of "
@@ -216,6 +219,9 @@ def evaluate_policy_in_mujoco(
             measure_height=bounds is not None,
             motion_samples=motion_samples,
             top_contact_samples=top_contact_samples,
+            contact_velocity=TopContactVelocity(sim.model)
+            if measure_top_contact_velocity
+            else None,
             push_axis=lateral_push.world_axis if lateral_push is not None else "y",
         )
     if obstacle_contacts is not None and sim.first_obstacle_contact is not None:
@@ -235,7 +241,8 @@ def _rollout(
     *,
     measure_height: bool,
     motion_samples: list[MotionSample] | None,
-    top_contact_samples: list[TopContact] | None,
+    top_contact_samples: list[TopContact] | None = None,
+    contact_velocity: TopContactVelocity | None = None,
     push_axis: str,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     sim = controller.sim
@@ -333,8 +340,16 @@ def _rollout(
         if motion_samples is not None:
             motion_samples.append(_motion_sample(sim, foot_geoms, telemetry))
         if top_contact_samples is not None:
+            if contact_velocity is not None:
+                contact_velocity.update(sim.data)
             top_contact_samples.extend(
-                sample_top_contacts(sim.data, feet_by_id, obstacle_boxes, tick + 1)
+                sample_top_contacts(
+                    sim.data,
+                    feet_by_id,
+                    obstacle_boxes,
+                    tick + 1,
+                    contact_velocity=contact_velocity,
+                )
             )
         if far_edge_x_m is not None and first_all_feet_clear_s is None:
             data = sim.data

@@ -1,6 +1,6 @@
-# 极简奖励的分阶段训练：阶段 A 干净步态
+# 极简奖励的分阶段训练：阶段 A 干净步态与阶段 B 全速度
 
-[#463](https://github.com/Mtrya/go2-stride/issues/463) 要求停止在旧 35 点 `7×5` 权重上做 300 次补丁式微调，改用极简无冲突奖励在最新 `main` 底座上从零长程训练。[#446](https://github.com/Mtrya/go2-stride/issues/446) 的诊断是：15+ 个高权重微操项会把从零训练压进“原地冻结”吸引子，而温和课程上的从零训练能稳定学会行走与低档台阶。本记录覆盖阶段 A（干净步态与低中档越障），阶段 B（全速度与高难地形）随后补入。
+[#463](https://github.com/Mtrya/go2-stride/issues/463) 要求停止在旧 35 点 `7×5` 权重上做 300 次补丁式微调，改用极简无冲突奖励在最新 `main` 底座上从零长程训练。[#446](https://github.com/Mtrya/go2-stride/issues/446) 的诊断是：15+ 个高权重微操项会把从零训练压进“原地冻结”吸引子，而温和课程上的从零训练能稳定学会行走与低档台阶。本记录覆盖阶段 A（干净步态与低中档越障）与阶段 B（全速度与高难地形）；阶段 C 的高度与地形停步精调正在进行。
 
 ## 配方
 
@@ -64,16 +64,76 @@ MUJOCO_GL=egl uv run --locked python tools/eval_acceptance.py \
 | `rough` / `rubble` | 碎块跑完路线；停步时四足着地比例与抬脚次数失败 |
 | `push-left` / `push-forward` | 扰动后的 vx 恢复失败 |
 
+## 阶段 B：全速度与高难地形
+
+配置 [configs/stage-b-minimal-full.toml](../../configs/stage-b-minimal-full.toml)：速度 `[-1.0, 2.8] / [-0.5, 0.5] / [-1.5, 1.5] m/s`；地形台阶 20/45/70/95/120 mm、障碍 20/50/80/105/130 mm、起伏 20/45/70/95/120 mm，25% 下行；高程噪声 0.01/0.08/0.12 m 在 100 次更新内爬坡；`maneuver_fraction = 0.12`、`maneuver_stop_s = 2.0`；其余奖励与阶段 A 相同。
+
+训练分两段：第一段 1024 环境 × 1,000 次，用时 2,622 s；原 T4 会话在第 1,087 次被回收，`/content` 清空。第二段在新的 L4 会话从 `policy-1000.pt` 续训 800 次，用时 1,619 s。合计等效 1,800 次，中间有一次优化器状态重置。第二段末 100 次均值：reward 2.449，vx/vy/yaw RMSE 0.284 / 0.096 / 0.195，每迭代摔倒 1.03 次。
+
+最终 `policy-0800` 在开发集退化到 1/17（走完后零指令停不住），因此候选选 **`policy-0600`（等效约 1,600 次）**。检查点扫描：0300/0400/0700 为 7/17，0500/0600 为 8/17。
+
+平地复放（2 s 零指令后 2 s 指令，取末 1 s）：
+
+| 指令 | 0.40 | 0.60 | 1.20 | 1.60 | 2.00 | 2.40 | 2.80 | −0.75 | −1.00 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 实测 | 0.401 | 0.615 | 1.234 | 1.620 | 1.934 | 2.128 | 2.236 | −0.887 | −0.986 |
+
+阶段 A 的低速超调（0.4 → 0.60）收敛到 +0.001；倒走从 0 变成 −0.89/−0.99。2.0 m/s 以上受速度上限约 2.24 m/s 限制。接触统计：0.4/0.9/1.2/2.0 m/s 对角支撑 19.5/21.0%、27.0/27.0%、30.5/29.0%、32.0/31.5%，四足腾空 0/0/0/5.0%，摆动足平均离地 25.6/26.1/28.1/32.1 mm。三视角录像交独立视觉判读：三个速度都是左右对称的对角小跑；2.0 m/s 每步有约 20–40 ms 的真实腾空相，落地稳定、直线、不摔；足印在髋/肩正下方，无外展或交叉，躯干滚动有界。
+
+开发集 **8/17**：`stand`、`stop-after-lateral`、`stop-after-yaw`、`walk-and-trot`、`running-stop`、`speed-change`、`six-directions`、`push-left`（站立 3/3、速度与方向 4/4）。补充诊断 `sprint-stop` 通过，`stairs-down` 只差 `descent/vx_rmse`、能下台阶不摔。
+
+地形课程与失败点：
+
+- 坡面、连续起伏、碎块、低摩擦、高摩擦都**跑完路线**，只差地形停步指标：零指令后四足着地比例 0.18–0.54、仍有 4–10 次抬脚。坡面/起伏的停步水平速度已降到 0.05–0.14 m/s。
+- 台阶：不摔，但停在第一级 120 mm 立面（最终 x=0.62），路线未完成。训练侧台阶 120 mm 最高档通过 868 次。
+- 障碍：不摔，路线未完成（最终 x=2.09）；训练侧障碍 130 mm 最高档通过 351 次。
+- `height` 仍报 `base_height_command_unavailable`（用例要求 0.16 m，控制范围从 0.17 m 起），且目标 0.18–0.31 m 时实测都在 0.320–0.324 m——高度指令没有被跟踪。
+- `push-forward` 败在冲量跟踪与结束站立，`extreme` 在 2.6 s 摔倒。
+
+共同缺口是**地形停步**：只要零指令后能四足静止，坡面/起伏/碎块/低摩擦/高摩擦五项就能转成通过。阶段 B 的 `maneuver_fraction = 0.12` 产生的停步样本还不足以压过“继续踏步保持平衡”的局部策略。
+
+## 阶段 C：高度与地形停步精调
+
+按 [#463](https://github.com/Mtrya/go2-stride/issues/463) 的决策口径，从 `policy-0600` 做了一次定向精调（[configs/stage-c-height-stop.toml](../../configs/stage-c-height-stop.toml)）：`base_height_range_m = [0.16, 0.32]`、`base_height = 7.0`、`stand_still = 1.0`、`maneuver_fraction = 0.15`，其余不变，500 次。续训兼容由 PR [#475](https://github.com/Mtrya/go2-stride/pull/475) 放宽：请求的高度范围可以包含检查点范围。
+
+检查点扫描：0100 7/17、**0200 9/17**、0300 9/17、0400 8/17、0500 7/17。候选 `policy-0200`（SHA-256 `35d58f54…b44bfdb`）通过 `stand`、`stop-after-lateral`、`stop-after-yaw`、`walk-and-trot`、`running-stop`、`speed-change`、`six-directions`、`push-left`、`low-friction`；补充诊断 `stairs-down` 与 `sprint-stop` 都通过。
+
+高度开始部分跟踪：目标 0.18/0.24/0.27/0.31 m 实测 0.288/0.298/0.303/0.310 m，`rise` 段通过，蹲下与低姿行走仍差约 0.10 m。坡面、起伏、碎块、高摩擦、障碍都跑完路线，仍只差地形停步；台阶仍停在 120 mm 第一级。
+
+代价是低速步态：三视角录像里 1.2/2.0 m/s 干净对称、2.0 m/s 有 20–40 ms 腾空，但 0.4 m/s 退化成四拍爬行——四足同时着地 0.675、对角支撑仅 14%，脚尖刮地、后足外展。更严格的 `stand_still` 与停步暴露把低速拉向“保持支撑”的局部解。因此这个候选没有冻结为最终策略。
+
+## 阶段 D：只改高度的隔离验证
+
+为了把高度改动与停步改动分开，从同一个 `policy-0600` 起一个只改高度的 300 次精调（[configs/stage-d-height-only.toml](../../configs/stage-d-height-only.toml)）：`base_height_range_m = [0.16, 0.32]`、`base_height = 7.0`，`stand_still` 与 `maneuver_fraction` 保持阶段 B 的 0.8 / 0.12，其余不变。
+
+检查点 0100/0200/0300 都是 **7/17**；候选 `policy-0200`（SHA-256 `b7e0c9d8…fffb2835`）通过 `stand`、`stop-after-lateral`、`stop-after-yaw`、`walk-and-trot`、`running-stop`、`six-directions`、`push-left`，`speed-change` 只差 `turn-running/vy_rmse`；补充诊断 `stairs-down` 与 `sprint-stop` 都通过。
+
+高度部分跟踪：0.18/0.24/0.27/0.31 m 指令实测 0.293/0.297/0.300/0.304 m；`crouch`/`low-walk` 的高度 RMSE 约 0.13 m，`rise-while-walking` 0.044 m。坡面、起伏、碎块、低/高摩擦都跑完路线，仍只差地形停步；台阶停在 120 mm 第一级。
+
+关键负结果是低速步态：三视角录像里 0.4 m/s 仍是快速拖步的四拍爬行，离地低、脚尖刮地，缺少周期性摆动屈腿与对角配合。接触统计从阶段 C 的 67.5% 四足着地降到 44%，但仍不是可用的小跑。`stand_still`/`maneuver_fraction` 已保持阶段 B，退化仍出现，说明问题来自高度项/高度范围本身。对比之下，阶段 B 的 `policy-0600` 在 0.4 m/s 是干净的对称对角小跑，只是高度不跟踪。
+
+结论：用 `base_height` 权重（6–8）加放宽高度范围的直接方式，会把低速步态拉向四拍爬行；继续加大权重预计只会更差。高度控制需要解耦的做法（只在蹲起/高度指令样本上更新，或单独的高度条件模块），不应继续在主策略上加权。
+
+## 演示入口
+
+零参数 `uv run go2-demo` 现在默认解析到最新的、带 `go2-demo.json` 标记的 GitHub Release。阶段 B 的干净步态候选 `policy-0600` 已加标记并实测：解析到 `go2-463-stage-b`、校验 SHA-256、在六类地形上跑通冒烟。阶段 C/D 的候选没有加标记，因为低速步态不达标。
+
 ## 结论与下一步
 
-1. 阶段 A 已越过“原地冻结”：平地对角小跑成立，0.4–1.2 m/s 都能走，坡面/台阶最高档都有成功 crossing。地形停步、扰动恢复与倒走仍未学会，其中地形停步是阶段 A 的设计内缺口（`maneuver_fraction = 0`）。
-2. 低速段存在系统性约 +0.2 m/s 的超调，0.40 m/s 指令走成 0.60 m/s。这直接压掉 `walk-and-trot` 与所有地形接近段，需要在阶段 B 观察是否随更长的低中速训练收敛。
-3. 高度指令完全没有被跟踪：目标 0.18–0.31 m 时实测都在 0.336–0.344 m。按 #463 的 `base_height = 3.0`，这一项的梯度相对跟踪奖励很小；开发集 `height` 用例还要求 0.16 m，低于 #463 规定的 0.17 m 下界，入口直接判不可用。这一点需要团队决定：是提高高度项权重、单列高度课程，还是更新 #372 的高度用例口径。
-4. 阶段 B 按 #463 从 `policy-1000.pt` 续训：速度 `[-1.0, 2.8] / [-0.5, 0.5] / [-1.5, 1.5]`，地形拉到 `rough-development` 上限（台阶 120、障碍 130、起伏 120 mm），高程噪声 0.01/0.08/0.12 m 在 100 次更新内爬坡，`maneuver_fraction = 0.12`、`maneuver_stop_s = 2.0`，1800 次。配置见 [configs/stage-b-minimal-full.toml](../../configs/stage-b-minimal-full.toml)。
+1. 阶段 A 越过“原地冻结”，阶段 B 把平地能力补齐：0.4–1.2 m/s 跟踪误差在 0.03 m/s 内，倒走 −0.89/−0.99，2.0 m/s 出现真实腾空相；坡面、起伏、碎块与两种摩擦地形都能跑完路线，`sprint-stop` 通过。
+2. 开发集从阶段 A 的 1/17 提升到阶段 B 的 8/17。剩余缺口按影响排序：地形停步（5 项地形只差这一条）、120 mm 台阶路线、130 mm 障碍路线、`height` 指令、`push-forward` 扰动恢复、`extreme` 极限指令。
+3. 最终检查点会退化：`policy-0800` 从 8/17 掉到 1/17，表现为走完后零指令停不住。后续训练固定“逐检查点评开发集、择优发布”，不默认取最后一点。
+4. 阶段 C 把开发集推到 9/17、`stairs-down`/`sprint-stop` 通过、高度部分跟踪，但 0.4 m/s 退化成四拍爬行。阶段 D 只保留高度改动，0.4 m/s 仍退化，说明高度项本身与低速步态冲突。
+5. 当前干净步态基线仍是阶段 B 的 `policy-0600`（8/17），已作为零参数演示的最新权重；高度控制需要独立的解耦方案，不再在主策略上加大 `base_height`。
 
 ## 产物
 
-- 权重与训练日志：[go2-463-stage-a](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-a)，`policy-1000.pt` SHA-256 `bb4a33a21981a8cdf181ca63f1c7f27d6bac42cc59d3f029fd80f08b8f5fef79`
+- 阶段 A 权重与训练日志：[go2-463-stage-a](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-a)，`policy-1000.pt` SHA-256 `bb4a33a21981a8cdf181ca63f1c7f27d6bac42cc59d3f029fd80f08b8f5fef79`
 - 开发集完整报告：同一 Release 的 `stage-a-dev.tar.gz`
 - 原始数字：`stage-a-metrics.txt`
-- 侧视录像：`stand.mp4`、`walk-0.4.mp4`、`walk-0.9.mp4`、`trot-1.2.mp4`
+- 阶段 A 侧视录像：`stand.mp4`、`walk-0.4.mp4`、`walk-0.9.mp4`、`trot-1.2.mp4`
+- 阶段 B 权重与训练日志：[go2-463-stage-b](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-b)，候选 `policy-0600.pt` SHA-256 `244d38050d93b8d24729c8efd689890ca52265b495bad8a0f6407e10b97ffd3a`
+- 阶段 B 开发集报告与补充诊断：同一 Release 的 `stage-b-dev.tar.gz`、`stage-b-extra.tar.gz`
+- 阶段 B 三视角录像：`front/side/rear-{0.4,1.2,2}.mp4`（0.4/1.2/2.0 m/s）
+- 阶段 C 权重与报告：[go2-463-stage-c](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-c)，候选 `policy-0200.pt` SHA-256 `35d58f542af0500e02b57f2bf067790023c7d39fe7a936875c90f7323b44bfdb`
+- 阶段 D 权重与报告：[go2-463-stage-d](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-d)，候选 `policy-0200.pt` SHA-256 `b7e0c9d8d38db6a84e2b604e438deee15b535e81c73c6c772ec2ce7cfffb2835`

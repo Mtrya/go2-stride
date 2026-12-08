@@ -76,6 +76,16 @@ before launching the slower development evaluations.
 uv run --locked python tools/archive_perceptive_checkpoint.py "$RUN_DIR" 100 "$BACKUP_DIR/409-update-0100.tar.gz"
 ```
 
+For unattended backups, start the watcher alongside the training job and give
+it a new subdirectory on persistent storage for this run. It archives every
+saved milestone through the requested update and prints each policy digest.
+The per-milestone timeout defaults to 30 minutes. A timeout leaves all earlier
+archives available.
+
+```sh
+uv run --locked python tools/archive_perceptive_checkpoint.py "$RUN_DIR" 1500 "$BACKUP_DIR/409-restart" --watch
+```
+
 The archive contains the checkpoint, resolved configuration, training log
 through the requested update, and the verification report with the checkpoint
 digest. If the checkpoint is still being written, retry the same command after

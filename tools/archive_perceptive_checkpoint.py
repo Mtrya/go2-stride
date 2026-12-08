@@ -7,6 +7,7 @@ import tarfile
 from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 
 from inspect_perceptive_run import RECIPE, inspect_run
 
@@ -44,13 +45,51 @@ def archive_checkpoint(run: Path, update: int, output: Path) -> dict:
     return result
 
 
+def watch_checkpoints(run: Path, directory: Path, until: int, timeout_s: int) -> None:
+    """Archive each saved milestone as it becomes available."""
+    training = read_settings(RECIPE)["training"]
+    every = training["checkpoint_every"]
+    if not 0 < until <= training["iterations"] or until % every:
+        raise ValueError("Choose a saved update from the frozen #409 recipe")
+    if timeout_s < 1:
+        raise ValueError("The timeout must be positive")
+    directory.mkdir(parents=True, exist_ok=False)
+    for update in range(every, until + 1, every):
+        checkpoint = run / f"policy-{update:04d}.pt"
+        output = directory / f"409-update-{update:04d}.tar.gz"
+        deadline = monotonic() + timeout_s
+        last_error = None
+        print(f"Waiting for {checkpoint.name}", flush=True)
+        while True:
+            try:
+                result = archive_checkpoint(run, update, output)
+            except (FileNotFoundError, ValueError, RuntimeError, EOFError) as error:
+                if monotonic() >= deadline:
+                    raise TimeoutError(f"Could not archive update {update}: {error}") from error
+                message = str(error)
+                if not isinstance(error, FileNotFoundError) and message != last_error:
+                    print(f"Update {update} is not ready: {message}", flush=True)
+                    last_error = message
+                sleep(min(5, max(0, deadline - monotonic())))
+            else:
+                print(f"{output}  policy SHA-256 {result['checkpoint_sha256']}", flush=True)
+                break
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
     parser.add_argument("update", type=int)
-    parser.add_argument("output", type=Path, help="New .tar.gz file")
+    parser.add_argument("output", type=Path, help="New .tar.gz file or new --watch directory")
+    parser.add_argument("--watch", action="store_true", help="Watch all milestones through update")
+    parser.add_argument(
+        "--timeout-s", type=int, default=1800, help="Seconds allowed per milestone in watch mode"
+    )
     args = parser.parse_args()
     try:
+        if args.watch:
+            watch_checkpoints(args.run, args.output, args.update, args.timeout_s)
+            return
         result = archive_checkpoint(args.run, args.update, args.output)
     except (OSError, ValueError, KeyError, RuntimeError, EOFError) as error:
         parser.error(str(error))

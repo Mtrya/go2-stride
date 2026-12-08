@@ -144,22 +144,25 @@ def _drive(
             stop = glfw.get_key(window, glfw.KEY_SPACE) == glfw.PRESS
             command, keyboard_active = _keyboard_command(window, gear.speed_m_s)
             crouch = glfw.get_key(window, glfw.KEY_C) == glfw.PRESS
-            down = up = False
+            down = up = pad_stop = pad_crouch = pad_reset = False
+            sticks = None
             if pad is not None:
                 down = pad.buttons[glfw.GAMEPAD_BUTTON_LEFT_BUMPER] == glfw.PRESS
                 up = pad.buttons[glfw.GAMEPAD_BUTTON_RIGHT_BUMPER] == glfw.PRESS
-                crouch |= pad.buttons[glfw.GAMEPAD_BUTTON_B] == glfw.PRESS
-                stop |= pad.buttons[glfw.GAMEPAD_BUTTON_A] == glfw.PRESS
-                reset |= pad.buttons[glfw.GAMEPAD_BUTTON_X] == glfw.PRESS
+                pad_stop = pad.buttons[glfw.GAMEPAD_BUTTON_A] == glfw.PRESS
+                pad_crouch = pad.buttons[glfw.GAMEPAD_BUTTON_B] == glfw.PRESS
+                pad_reset = pad.buttons[glfw.GAMEPAD_BUTTON_X] == glfw.PRESS
+                stop |= pad_stop
+                crouch |= pad_crouch
+                reset |= pad_reset
+                sticks = (
+                    pad.axes[glfw.GAMEPAD_AXIS_LEFT_X],
+                    pad.axes[glfw.GAMEPAD_AXIS_LEFT_Y],
+                    pad.axes[glfw.GAMEPAD_AXIS_RIGHT_X],
+                )
                 if not keyboard_active:
                     gear.shift(int(up and not previous_up) - int(down and not previous_down))
-                    axes = pad.axes
-                    command = gamepad_command(
-                        axes[glfw.GAMEPAD_AXIS_LEFT_X],
-                        axes[glfw.GAMEPAD_AXIS_LEFT_Y],
-                        axes[glfw.GAMEPAD_AXIS_RIGHT_X],
-                        gear.speed_m_s,
-                    )
+                    command = gamepad_command(*sticks, gear.speed_m_s)
             previous_down, previous_up = down, up
             if switch and not previous_switch and more_scenes:
                 return True
@@ -178,6 +181,26 @@ def _drive(
                 continue
             # Catch up after a slow redraw while limiting a burst after window stalls.
             next_tick = max(next_tick, now - 0.25)
+            if trace is not None:
+                inputs = {
+                    "forward_gear": gear.index + 1,
+                    "forward_gear_m_s": gear.speed_m_s,
+                    "keyboard_direction_active": keyboard_active,
+                    "gamepad_slot": joystick + 1,
+                    "gamepad": None,
+                }
+                if sticks is not None:
+                    inputs["gamepad"] = {
+                        "left_x": sticks[0],
+                        "left_y": sticks[1],
+                        "right_x": sticks[2],
+                        "a": pad_stop,
+                        "b": pad_crouch,
+                        "x": pad_reset,
+                        "y": pad.buttons[glfw.GAMEPAD_BUTTON_Y] == glfw.PRESS,
+                        "left_bumper": down,
+                        "right_bumper": up,
+                    }
             while next_tick <= now:
                 telemetry = controller.step(command, target_base_height_m=height_m)
                 measured = body_velocity(telemetry)
@@ -196,6 +219,7 @@ def _drive(
                                 "sim_time_s": telemetry.sim_time_s,
                                 "command": controller.command.tolist(),
                                 "target_base_height_m": height_m,
+                                "input": inputs,
                                 "measured": measured.tolist(),
                                 "base_pos_m": telemetry.base_pos_m.tolist(),
                                 "fell": fell,
@@ -240,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--trace-out",
         type=Path,
-        help="Write the command and measured state of each tick as JSON Lines",
+        help="Write sampled controls, commands, and measured state as JSON Lines",
     )
     args = parser.parse_args(argv)
     policy, control = load_mujoco_policy(args.checkpoint)

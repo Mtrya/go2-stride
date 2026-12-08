@@ -169,6 +169,7 @@ def compare_reports(real, masked, proprio, output):
                     result.get("scenario"),
                     result.get("clearance"),
                 )
+        if case in ("stairs", "obstacles", "rough", "rubble"):
             for arm in ("masked", "proprio"):
                 pre_contact[arm] = compare_feet(case, arm, real, directories[arm], entries, output)
         comparisons[case] = {"verdicts": verdicts, "pre_contact": pre_contact}

@@ -15,6 +15,11 @@ Use `--split dev --case stairs-down` to evaluate a descent from the top platform
 of the development stairs. This opt-in case is reported in the supplementary
 group and stays outside the 17-case acceptance total.
 
+Use `--split dev --case sprint-stop` to add a 2.8 m/s straight run before
+the final stop in the standard running sequence. The report scores the
+running phase and the final standing window and writes the motion traces.
+This supplementary case requires a checkpoint supporting 2.8 m/s.
+
 ## Compare foot motion before obstacle contact
 
 Use a matched pair of MuJoCo rollouts. Generate stairs and flat scenes from the same pinned model. Evaluate them with the same checkpoint, starting pose, and command schedule. The following uses the stair scene's regular schedule for both runs.

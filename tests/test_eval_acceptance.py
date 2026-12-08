@@ -128,6 +128,26 @@ def test_stairs_down_is_development_only_and_outside_the_acceptance_total(tmp_pa
         )
 
 
+def test_sprint_stop_is_an_opt_in_development_case(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
+    acceptance = importlib.import_module("eval_acceptance")
+    from go2_stride.rl.policy import ActorCritic, save_policy
+
+    checkpoint = tmp_path / "running.pt"
+    save_policy(checkpoint, ActorCritic(), ControlConfig(forward_speed_limit_m_s=2.0))
+    output = tmp_path / "sprint"
+    args = [str(checkpoint), str(output), "--case", "sprint-stop", "--no-video"]
+    assert acceptance.main(args) == 0
+    report = json.loads((output / "summary.json").read_text())
+    assert report["results"]["sprint-stop"]["reasons"] == ["forward_command_limit"]
+    assert report["groups"]["supplementary"]["total"] == 1
+    assert report["acceptance"]["total"] == 0
+    assert "sprint-stop" not in acceptance.cases("dev")
+    assert "sprint-stop" not in acceptance.cases("held-out")
+    with pytest.raises(SystemExit):
+        acceptance.main([*args, "--split", "held-out"])
+
+
 def test_extreme_evaluates_flat_response_after_terrain_fall_before_full_stick(
     tmp_path, monkeypatch
 ):

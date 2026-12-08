@@ -30,7 +30,10 @@ def test_high_speed_checkpoint_adds_a_forward_only_gear() -> None:
     np.testing.assert_allclose(gamepad_command(0, 1, 0, gear.speed_m_s), (-1, 0, 0))
 
 
-def test_drive_records_sampled_controls_with_the_applied_commands(monkeypatch) -> None:
+@pytest.mark.parametrize(("tab", "gamepad_y"), ((True, False), (False, True), (True, True)))
+def test_drive_records_sampled_controls_with_the_applied_commands(
+    monkeypatch, tab, gamepad_y
+) -> None:
     def gamepad(*pressed):
         axes = [0.0] * 6
         axes[glfw.GAMEPAD_AXIS_LEFT_X] = -0.55
@@ -46,6 +49,9 @@ def test_drive_records_sampled_controls_with_the_applied_commands(monkeypatch) -
         gamepad(),
         gamepad(glfw.GAMEPAD_BUTTON_A, glfw.GAMEPAD_BUTTON_B),
         None,
+        gamepad(glfw.GAMEPAD_BUTTON_Y) if gamepad_y else gamepad(),
+        gamepad(),
+        gamepad(),
     ]
     index = -1
 
@@ -75,14 +81,20 @@ def test_drive_records_sampled_controls_with_the_applied_commands(monkeypatch) -
     controller.step = step
     monkeypatch.setattr(glfw, "poll_events", poll)
     monkeypatch.setattr(glfw, "get_gamepad_state", read_gamepad)
-    monkeypatch.setattr(
-        glfw,
-        "get_key",
-        lambda _window, key: glfw.PRESS if index == 1 and key == glfw.KEY_A else glfw.RELEASE,
-    )
+
+    def read_key(_window, key):
+        pressed = (index == 1 and key == glfw.KEY_A) or (index == 4 and key == glfw.KEY_TAB and tab)
+        return glfw.PRESS if pressed else glfw.RELEASE
+
+    def clock():
+        # The switch poll does not advance physics, so the new scene gets its own first tick.
+        tick = index - int(index > 4)
+        return max(tick, 0) * 0.02000001
+
+    monkeypatch.setattr(glfw, "get_key", read_key)
     monkeypatch.setattr(glfw, "window_should_close", lambda _window: index == len(states) - 1)
     monkeypatch.setattr(glfw, "set_key_callback", lambda *_args: None)
-    monkeypatch.setattr(teleop, "monotonic", lambda: max(index, 0) * 0.02000001)
+    monkeypatch.setattr(teleop, "monotonic", clock)
     monkeypatch.setattr(
         teleop,
         "LiveView",
@@ -91,8 +103,18 @@ def test_drive_records_sampled_controls_with_the_applied_commands(monkeypatch) -
 
     trace = StringIO()
     gear = teleop.ForwardGear.for_control(ControlConfig(forward_speed_limit_m_s=2.0))
-    assert not teleop._drive(object(), controller, gear, "flat", 2, trace, 0, False, 0.16)
-    shifted, keyboard, stopped, disconnected = map(json.loads, trace.getvalue().splitlines())
+    window = object()
+    switch = teleop._drive(window, controller, gear, "flat", 2, trace, 0, True, 0.16)
+    assert switch == {"tab": tab, "gamepad_y": gamepad_y}
+    assert (
+        teleop._drive(
+            window, controller, gear, "ramp", 2, trace, 1, True, 0.16, scene_switch=switch
+        )
+        is None
+    )
+    shifted, keyboard, stopped, disconnected, arrived, continued = map(
+        json.loads, trace.getvalue().splitlines()
+    )
     assert shifted["input"] == {
         "forward_gear": 4,
         "forward_gear_m_s": 2.0,
@@ -120,6 +142,10 @@ def test_drive_records_sampled_controls_with_the_applied_commands(monkeypatch) -
     assert disconnected["input"]["gamepad"] is None
     assert disconnected["command"] == [0.0] * 3
     assert disconnected["target_base_height_m"] is None
+    assert arrived["scene_index"] == 1
+    assert arrived["scene_switch"] == {"tab": tab, "gamepad_y": gamepad_y}
+    assert not arrived["input"]["gamepad"]["y"]
+    assert "scene_switch" not in disconnected and "scene_switch" not in continued
 
 
 @pytest.mark.parametrize("speed_limit", (1.0, 1.5))

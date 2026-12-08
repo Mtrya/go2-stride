@@ -86,6 +86,12 @@ archives available.
 uv run --locked python tools/archive_perceptive_checkpoint.py "$RUN_DIR" 1500 "$BACKUP_DIR/409-restart" --watch
 ```
 
+If the watcher stops while the training files are still available, rerun the
+same command with `--resume`. It checks existing archives against the
+checkpoint, configuration, and log prefix of the same run before continuing
+with the next milestone. Use a new backup directory when starting a separate
+training run.
+
 The archive contains the checkpoint, resolved configuration, training log
 through the requested update, and the verification report with the checkpoint
 digest. If the checkpoint is still being written, retry the same command after

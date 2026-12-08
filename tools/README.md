@@ -22,10 +22,16 @@ external geometry IDs, named external geometry, and signed contact distance.
 For the [#409 forward-height comparison](https://github.com/Mtrya/go2-stride/issues/409), run the same acceptance cases and split with the candidate, the candidate with masked height, and the proprioceptive reference. Pass the three output directories to:
 
 ```sh
-uv run --locked python tools/compare_perceptive_acceptance.py dev-live dev-masked dev-proprio dev-comparison
+uv run --locked python tools/compare_perceptive_acceptance.py dev-live dev-masked dev-proprio dev-comparison --require-full-suite
 ```
 
 The comparison checks checkpoint identity, input mode, and matching scene parameters and commands. It records each verdict and, for stairs, discrete obstacles, continuous rough terrain, and rubble, aligns the feet before the earlier terrain contact in each pair. The aligned CSV expresses foot positions as world-axis offsets from the base. The summary also records each front foot's peak world height and the world position and time of its first sampled landing after losing support. A landing outside the common pre-contact window or without contact telemetry is recorded as null. A missing obstacle contact or incomplete trace is recorded in the summary. Use the held-out split after freezing the final checkpoints.
+
+For final comparisons, `--require-full-suite` also checks all 17 scored cases
+and the two separate operator and supplementary cases against the fixed split
+definitions. It expects every case to have a rollout, including failed cases,
+and recomputes the reported acceptance totals. Omit the flag for a comparison
+of selected diagnostic cases.
 
 For stairs and obstacles the comparison also reports the first lane exit and
 whether the first all-foot clearance occurred earlier. The acceptance verdict

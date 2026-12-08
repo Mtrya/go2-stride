@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+from dataclasses import asdict, replace
 from itertools import islice
 from math import isfinite
 from pathlib import Path
@@ -14,6 +15,52 @@ FRONT_FEET = ("FL", "FR")
 
 def load_report(directory):
     return json.loads((directory / "summary.json").read_text(encoding="utf-8"))
+
+
+def verify_full_suite(report, arm):
+    from eval_acceptance import SPLITS, cases
+
+    from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT
+    from go2_stride.mujoco.terrain import TERRAIN_SETS, route_half_width_m, terrain_course
+
+    split = report["split"]
+    if split not in SPLITS:
+        raise ValueError(f"{arm}: unsupported acceptance split {split!r}")
+    expected = cases(split)
+    results = report["results"]
+    if results.keys() != expected.keys():
+        missing = sorted(expected.keys() - results.keys())
+        unexpected = sorted(results.keys() - expected.keys())
+        raise ValueError(f"{arm}: incomplete suite, missing {missing}, unexpected {unexpected}")
+    terrain_split = SPLITS[split]
+    defaults, seed = TERRAIN_SETS[terrain_split]
+    passed = total = 0
+    for name, case in expected.items():
+        item = results[name]
+        if item["rollout"] is None:
+            raise ValueError(f"{arm}/{name}: case was not executed")
+        if item["protocol"] != json.loads(json.dumps(asdict(case))):
+            raise ValueError(f"{arm}/{name}: does not use the fixed protocol")
+        parameters = replace(defaults, **(case.scene_overrides or {}))
+        _, goal = terrain_course(case.terrain, parameters, seed)
+        scenario = {
+            "terrain": case.terrain,
+            "split": terrain_split,
+            "seed": seed,
+            "parameters": asdict(parameters),
+            "menagerie_commit": MUJOCO_MENAGERIE_COMMIT,
+            "route_goal_x_m": goal,
+            "route_half_width_m": route_half_width_m(case.terrain, parameters),
+        }
+        if item["scenario"] != scenario:
+            raise ValueError(f"{arm}/{name}: does not use the fixed scene")
+        if item["passed"] != (not item["reasons"]):
+            raise ValueError(f"{arm}/{name}: inconsistent verdict")
+        if not case.extreme and not case.supplementary:
+            total += 1
+            passed += item["passed"]
+    if report["acceptance"] != {"passed": passed, "total": total}:
+        raise ValueError(f"{arm}: inconsistent acceptance totals")
 
 
 def trace_ends_before(path, time_s):
@@ -118,7 +165,7 @@ def compare_feet(case, arm, real, control, entries, output):
     return detail
 
 
-def compare_reports(real, masked, proprio, output):
+def compare_reports(real, masked, proprio, output, require_full_suite=False):
     directories = {"real": real, "masked": masked, "proprio": proprio}
     reports = {arm: load_report(path) for arm, path in directories.items()}
     reference = reports["real"]
@@ -133,6 +180,9 @@ def compare_reports(real, masked, proprio, output):
     modes = {arm: report["forward_height"] for arm, report in reports.items()}
     if modes != {"real": "actual", "masked": "flat", "proprio": "actual"}:
         raise ValueError("Only the masked report may use --flat-forward-height")
+    if require_full_suite:
+        for arm, report in reports.items():
+            verify_full_suite(report, arm)
 
     results = {arm: report["results"] for arm, report in reports.items()}
     if any(cases.keys() != results["real"].keys() for cases in results.values()):
@@ -192,6 +242,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("real", "masked", "proprio", "output"):
         parser.add_argument(arg, type=Path)
+    parser.add_argument(
+        "--require-full-suite",
+        action="store_true",
+        help="Require all fixed acceptance cases to have run and verify their protocol and scene",
+    )
     args = parser.parse_args()
     try:
         summary = compare_reports(**vars(args))

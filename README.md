@@ -113,6 +113,31 @@ The sprint scales apply on flat ground at normal commanded height.
 `downhill_fraction` assigns the stated share of eligible ramp and stair
 environments to courses that start on top and finish past the bottom edge.
 
+To learn deep postures one step at a time, add a height command curriculum.
+Off by default: the height command is sampled uniformly over `base_height_range_m`
+from the first update, as before. When on, it starts in a narrow band around the
+standing target, and each side moves one step towards the control range once the
+mean settled height error of the last `window_updates` updates stays below
+`promotion_error_m`. Steps within `settle_s` of a command change are not counted.
+The current band, window error and promotions are logged in `training.jsonl`
+under `height_command_curriculum`.
+
+```toml
+[environment.height_command_curriculum]
+initial_half_width_m = 0.02
+step_m = 0.02
+promotion_error_m = 0.03
+window_updates = 10
+settle_s = 0.3
+```
+
+With `standing_height_target_m = 0.315` and `base_height_range_m = [0.16, 0.32]`
+the band starts at 0.295–0.32 m and widens only downwards. The published stage A, B
+and C candidates all track the top of that band to within 25 mm, so they pass it and
+the band deepens until the error reaches `promotion_error_m`. To continue from a
+checkpoint that already crouches part way, set `initial_low_m` and `initial_high_m`
+instead of the half width.
+
 ## Evaluate in MuJoCo
 
 ```sh

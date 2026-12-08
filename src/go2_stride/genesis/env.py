@@ -11,6 +11,10 @@ import numpy as np
 import torch
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
+from go2_stride.genesis.height_curriculum import (
+    HeightCommandCurriculum,
+    HeightCommandCurriculumConfig,
+)
 from go2_stride.genesis.hip_reward import moving_hip_position_cost
 from go2_stride.genesis.perception_noise import (
     HeightScanNoise,
@@ -104,6 +108,7 @@ class VelocityTrackingConfig:
     turn_entry_order: str = "stop-last"
     forward_probe_dropout_probability: float = 0.0
     height_scan_noise: HeightScanNoiseConfig = HeightScanNoiseConfig()
+    height_command_curriculum: HeightCommandCurriculumConfig | None = None
     terrain_entry_max_wait_s: float = 0.0
     terrain_entry_max_offset_m: float = 0.0
 
@@ -113,6 +118,12 @@ class VelocityTrackingConfig:
         if isinstance(self.height_scan_noise, dict):
             object.__setattr__(
                 self, "height_scan_noise", HeightScanNoiseConfig(**self.height_scan_noise)
+            )
+        if isinstance(self.height_command_curriculum, dict):
+            object.__setattr__(
+                self,
+                "height_command_curriculum",
+                HeightCommandCurriculumConfig(**self.height_command_curriculum),
             )
         for value in (self.terrain_entry_max_wait_s, self.terrain_entry_max_offset_m):
             if not isfinite(value) or value < 0:
@@ -251,6 +262,7 @@ class Go2VelocityTracking:
     _probe_dropout_start: torch.Tensor | None = None
     _climb_terrain_mask: torch.Tensor | None = None
     _terrain_maneuvers: TerrainManeuvers | None = None
+    _height_curriculum: HeightCommandCurriculum | None = None
 
     def __init__(
         self,
@@ -288,6 +300,17 @@ class Go2VelocityTracking:
                 raise ValueError("Height scan noise requires forward height probes")
             self._height_scan_noise = HeightScanNoise(
                 config.height_scan_noise, num_envs, self.device, terrain_seed + 1
+            )
+        if config.height_command_curriculum is not None:
+            if control.base_height_range_m is None:
+                raise ValueError("The height command curriculum needs a base height range")
+            self._height_curriculum = HeightCommandCurriculum(
+                config.height_command_curriculum,
+                standing_target_m=control.standing_height_target_m,
+                range_m=control.base_height_range_m,
+                num_envs=num_envs,
+                period_s=control.period_s,
+                device=self.device,
             )
         self.max_episode_steps = round(config.episode_s / control.period_s)
         self.command_steps = round(config.command_hold_s / control.period_s)
@@ -732,11 +755,15 @@ class Go2VelocityTracking:
         self.commands.copy_(torch.where(command_mask[:, None], commands, self.commands))
         if self.control.base_height_range_m is not None:
             low, high = self.control.base_height_range_m
+            if self._height_curriculum is not None:
+                low, high = self._height_curriculum.bounds_m
             target = torch.empty_like(self._height_commands_m).uniform_(low, high)
             if self.config.stand_still:
                 changed_height = mask & (target != self._height_commands_m)
                 self._zero_motion_steps.masked_fill_(changed_height, 0)
             self._height_commands_m.copy_(torch.where(mask, target, self._height_commands_m))
+            if self._height_curriculum is not None:
+                self._height_curriculum.command_changed(mask)
         if self.config.turn_entry_flat_envs:
             self.turn_entry.apply(self.commands, self.episode_steps)
 
@@ -762,6 +789,13 @@ class Go2VelocityTracking:
     def set_training_update(self, completed_updates: int) -> None:
         if self._height_scan_noise is not None:
             self._height_scan_noise.set_update(completed_updates)
+        if self._height_curriculum is not None:
+            self._height_curriculum.set_update(completed_updates)
+
+    def height_command_curriculum_metrics(self) -> dict | None:
+        if self._height_curriculum is None:
+            return None
+        return self._height_curriculum.metrics()
 
     def perception_noise_metrics(self) -> dict | None:
         noise = self._height_scan_noise
@@ -1010,6 +1044,8 @@ class Go2VelocityTracking:
             base_height = base_height - self.terrain.height_at(state.base_pos[:, None, :2])[:, 0]
         truncated = truncated & ~terminated
         target_height = self.target_base_height_m
+        if self._height_curriculum is not None:
+            self._height_curriculum.record((base_height - target_height).abs())
         nominal_height = abs(target_height - self.control.standing_height_target_m) <= 0.025
         climb_command = None
         if self._climb_terrain_mask is not None and config.climb_min_forward_m_s is not None:

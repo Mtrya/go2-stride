@@ -449,6 +449,8 @@ def main(argv: list[str] | None = None) -> int:
                         )
                 if (noise_metrics := env.perception_noise_metrics()) is not None:
                     metrics["height_scan_noise"] = noise_metrics
+                if (curriculum := env.height_command_curriculum_metrics()) is not None:
+                    metrics["height_command_curriculum"] = curriculum
                 if environment.pure_yaw_stance_min_rad_s is not None:
                     metrics["pure_yaw_stance"] = env.pure_yaw_stance_metrics()
                     # The Gaussian's standard deviation is shared across rollout states.

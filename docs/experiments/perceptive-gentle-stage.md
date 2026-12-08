@@ -1,0 +1,17 @@
+# 前视温和课程的开发回放
+
+[#446](https://github.com/Mtrya/go2-stride/issues/446) 的两阶段方案先在温和课程训练 160 点 CNN，再续训联合配方。第一阶段可以用 [#351 的固定探索规程](encoded-probe-training-80mm.md) 检查 80 mm 台阶与离散障碍。两场景分别使用种子 8589934603 和 8589934607，从默认站姿起跑，等待 0.60 s，按 0.50 m/s 直行 6.40 s，最后停步 1.00 s。
+
+```sh
+uv run --locked python tools/eval_perceptive_gentle_stage.py "$weight" "$out"
+uv run --locked python tools/eval_perceptive_gentle_stage.py \
+  "$weight" "$out-masked" --flat-forward-height
+```
+
+整条路线执行完毕、未摔倒、在侧界内到达终点且四足在首次出界前越过末块远缘，才算通过。输出包括检查点哈希、场景几何和种子、首次足端碰撞及出界时刻、路线和清障判定、逐步速度及足端轨迹。两条路线用于复核一阶段探索能力。续训后的正式验证仍使用 [#372](https://github.com/Mtrya/go2-stride/issues/372) 的完整开发集，预留集留到最终候选冻结后。
+
+## 用已发布权重复核入口
+
+在 MuJoCo 4.1.0 WASM CPU 复跑六条路线，每条执行完整 400 步。用 [#351 的历史前视权重](https://github.com/Mtrya/go2-stride/releases/tag/encoded-forward-probe-80mm-t4) 复现了四条回放的首次碰撞、清障和通过判定。真实前视支在 7.02 s 四足清完台阶；遮蔽后未清阶。离散障碍两支均未清障。场景与机器人 XML 的内容相同；跨运行环境的接触后最大前进位置有差异，真实前视障碍支为 2.52 m，原发布为 1.64 m。两次都未到路线终点。
+
+[#409 联合配方的第 300 次权重](https://github.com/Mtrya/go2-stride/releases/tag/go2-409-joint-training-v1) 在两个 80 mm 场景均未触及首块，最远机身位置分别为 9.8 mm 和 8.6 mm。这是已发布的原联合配方参照。第一阶段的新权重尚待发布。

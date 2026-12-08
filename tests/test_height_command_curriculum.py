@@ -161,6 +161,29 @@ def test_sampled_heights_stay_inside_the_current_band() -> None:
         gs.destroy()
 
 
+def test_without_a_curriculum_heights_cover_the_whole_control_range() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking
+    from go2_stride.interface import ControlConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            64,
+            ControlConfig(base_height_range_m=(0.16, 0.32), standing_height_target_m=0.315),
+            VelocityTrackingConfig(command_mode_weights=(0, 0, 0, 1, 0)),
+        )
+        torch.manual_seed(3)
+        for _ in range(5):
+            env._sample_commands(torch.ones(64, dtype=torch.bool))
+        heights = env.target_base_height_m
+        assert heights.min() < 0.18 and heights.max() > 0.30  # far outside the starting band
+        assert heights.min() >= 0.16 and heights.max() <= 0.32
+        assert env.height_command_curriculum_metrics() is None
+    finally:
+        gs.destroy()
+
+
 def test_trainer_logs_the_height_command_curriculum(tmp_path) -> None:
     pytest.importorskip("genesis")
     from go2_stride.genesis.train import main as train

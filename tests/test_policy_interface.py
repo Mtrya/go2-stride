@@ -86,6 +86,31 @@ def test_height_command_extends_both_observation_packers() -> None:
     assert observed[45] == pytest.approx(0.16)
 
 
+def test_tall_stance_defaults_to_its_configured_height_in_both_observations() -> None:
+    control = ControlConfig(
+        nominal_joint_pos_rad=(0.0, 0.75, -1.5) * 4,
+        base_height_range_m=(0.18, 0.32),
+        standing_height_target_m=0.315,
+        standing_spawn_height_m=0.34,
+        forward_speed_limit_m_s=2.8,
+    )
+    zeros = np.zeros(ACTION_SIZE, dtype=np.float32)
+    frame = (
+        np.array([2.8, 0, 0], dtype=np.float32),
+        np.array([1, 0, 0, 0], dtype=np.float32),
+        np.zeros(3, dtype=np.float32),
+        np.array(control.nominal_joint_pos_rad, dtype=np.float32),
+        zeros,
+        zeros,
+    )
+    observed = observation_numpy(*frame, control)
+    trained = observation_torch(*(torch.from_numpy(field) for field in frame), control)
+    np.testing.assert_array_equal(observed, trained.numpy())
+    assert observed[0] == pytest.approx(2.8)
+    assert observed[-1] == pytest.approx(0.315)
+    assert control.standing_spawn_pos_m == (0.0, 0.0, 0.34)
+
+
 def test_checkpoint_recreates_asymmetric_policy_and_control(tmp_path) -> None:
     config = PolicyConfig(critic_obs_size=OBSERVATION_SIZE + 7, hidden_sizes=(16, 8))
     policy = ActorCritic(config)

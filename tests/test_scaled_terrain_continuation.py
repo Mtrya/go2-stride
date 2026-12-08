@@ -83,6 +83,25 @@ def test_legacy_terrain_config_is_rejected(reference_checkpoint):
     assert "policy.initial_std" in fields
 
 
+def test_custom_stance_compares_angle_values_from_toml_and_checkpoint(tmp_path):
+    angles = (0.0, 0.69, -1.38) * 4
+    configured = tmp_path / "stance.toml"
+    configured.write_text(f"[control]\nnominal_joint_pos_rad = {list(angles)}\n", encoding="utf-8")
+    checkpoint = tmp_path / "stance.pt"
+    model = build_model_settings(read_settings(configured))
+    save_policy(
+        checkpoint, ActorCritic(model.policy_config), ControlConfig(nominal_joint_pos_rad=angles)
+    )
+
+    assert continuation_report(configured, checkpoint)["compatible"]
+    changed = list(angles)
+    changed[0] = 0.1
+    configured.write_text(f"[control]\nnominal_joint_pos_rad = {changed}\n", encoding="utf-8")
+    report = continuation_report(configured, checkpoint)
+    assert not report["compatible"]
+    assert [field["field"] for field in report["mismatches"]] == ["control.nominal_joint_pos_rad"]
+
+
 def test_terrain_critic_does_not_change_actor_compatibility(reference_checkpoint):
     """With terrain, the trainer accepts the checkpoint via its flat config."""
     settings = read_settings(SCALED_CONFIG)

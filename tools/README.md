@@ -11,6 +11,10 @@ uv run --locked python tools/eval_acceptance.py policy.pt go2-acceptance-dev --s
 
 Use `--case` to select individual scenarios, `--no-video` for trace-only runs, and `--split held-out` for final validation. The supplementary `ramp-platform` case repeats the ramp course with the landing platform extended, separating ramp tracking from the 169 mm drop at the platform edge ([#401](https://github.com/Mtrya/go2-stride/issues/401)); it is reported in its own group and stays outside the 17-case acceptance total. Repeat a forward-height checkpoint with `--flat-forward-height` to remove the geometry ahead of the base from its input while keeping the same collision scene. Read the [acceptance criteria and frozen-policy example](../docs/experiments/acceptance-baseline.md) before comparing checkpoints.
 
+Use `--split dev --case stairs-down` to evaluate a descent from the top platform
+of the development stairs. This opt-in case is reported in the supplementary
+group and stays outside the 17-case acceptance total.
+
 ## Inspect the #410 posture training comparison
 
 Keep the two training folders named `410-control` and `410-anchors`, with their

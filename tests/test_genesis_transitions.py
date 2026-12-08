@@ -284,6 +284,41 @@ def test_climb_reward_only_changes_fast_forward_motion_at_nominal_height():
     torch.testing.assert_close(delta[3], torch.tensor(expected))
 
 
+def test_sprint_posture_cost_only_relaxes_fast_flat_motion_at_standing_height():
+    baseline = _batch_task(terrain=True)
+    treatment = _batch_task(terrain=True)
+    for task in (baseline, treatment):
+        task.control = replace(
+            task.control, standing_height_target_m=0.32, base_height_range_m=(0.18, 0.32)
+        )
+        task._height_commands_m = torch.tensor([0.32, 0.32, 0.18, 0.32])
+        task.config = replace(task.config, base_height=2.0, vertical_velocity=0.4)
+        task.commands[:, 0] = torch.tensor([0.0, 1.6, 2.8, 2.8])
+        task.terrain.crossing[3] = True
+    treatment.config = replace(
+        treatment.config,
+        sprint_min_forward_m_s=1.6,
+        sprint_base_height_scale=0.5,
+        sprint_vertical_velocity_scale=0.25,
+    )
+    baseline.config = replace(baseline.config, command_hold_s=4.0)
+    treatment.config = replace(treatment.config, command_hold_s=4.0)
+    for task in (baseline, treatment):
+        task.episode_steps.zero_()
+        task.command_steps = 20
+        task.robot.get_links_net_contact_force().zero_()
+    state = baseline.state
+    action = torch.zeros(4, 12)
+    delta = treatment.step(action).reward - baseline.step(action).reward
+    expected = torch.zeros(4)
+    expected[1] = (state.base_pos[1, 2] - 0.32) ** 2 + 0.3 * state.base_velocity[1, 2] ** 2
+    assert expected[1] > 0
+    torch.testing.assert_close(delta, expected)
+    for task in (baseline, treatment):
+        task.commands[:, 0] = 1.0
+    torch.testing.assert_close(treatment.step(action).reward, baseline.step(action).reward)
+
+
 def test_maneuver_honors_terrain_entry_and_updates_bootstrap_commands():
     task = _batch_task(terrain=True)
     eligible = torch.tensor([True, False, False, False])

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from go2_stride.mujoco.eval import CommandSegment
 MANIFEST = Path(__file__).with_name("demo_presets.toml")
 REPOSITORY = "Mtrya/go2-stride"
+LATEST_MARKER = "go2-demo.json"
 STANDARD_TERRAINS = ("flat", "ramp", "stairs", "obstacles")
 ROUGH_TERRAINS = ("rough", "rubble")
 TERRAINS = (*STANDARD_TERRAINS, *ROUGH_TERRAINS)
@@ -70,6 +71,116 @@ def load_presets(path: Path) -> tuple[str, dict[str, Preset]]:
 def digest(path: Path) -> str:
     with path.open("rb") as stream:
         return file_digest(stream, "sha256").hexdigest()
+
+
+class LatestUnavailable(RuntimeError):
+    """The newest demo release could not be resolved from GitHub."""
+
+
+def _gh() -> str:
+    gh = shutil.which("gh")
+    if gh is None:
+        raise LatestUnavailable(
+            "install GitHub CLI and authenticate with gh auth login "
+            "to resolve the latest demo preset"
+        )
+    return gh
+
+
+def _gh_json(gh: str, *arguments: str) -> object:
+    completed = subprocess.run([gh, *arguments], check=True, capture_output=True, text=True)
+    return json.loads(completed.stdout)
+
+
+def _download_marker(gh: str, tag: str, destination: Path) -> dict:
+    subprocess.run(
+        [
+            gh,
+            "release",
+            "download",
+            tag,
+            "--repo",
+            REPOSITORY,
+            "--pattern",
+            LATEST_MARKER,
+            "--output",
+            str(destination),
+        ],
+        check=True,
+    )
+    return json.loads(destination.read_text(encoding="utf-8"))
+
+
+def resolve_latest(cache: Path) -> Preset:
+    """Resolve the newest release that carries a demo marker asset."""
+    gh = _gh()
+    releases = _gh_json(gh, "api", f"repos/{REPOSITORY}/releases?per_page=100")
+    if not isinstance(releases, list):
+        raise LatestUnavailable("GitHub returned a non-list release payload")
+    ordered = sorted(
+        (
+            release
+            for release in releases
+            if isinstance(release, dict)
+            and not release.get("draft")
+            and not release.get("prerelease")
+        ),
+        key=lambda release: release.get("published_at") or "",
+        reverse=True,
+    )
+    for release in ordered:
+        assets = release.get("assets") or ()
+        if not any(
+            isinstance(asset, dict) and asset.get("name") == LATEST_MARKER for asset in assets
+        ):
+            continue
+        tag = release.get("tag_name")
+        if not isinstance(tag, str):
+            continue
+        with TemporaryDirectory() as scratch:
+            marker = _download_marker(gh, tag, Path(scratch) / LATEST_MARKER)
+        try:
+            preset = Preset(release_tag=tag, **marker)
+        except (TypeError, ValueError) as error:
+            raise LatestUnavailable(f"invalid {LATEST_MARKER} on {tag}: {error}") from error
+        cached = cache / "latest.json"
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        cached.write_text(
+            json.dumps({"release_tag": tag, "published_at": release.get("published_at"), **marker}),
+            encoding="utf-8",
+        )
+        return preset
+    raise LatestUnavailable(f"no release carries a {LATEST_MARKER} marker")
+
+
+def cached_latest(cache: Path) -> Preset | None:
+    """Return the last successfully resolved latest preset, if any."""
+    path = cache / "latest.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        tag = data.pop("release_tag")
+        data.pop("published_at", None)
+        return Preset(release_tag=tag, **data)
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def latest_or_fallback(cache: Path, fallback: Preset) -> tuple[Preset, str]:
+    """Prefer the newest marked release, then its cache, then the pinned preset."""
+    try:
+        preset = resolve_latest(cache)
+        return preset, f"Resolved latest demo release {preset.release_tag}"
+    except (LatestUnavailable, OSError, subprocess.SubprocessError) as error:
+        cached = cached_latest(cache)
+        if cached is not None:
+            return cached, (
+                f"Latest demo release unavailable ({error}); using cached {cached.release_tag}"
+            )
+        return fallback, (
+            f"Latest demo release unavailable ({error}); using pinned {fallback.release_tag}"
+        )
 
 
 def download_release(preset: Preset, archive: Path) -> None:
@@ -359,21 +470,31 @@ def main(argv: list[str] | None = None) -> int:
             source = str(checkpoint)
         else:
             default, presets = load_presets(args.manifest)
+            dynamic = args.preset in (None, "default", "latest")
             if args.list:
-                print(f"latest -> {default}")
+                latest, note = latest_or_fallback(cache, presets[default])
+                suffix = "" if note.startswith("Resolved") else " (fallback)"
+                print(f"latest{suffix} -> {latest.release_tag} ({latest.checkpoint})")
+                print(note)
+                print(f"pinned -> {default}")
                 print(f"Terrains: {', '.join(TERRAINS)} (slope = ramp)")
                 for name, preset in presets.items():
                     print(f"{name} ({preset.terrain}, {preset.release_tag}) — {preset.description}")
                 return 0
-            name = default if args.preset in (None, "default", "latest") else args.preset
-            if name not in presets:
-                parser.error(f"Unknown preset {name!r}. Use --list to see available presets.")
-            preset = presets[name]
+            if dynamic:
+                preset, note = latest_or_fallback(cache, presets[default])
+                label = "latest"
+                print(note)
+            else:
+                name = args.preset
+                if name not in presets:
+                    parser.error(f"Unknown preset {name!r}. Use --list to see available presets.")
+                preset = presets[name]
+                label = name
             checkpoint = preset_checkpoint(preset, cache)
             source = f"{REPOSITORY}@{preset.release_tag} ({preset.checkpoint})"
             start = requested or preset.terrain
             split = args.split or preset.split
-            label = name
             print(preset.description)
         print(f"Policy: {label} ({source})")
         print(f"SHA-256: {digest(checkpoint)}")

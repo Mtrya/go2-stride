@@ -25,17 +25,69 @@ from go2_stride.rl.policy import ActorCritic, load_policy, save_policy
 SCRIPT = Path(__file__).resolve().parents[1] / "tools" / "demo.py"
 
 
+def _offline_latest(monkeypatch):
+    def unavailable(cache):
+        raise demo_module.LatestUnavailable("offline test")
+
+    monkeypatch.setattr(demo_module, "resolve_latest", unavailable)
+
+
+def _fake_gh(tmp_path, monkeypatch, releases, markers):
+    payload = tmp_path / "releases.json"
+    payload.write_text(json.dumps(releases), encoding="utf-8")
+    marker_dir = tmp_path / "markers"
+    marker_dir.mkdir()
+    for tag, body in markers.items():
+        (marker_dir / f"{tag}.json").write_text(json.dumps(body), encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "gh"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import shutil, sys\n"
+        "from pathlib import Path\n"
+        f"payload = Path({str(payload)!r})\n"
+        f"markers = Path({str(marker_dir)!r})\n"
+        "args = sys.argv[1:]\n"
+        "if args[:1] == ['api']:\n"
+        "    sys.stdout.write(payload.read_text())\n"
+        "elif args[:2] == ['release', 'download']:\n"
+        "    tag = args[2]\n"
+        "    output = Path(args[args.index('--output') + 1])\n"
+        "    shutil.copyfile(markers / (tag + '.json'), output)\n"
+        "else:\n"
+        "    sys.exit(2)\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+def _marker(tag, sha, terrain="flat", split="rough-development"):
+    return {
+        "asset": f"{tag}.tar.gz",
+        "checkpoint": f"{tag}/policy.pt",
+        "sha256": sha * 64,
+        "terrain": terrain,
+        "split": split,
+        "description": f"{tag} policy",
+    }
+
+
 @pytest.fixture
 def demo():
     return demo_module
 
 
 def test_demo_lists_and_loads_a_checked_release_member_offline(demo, monkeypatch, tmp_path, capsys):
+    _offline_latest(monkeypatch)
     default, presets = demo.load_presets(demo.MANIFEST)
     assert default == "perceptive-terrain-command"
     assert {"flat-walking", "forward-stop", "rough-pilot"} <= presets.keys()
     assert demo.main(["--list"]) == 0
-    assert "latest -> perceptive-terrain-command" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "latest (fallback) -> go2-perceptive-terrain-commands" in output
+    assert "pinned -> perceptive-terrain-command" in output
 
     checkpoint = tmp_path / "source.pt"
     save_policy(checkpoint, ActorCritic(), ControlConfig())
@@ -65,6 +117,7 @@ def test_demo_lists_and_loads_a_checked_release_member_offline(demo, monkeypatch
 
 
 def test_default_demo_smokes_the_requested_terrain_first(demo, monkeypatch, tmp_path, capsys):
+    _offline_latest(monkeypatch)
     monkeypatch.setattr(demo, "default_cache_root", lambda: tmp_path / "cache")
     default, presets = demo.load_presets(demo.MANIFEST)
     assert presets[default] == presets["perceptive"]
@@ -77,6 +130,107 @@ def test_default_demo_smokes_the_requested_terrain_first(demo, monkeypatch, tmp_
         "flat: 2 finite control steps"
     )
     assert "rough: 2 finite control steps" in output
+
+
+def test_latest_resolves_newest_marked_release(demo, monkeypatch, tmp_path):
+    releases = [
+        {
+            "tag_name": "newest-unmarked",
+            "published_at": "2026-12-09T00:00:00Z",
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"name": "weights.pt"}],
+        },
+        {
+            "tag_name": "marked-new",
+            "published_at": "2026-12-08T12:00:00Z",
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"name": "go2-demo.json"}],
+        },
+        {
+            "tag_name": "marked-old",
+            "published_at": "2026-12-07T12:00:00Z",
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"name": "go2-demo.json"}],
+        },
+        {
+            "tag_name": "marked-prerelease",
+            "published_at": "2026-12-10T00:00:00Z",
+            "draft": False,
+            "prerelease": True,
+            "assets": [{"name": "go2-demo.json"}],
+        },
+    ]
+    markers = {
+        "marked-new": _marker("marked-new", "a"),
+        "marked-old": _marker("marked-old", "b"),
+        "marked-prerelease": _marker("marked-prerelease", "c"),
+    }
+    _fake_gh(tmp_path, monkeypatch, releases, markers)
+    cache = tmp_path / "cache"
+    preset = demo.resolve_latest(cache)
+    assert preset.release_tag == "marked-new"
+    assert preset.asset == "marked-new.tar.gz"
+    assert preset.sha256 == "a" * 64
+    assert demo.cached_latest(cache) == preset
+    assert "marked-prerelease" not in (cache / "latest.json").read_text()
+
+
+def test_latest_without_gh_uses_cache_then_pinned(demo, monkeypatch, tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    cached = demo.Preset(
+        "cached",
+        "cached.tar.gz",
+        "cached/policy.pt",
+        "c" * 64,
+        "flat",
+        "cached policy",
+        "rough-development",
+    )
+    (cache / "latest.json").write_text(
+        json.dumps(
+            {
+                "release_tag": cached.release_tag,
+                "published_at": "2026-12-08T00:00:00Z",
+                "asset": cached.asset,
+                "checkpoint": cached.checkpoint,
+                "sha256": cached.sha256,
+                "terrain": cached.terrain,
+                "split": cached.split,
+                "description": cached.description,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(demo, "_gh", lambda: (_ for _ in ()).throw(demo.LatestUnavailable("no gh")))
+    pinned = demo.Preset(
+        "pinned", "pinned.tar.gz", "pinned/policy.pt", "d" * 64, "flat", "pinned policy"
+    )
+    got, note = demo.latest_or_fallback(cache, pinned)
+    assert got == cached
+    assert "using cached cached" in note
+    got, note = demo.latest_or_fallback(tmp_path / "empty", pinned)
+    assert got == pinned
+    assert "using pinned pinned" in note
+
+
+def test_latest_rejects_a_marker_without_a_valid_digest(demo, monkeypatch, tmp_path):
+    releases = [
+        {
+            "tag_name": "bad-marker",
+            "published_at": "2026-12-08T00:00:00Z",
+            "draft": False,
+            "prerelease": False,
+            "assets": [{"name": "go2-demo.json"}],
+        }
+    ]
+    marker = _marker("bad-marker", "a") | {"sha256": "not-a-digest"}
+    _fake_gh(tmp_path, monkeypatch, releases, {"bad-marker": marker})
+    with pytest.raises(demo.LatestUnavailable, match="invalid go2-demo.json"):
+        demo.resolve_latest(tmp_path / "cache")
 
 
 @pytest.mark.parametrize("video", [False, True], ids=["headless", "video"])

@@ -20,7 +20,7 @@ uv run --locked go2-demo --policy perceptive --terrain rough
 uv run --locked go2-demo --list                       # available policies and scenes
 ```
 
-Maintainers roll the `latest`, `proprioceptive`, and `perceptive` pointers in [demo_presets.toml](src/go2_stride/demo_presets.toml) whenever a stronger main policy is released, so the zero-argument command always runs the current recommendation. A local checkpoint works with `--checkpoint /path/to/policy.pt`, and `--record runs/my-demo` saves the live session for offline replay:
+The zero-argument command resolves `latest` at run time: it scans GitHub Releases for the newest one carrying a `go2-demo.json` marker, verifies the checkpoint SHA-256, and caches it. Without network access it uses the last resolved release, then the pinned `default` in [demo_presets.toml](src/go2_stride/demo_presets.toml). Maintainers add that marker when a policy should become the demo, so users never need to edit the manifest or look up release paths. Named presets (`--policy proprioceptive`, `--policy perceptive`, ...) and `--checkpoint /path/to/policy.pt` stay pinned, and `--record runs/my-demo` saves the live session for offline replay:
 
 ```sh
 uv run --locked go2-demo --replay runs/my-demo --no-video

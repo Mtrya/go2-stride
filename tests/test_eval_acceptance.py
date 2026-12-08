@@ -104,6 +104,30 @@ def test_ramp_platform_case_extends_the_landing_and_stays_supplementary(tmp_path
     )
 
 
+def test_stairs_down_is_development_only_and_outside_the_acceptance_total(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
+    acceptance = importlib.import_module("eval_acceptance")
+    checkpoint = tmp_path / "standing.pt"
+    save_policy(checkpoint, ActorCritic(), ControlConfig())
+    output = tmp_path / "acceptance"
+    args = [str(checkpoint), str(output), "--no-video", "--case", "stairs-down"]
+    assert acceptance.main(args) == 0
+    report = json.loads((output / "summary.json").read_text())
+    assert report["acceptance"] == {"passed": 0, "total": 0}
+    assert report["groups"]["supplementary"]["total"] == 1
+    case = report["results"]["stairs-down"]
+    height = case["scenario"]["spawn_surface_height_m"]
+    assert height == pytest.approx(0.48)
+    with (output / "stairs-down" / "velocity.csv").open() as stream:
+        first = next(csv.DictReader(stream))
+    assert float(first["base_z_m"]) > height
+    assert "stairs-down" not in acceptance.cases("dev")
+    with pytest.raises(SystemExit):
+        acceptance.main(
+            [str(checkpoint), str(output), "--split", "held-out", "--case", "stairs-down"]
+        )
+
+
 def test_extreme_evaluates_flat_response_after_terrain_fall_before_full_stick(
     tmp_path, monkeypatch
 ):

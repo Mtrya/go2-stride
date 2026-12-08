@@ -16,6 +16,7 @@ from go2_stride.mujoco.terrain import (
     STANDARD_KINDS,
     TERRAIN_SETS,
     TRAINING_SPLITS,
+    descending_course,
     rough_heightfield,
     route_half_width_m,
     terrain_course,
@@ -41,6 +42,7 @@ class TerrainCurriculumConfig:
     course_split: str = "development"
     obstacle_layouts_per_level: int = 1
     rough_heights_m: tuple[float, ...] = ()
+    downhill_fraction: float = 0.0
 
     def __post_init__(self) -> None:
         levels = (self.ramp_angles_deg, self.stair_rises_m, self.obstacle_heights_m)
@@ -82,6 +84,8 @@ class TerrainCurriculumConfig:
             raise ValueError("The crossing pause must be finite and nonnegative")
         if not 0 <= self.maneuver_fraction <= 1:
             raise ValueError("The terrain maneuver fraction must be between zero and one")
+        if not 0 <= self.downhill_fraction <= 1:
+            raise ValueError("The downhill fraction must be between zero and one")
         if type(self.obstacle_layouts_per_level) is not int or self.obstacle_layouts_per_level < 1:
             raise ValueError("Use at least one obstacle layout per terrain level")
         if type(self.flat_envs_per_group) is not int or self.flat_envs_per_group < 1:
@@ -125,6 +129,7 @@ class TerrainCurriculum:
             self._fixed_max_indices = stair_indices[:fixed_count]
             self.level[self.platform_indices] = self.num_levels - 1
         self.platform_start_xz = None
+        self.downhill = torch.zeros_like(self.crossing)
         self._platform_results = torch.zeros(2, dtype=torch.long, device=gs.device)
         self.crossing_commands = torch.zeros((num_envs, 3), device=gs.device)
         self.crossing_commands[:, 0] = config.crossing_speed_m_s
@@ -162,11 +167,27 @@ class TerrainCurriculum:
             self._obstacle_layout_events = torch.zeros(
                 (3, layout_count, self.num_levels), dtype=torch.long, device=gs.device
             )
+        physical_courses = [(kind, 0, False) for kind in STANDARD_KINDS[1:]]
+        physical_courses.extend(("obstacles", layout, False) for layout in range(1, layout_count))
+        if config.rough_heights_m:
+            physical_courses.extend((kind, 0, False) for kind in ROUGH_KINDS)
+        if config.downhill_fraction:
+            self._physical_course = self._physical_course.clone()
+            for kind in ("ramp", "stairs"):
+                eligible = self.kind == KINDS.index(kind)
+                eligible[self.platform_indices] = False
+                eligible[self._fixed_max_indices] = False
+                indices = eligible.nonzero(as_tuple=True)[0]
+                count = int(indices.numel() * config.downhill_fraction)
+                if count:
+                    selected = indices[:count]
+                    self.downhill[selected] = True
+                    self._physical_course[selected] = len(physical_courses) + 1
+                    physical_courses.append((kind, 0, True))
         self._probes = torch.tensor(HEIGHT_PROBES_M, device=gs.device)
-        self._origin_y = torch.zeros(
-            (len(self.kinds) + layout_count - 1, self.num_levels), device=gs.device
-        )
+        self._origin_y = torch.zeros((len(physical_courses) + 1, self.num_levels), device=gs.device)
         self._finish_x = torch.zeros_like(self._origin_y)
+        self._spawn_surface_m = torch.zeros_like(self._origin_y)
         self._origin_y[0] = -16.0
         self._route_half_width_m = torch.tensor(
             [route_half_width_m(kind, template) for kind in self.kinds], device=gs.device
@@ -180,12 +201,8 @@ class TerrainCurriculum:
         self._surfaces = torch.zeros((*self._origin_y.shape, box_count, 6), device=gs.device)
         self.courses = []
         ground = gs.materials.Rigid(friction=1.0)
-        physical_courses = [(kind, 0) for kind in STANDARD_KINDS[1:]]
-        physical_courses.extend(("obstacles", layout) for layout in range(1, layout_count))
-        if config.rough_heights_m:
-            physical_courses.extend((kind, 0) for kind in ROUGH_KINDS)
         rough_lanes = []
-        for terrain_index, (kind, layout) in enumerate(physical_courses, start=1):
+        for terrain_index, (kind, layout, downhill) in enumerate(physical_courses, start=1):
             for level in range(self.num_levels):
                 parameters = replace(
                     template,
@@ -202,8 +219,12 @@ class TerrainCurriculum:
                 course_seed = (
                     ((seed + 1) << 32) + (layout << 16) + kind_index * self.num_levels + level
                 )
-                boxes, finish = terrain_course(kind, parameters, course_seed)
-                if kind == "stairs" and config.stair_exit_clearance_m:
+                if downhill:
+                    boxes, finish, spawn_surface = descending_course(kind, parameters, course_seed)
+                    self._spawn_surface_m[terrain_index, level] = spawn_surface
+                else:
+                    boxes, finish = terrain_course(kind, parameters, course_seed)
+                if kind == "stairs" and not downhill and config.stair_exit_clearance_m:
                     platform = boxes[-1]
                     platform_end_x = platform.center_m[0] + platform.half_size_m[0]
                     finish = platform_end_x + config.stair_exit_clearance_m
@@ -222,6 +243,7 @@ class TerrainCurriculum:
                         "parameters": asdict(parameters),
                         "seed": course_seed,
                         "finish_x_m": finish,
+                        **({"direction": "downhill"} if downhill else {}),
                         **({"layout": layout} if kind == "obstacles" and layout_count > 1 else {}),
                     }
                 )
@@ -279,6 +301,9 @@ class TerrainCurriculum:
 
     def origin_y(self) -> torch.Tensor:
         return self._origin_y[self._physical_course, self.level]
+
+    def spawn_surface_m(self) -> torch.Tensor:
+        return self._spawn_surface_m[self._physical_course, self.level]
 
     def height_at(
         self, positions_xy: torch.Tensor, *, env_indices: torch.Tensor | None = None

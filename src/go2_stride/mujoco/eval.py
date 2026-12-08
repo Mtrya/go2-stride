@@ -168,6 +168,7 @@ def evaluate_policy_in_mujoco(
     motion_samples: list[MotionSample] | None = None,
     friction_scale: float = 1.0,
     flat_forward_height: bool = False,
+    spawn_surface_height_m: float = 0.0,
 ) -> tuple[EvalSummary, list[TrajectorySample]]:
     """Run deterministic policy rollout in headless MuJoCo over ``schedule``."""
     if not schedule:
@@ -187,6 +188,9 @@ def evaluate_policy_in_mujoco(
         raise ValueError("Friction scale must be finite and positive")
     sim.model.geom_friction[:, 0] *= friction_scale
     controller = MuJoCoPolicy(sim, policy, control, flat_forward_height=flat_forward_height)
+    if spawn_surface_height_m:
+        x, y, z = control.standing_spawn_pos_m
+        controller.reset((x, y, z + spawn_surface_height_m))
     segment_steps = [step_count(segment.duration_s, control.period_s) for segment in schedule]
     commands = np.repeat(
         [(segment.vx_m_s, segment.vy_m_s, segment.wz_rad_s) for segment in schedule],

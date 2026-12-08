@@ -2,14 +2,16 @@
 
 import argparse
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hashlib import file_digest
 from math import isfinite
 from pathlib import Path
 
-from eval_acceptance import cases
+from eval_acceptance import SPLITS, cases
 
+from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT
 from go2_stride.genesis.continuation import build_model_settings, read_settings
+from go2_stride.mujoco.terrain import TERRAIN_SETS, route_half_width_m, terrain_course
 from go2_stride.perception import HEIGHT_PROBES_M
 from go2_stride.rl.policy import load_policy
 
@@ -31,18 +33,34 @@ def digest(path):
 
 def summarize_dev(report, sha256):
     expected = cases("dev")
+    split = SPLITS["dev"]
+    defaults, seed = TERRAIN_SETS[split]
     results = report["results"]
     if (
         report["split"] != "dev"
+        or report["forward_height"] != "actual"
         or report["checkpoint_sha256"] != sha256
         or results.keys() != expected.keys()
     ):
         raise ValueError("Expected the complete #372 development report for this checkpoint")
     for name, verdict in results.items():
-        scene = verdict.get("scenario")
-        if scene and (scene["split"] != "rough-development" or scene["seed"] != 4919):
+        if verdict["rollout"] is None:
+            raise ValueError(f"{name} was not executed in the development report")
+        case = expected[name]
+        params = replace(defaults, **(case.scene_overrides or {}))
+        _, goal = terrain_course(case.terrain, params, seed)
+        scene = {
+            "terrain": case.terrain,
+            "split": split,
+            "seed": seed,
+            "parameters": asdict(params),
+            "menagerie_commit": MUJOCO_MENAGERIE_COMMIT,
+            "route_goal_x_m": goal,
+            "route_half_width_m": route_half_width_m(case.terrain, params),
+        }
+        if verdict["scenario"] != scene:
             raise ValueError(f"{name} does not use the frozen development scene")
-        if scene and verdict["protocol"] != json.loads(json.dumps(asdict(expected[name]))):
+        if verdict["protocol"] != json.loads(json.dumps(asdict(case))):
             raise ValueError(f"{name} does not use the frozen development protocol")
         if verdict["passed"] != (not verdict["reasons"]):
             raise ValueError(f"Inconsistent pass result for {name}")

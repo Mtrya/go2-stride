@@ -22,8 +22,9 @@ uv run --locked python tools/inspect_proprioceptive_height_pair.py runs /path/to
 ```
 
 The report verifies the shared starting-checkpoint digest, training budgets,
-and evaluated checkpoint hashes. It collects the realized low-height and
-standing samples, plus the frozen development verdicts for both arms.
+and evaluated checkpoint hashes. It also verifies that all development cases
+ran with the frozen scene parameters and commands. The output includes realized
+low-height and standing samples, plus the development verdicts for both arms.
 
 ## Compare foot motion before obstacle contact
 

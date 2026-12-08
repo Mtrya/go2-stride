@@ -29,4 +29,6 @@ uv run --locked python tools/compare_perceptive_acceptance.py dev-actual dev-mas
 
 固定开发路线中，左前足分别在 0.754 和 0.728 秒碰到第一级台阶和首块障碍。1.50–2.30 秒仍要求前进 0.45 m/s，实测前进速度 RMS 已降至 0.030 和 0.012 m/s。台阶回放没有非足部地形接触，障碍的首个非足部接触样本在 2.42 秒。两组都未清障。录像和逐步轨迹已交给 [#446](https://github.com/Mtrya/go2-stride/issues/446#issuecomment-7506449258)。[复核归档](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-first-obstacle-independent)
 
+用同一权重在首次碰撞后的第一个控制边界压平前视高度网格。切换前的速度、机身与足端轨迹逐行一致，台阶匹配 38 步，障碍匹配 37 步。遮蔽后机器人在台阶和障碍上的最大机身 x 仅分别增加 9.3 mm 和 1.6 mm，两条路线均未恢复持续前进或清障。该结果只约束此权重在两个开发场景接触后的响应。[配对轨迹与复算脚本](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-post-contact-mask)
+
 训练源码的中途变指令覆盖坡面、连续起伏和碎块，台阶和离散障碍使用独立的入场等待与偏移配置。回放显示这两条路线的前进受阻早于首次零速指令。后续优先对照首级难度与入场设置，再用首次成功穿越和独立平地站立检查比较配方。当前没有候选可冻结，预留集留待最终验证。

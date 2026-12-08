@@ -62,10 +62,10 @@ class ControlConfig:
         if isinstance(self.observation_scales, dict):
             scales = ObservationScales(**self.observation_scales)
             object.__setattr__(self, "observation_scales", scales)
-        if len(self.nominal_joint_pos_rad) != ACTION_SIZE or not all(
-            map(isfinite, self.nominal_joint_pos_rad)
-        ):
+        nominal = tuple(self.nominal_joint_pos_rad)
+        if len(nominal) != ACTION_SIZE or not all(map(isfinite, nominal)):
             raise ValueError(f"Expected {ACTION_SIZE} finite nominal joint angles")
+        object.__setattr__(self, "nominal_joint_pos_rad", nominal)
         for name in ("action_scale_rad", "period_s"):
             value = getattr(self, name)
             if not isfinite(value) or value <= 0:

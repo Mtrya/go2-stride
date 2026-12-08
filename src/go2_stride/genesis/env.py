@@ -625,7 +625,8 @@ class Go2VelocityTracking:
                 start_x, height = self.terrain.platform_start_xz
                 qpos[indices, x] += start_x
                 qpos[indices, z] += height
-        self.robot.set_qpos(qpos, envs_idx=done, zero_velocity=True)
+        if done.any():
+            self.robot.set_qpos(qpos, envs_idx=done, zero_velocity=True)
         self.previous_action.masked_fill_(done[:, None], 0)
         self.air_time_s.masked_fill_(done[:, None], 0)
         if self._lateral_stance_time_s is not None:

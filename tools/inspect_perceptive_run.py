@@ -18,6 +18,11 @@ RECIPE = Path(__file__).resolve().parents[1] / "configs/rough-terrain-perceptive
 PHASES = tuple(phase.name.lower() for phase in ManeuverPhase if phase != ManeuverPhase.INACTIVE)
 TERRAIN_ORDER = ("flat", "ramp", "stairs", "obstacles", "rough", "rubble")
 MANEUVER_TERRAINS = ("ramp", "rough", "rubble")
+ABLATIONS = {
+    "no-hip": ("environment", "hip_pos", 0.0),
+    "no-maneuvers": ("terrain", "maneuver_fraction", 0.0),
+    "no-sagittal": ("ppo", "sagittal_augmentation", False),
+}
 
 
 def verify_course_manifest(courses: list, recipe: dict) -> int:
@@ -101,18 +106,62 @@ def record_obstacle_breakdown(metrics, buckets, exits_key, totals, levels, updat
     return report
 
 
-def inspect_run(directory: Path, update: int, expected_sha256: str | None = None) -> dict:
-    recipe = read_settings(RECIPE)
-    config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
+def verify_recipe(config: dict, recipe: dict) -> None:
     training = recipe["training"]
     if config["training"] != training or "initial_checkpoint" in config:
-        raise ValueError("Expected the frozen #409 budget and training from scratch")
+        raise ValueError("Expected the prescribed training budget and training from scratch")
     for section in ("environment", "terrain", "ppo"):
+        observed = config[section]
+        if section == "ppo":
+            observed = {"sagittal_augmentation": False, **observed}
         for key, value in recipe[section].items():
-            if config[section][key] != value:
+            if observed[key] != value:
                 raise ValueError(f"Run settings differ from the recipe at {section}.{key}")
+
+
+def ablation_recipe(recipe: dict, config: dict, baseline: Path, ablation: str) -> dict:
+    reference = json.loads(baseline.read_text(encoding="utf-8"))
+    verify_recipe(reference, recipe)
+    section, key, value = ABLATIONS[ablation]
+    training = recipe["training"] | {"iterations": 800}
+    expected = recipe | {"training": training, section: recipe[section] | {key: value}}
+    if "physics" in reference and config.get("physics") != reference["physics"]:
+        raise ValueError("Physics settings differ from the baseline")
+    for name in ("control", "policy", "environment", "terrain", "ppo"):
+        requested = reference[name].copy()
+        if name == section:
+            requested[key] = value
+        observed = config[name].copy()
+        if name == "ppo":
+            observed.setdefault("sagittal_augmentation", False)
+        if observed != requested:
+            mismatches = sorted(
+                k
+                for k in observed.keys() | requested.keys()
+                if k not in observed or k not in requested or observed[k] != requested[k]
+            )
+            raise ValueError(f"Unexpected {name} differences from the baseline: {mismatches}")
+    return expected
+
+
+def inspect_run(
+    directory: Path,
+    update: int,
+    expected_sha256: str | None = None,
+    *,
+    ablation: str | None = None,
+    baseline_config: Path | None = None,
+) -> dict:
+    recipe = read_settings(RECIPE)
+    config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
+    if (ablation is None) != (baseline_config is None):
+        raise ValueError("Specify both an ablation and the original run's config.json")
+    if ablation is not None and baseline_config is not None:
+        recipe = ablation_recipe(recipe, config, baseline_config, ablation)
+    verify_recipe(config, recipe)
+    training = recipe["training"]
     if not 0 < update <= training["iterations"] or update % training["checkpoint_every"]:
-        raise ValueError("Choose a saved update from the frozen #409 recipe")
+        raise ValueError("Choose a saved update from the prescribed recipe")
 
     num_envs = training["num_envs"]
     steps = num_envs * training["rollout_steps"]
@@ -136,6 +185,7 @@ def inspect_run(directory: Path, update: int, expected_sha256: str | None = None
         "obstacle_speed": (speeds, "lane_exits"),
     }
     obstacle_reports = {}
+    maneuvers_enabled = recipe["terrain"]["maneuver_fraction"] > 0
     with (directory / "training.jsonl").open(encoding="utf-8") as stream:
         for i in range(1, update + 1):
             line = stream.readline()
@@ -209,7 +259,13 @@ def inspect_run(directory: Path, update: int, expected_sha256: str | None = None
                 else:
                     detail["layout_ids"] = layouts
                 obstacle_reports[group] = detail
-            coverage = terrain["maneuver_command_steps"]
+            coverage = terrain.get("maneuver_command_steps")
+            if not maneuvers_enabled:
+                if "maneuver_command_steps" in terrain:
+                    raise ValueError(f"Disabled maneuvers logged at update {i}")
+                continue
+            if coverage is None:
+                raise ValueError(f"Missing maneuver command steps at update {i}")
             if coverage.keys() != totals.keys():
                 raise ValueError(f"Unexpected maneuver terrains at update {i}")
             for kind, counts in coverage.items():
@@ -241,6 +297,7 @@ def inspect_run(directory: Path, update: int, expected_sha256: str | None = None
         if actual != target or config[name] != expected_json:
             raise ValueError(f"Checkpoint or run {name} settings differ from the recipe")
     return {
+        **({"ablation": ablation} if ablation is not None else {}),
         "device": config["device"],
         "genesis_version": config["genesis_version"],
         "torch_version": config["torch_version"],
@@ -271,9 +328,17 @@ def main():
     parser.add_argument("run", type=Path)
     parser.add_argument("update", type=int, help="Checkpoint update to verify")
     parser.add_argument("--expected-sha256", help="Compare with the producer's checkpoint hash")
+    parser.add_argument("--ablation", choices=ABLATIONS, help="Select a #446 800-update ablation")
+    parser.add_argument("--baseline-config", type=Path, help="Original #409 run's config.json")
     args = parser.parse_args()
     try:
-        result = inspect_run(args.run, args.update, args.expected_sha256)
+        result = inspect_run(
+            args.run,
+            args.update,
+            args.expected_sha256,
+            ablation=args.ablation,
+            baseline_config=args.baseline_config,
+        )
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2, allow_nan=False))

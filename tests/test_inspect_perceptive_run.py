@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+from copy import deepcopy
 from dataclasses import asdict
 from hashlib import file_digest
 from pathlib import Path
@@ -88,6 +89,33 @@ def test_inspector_distinguishes_maneuver_exposure_and_course_progress(tmp_path)
     assert "obstacle_speed" not in result
     with pytest.raises(ValueError, match="SHA-256 differs"):
         inspect.inspect_run(tmp_path, 100, "0" * 64)
+
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps(config), encoding="utf-8")
+    for ablation, (section, key, value) in inspect.ABLATIONS.items():
+        candidate = deepcopy(config)
+        candidate["training"]["iterations"] = 800
+        candidate[section][key] = value
+        variant_rows = deepcopy(rows)
+        if ablation == "no-sagittal":
+            candidate[section].pop(key)
+        if ablation == "no-maneuvers":
+            for variant_row in variant_rows:
+                variant_row["terrain"].pop("maneuver_command_steps")
+        (tmp_path / "config.json").write_text(json.dumps(candidate), encoding="utf-8")
+        log.write_text("".join(json.dumps(row) + "\n" for row in variant_rows), encoding="utf-8")
+        options = {"ablation": ablation, "baseline_config": baseline}
+        result = inspect.inspect_run(tmp_path, 100, expected_hash, **options)
+        assert result["ablation"] == ablation
+        if ablation == "no-maneuvers":
+            assert all(
+                not any(counts.values()) for counts in result["maneuver_command_steps"].values()
+            )
+        candidate["environment"]["directional_progress"] = 0.99
+        (tmp_path / "config.json").write_text(json.dumps(candidate), encoding="utf-8")
+        with pytest.raises(ValueError, match="directional_progress"):
+            inspect.inspect_run(tmp_path, 100, expected_hash, **options)
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
 
     for update, record in enumerate(rows, 1):
         terrain = record["terrain"]

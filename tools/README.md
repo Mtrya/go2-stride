@@ -59,6 +59,22 @@ update. A null means the event has no supporting log entry through that update. 
 can begin before a crossing completes, so use the development evaluation to measure policy
 behavior.
 
+For the three 800-update [#446 ablations](https://github.com/Mtrya/go2-stride/issues/446),
+pass the original published `config.json` and select `no-hip`, `no-maneuvers`, or
+`no-sagittal`. The verifier checks that the resolved control, policy, environment,
+terrain, and PPO settings differ only at the selected setting. It also checks
+the 800-update budget and compares the baseline's recorded physics settings.
+Evaluate the fixed development `stand` case with
+the same checkpoint to measure stationary support.
+
+```sh
+uv run --locked python tools/inspect_perceptive_run.py "$ARM_DIR" 500 \
+  --ablation no-maneuvers --baseline-config "$BASELINE_DIR/config.json" \
+  --expected-sha256 "$HASH"
+uv run --locked python tools/eval_acceptance.py "$ARM_DIR/policy-0500.pt" dev-stand-0500 \
+  --split dev --case stand --no-video
+```
+
 When the log includes the obstacle breakdown, the verifier reports first crossing updates
 and cumulative results by layout and by commanded speed. It also sums sampled command steps
 for each speed. These are separate breakdowns; the training log does not report results for

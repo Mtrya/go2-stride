@@ -75,6 +75,18 @@ uv run --locked python tools/eval_acceptance.py "$ARM_DIR/policy-0500.pt" dev-st
   --split dev --case stand --no-video
 ```
 
+For the #446 1,024-environment run, use the producer's declared PPO minibatch
+size as `N`. The verifier compares the resolved settings to the original
+run, allowing the new environment count, 300-update budget and stated
+minibatch size. It totals the realized command counts from each rollout.
+Update 100 has the same 2,457,600 transitions as the original update 800.
+
+```sh
+uv run --locked python tools/inspect_perceptive_run.py "$BATCH_DIR" 100 \
+  --batch-minibatch-size "$N" --baseline-config "$BASELINE_DIR/config.json" \
+  --expected-sha256 "$HASH"
+```
+
 When the log includes the obstacle breakdown, the verifier reports first crossing updates
 and cumulative results by layout and by commanded speed. It also sums sampled command steps
 for each speed. These are separate breakdowns; the training log does not report results for

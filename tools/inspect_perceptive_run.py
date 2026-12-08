@@ -23,6 +23,16 @@ ABLATIONS = {
     "no-maneuvers": ("terrain", "maneuver_fraction", 0.0),
     "no-sagittal": ("ppo", "sagittal_augmentation", False),
 }
+COMMAND_MODES = (
+    "stop",
+    "forward",
+    "left",
+    "turn_left",
+    "backward",
+    "right",
+    "turn_right",
+    "combined",
+)
 
 
 def verify_course_manifest(courses: list, recipe: dict) -> int:
@@ -119,11 +129,22 @@ def verify_recipe(config: dict, recipe: dict) -> None:
                 raise ValueError(f"Run settings differ from the recipe at {section}.{key}")
 
 
-def ablation_recipe(recipe: dict, config: dict, baseline: Path, ablation: str) -> dict:
+def comparison_recipe(
+    recipe: dict,
+    config: dict,
+    baseline: Path,
+    *,
+    ablation: str | None,
+    batch_minibatch_size: int | None,
+) -> dict:
     reference = json.loads(baseline.read_text(encoding="utf-8"))
     verify_recipe(reference, recipe)
-    section, key, value = ABLATIONS[ablation]
-    training = recipe["training"] | {"iterations": 800}
+    if ablation is None:
+        section, key, value = "ppo", "minibatch_size", batch_minibatch_size
+        training = recipe["training"] | {"num_envs": 1024, "iterations": 300}
+    else:
+        section, key, value = ABLATIONS[ablation]
+        training = recipe["training"] | {"iterations": 800}
     expected = recipe | {"training": training, section: recipe[section] | {key: value}}
     if "physics" in reference and config.get("physics") != reference["physics"]:
         raise ValueError("Physics settings differ from the baseline")
@@ -151,13 +172,22 @@ def inspect_run(
     *,
     ablation: str | None = None,
     baseline_config: Path | None = None,
+    batch_minibatch_size: int | None = None,
 ) -> dict:
     recipe = read_settings(RECIPE)
     config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
-    if (ablation is None) != (baseline_config is None):
-        raise ValueError("Specify both an ablation and the original run's config.json")
-    if ablation is not None and baseline_config is not None:
-        recipe = ablation_recipe(recipe, config, baseline_config, ablation)
+    if batch_minibatch_size is not None and (batch_minibatch_size <= 0 or ablation is not None):
+        raise ValueError("A batch comparison requires a positive minibatch size and no ablation")
+    if (ablation is not None or batch_minibatch_size is not None) != (baseline_config is not None):
+        raise ValueError("Specify a comparison and the original run's config.json together")
+    if baseline_config is not None:
+        recipe = comparison_recipe(
+            recipe,
+            config,
+            baseline_config,
+            ablation=ablation,
+            batch_minibatch_size=batch_minibatch_size,
+        )
     verify_recipe(config, recipe)
     training = recipe["training"]
     if not 0 < update <= training["iterations"] or update % training["checkpoint_every"]:
@@ -186,6 +216,8 @@ def inspect_run(
     }
     obstacle_reports = {}
     maneuvers_enabled = recipe["terrain"]["maneuver_fraction"] > 0
+    command_totals = Counter()
+    command_counts_present = batch_minibatch_size is not None
     with (directory / "training.jsonl").open(encoding="utf-8") as stream:
         for i in range(1, update + 1):
             line = stream.readline()
@@ -194,6 +226,19 @@ def inspect_run(
             row = json.loads(line)
             if row["iteration"] != i or row["transitions"] != i * steps:
                 raise ValueError(f"Unexpected iteration or transition count at update {i}")
+            commands = row.get("command_step_counts")
+            if i == 1 and commands is not None:
+                command_counts_present = True
+            if (commands is not None) != command_counts_present:
+                raise ValueError(f"Inconsistent command step counts at update {i}")
+            if commands is not None:
+                if (
+                    commands.keys() != set(COMMAND_MODES)
+                    or any(type(n) is not int or n < 0 for n in commands.values())
+                    or sum(commands.values()) != steps
+                ):
+                    raise ValueError(f"Invalid command step counts at update {i}")
+                command_totals.update(commands)
             noise = row["height_scan_noise"]
             if not isclose(noise["scale"], min((i - 1) / ramp_updates, 1.0)):
                 raise ValueError(f"Incorrect height noise ramp at update {i}")
@@ -298,6 +343,12 @@ def inspect_run(
             raise ValueError(f"Checkpoint or run {name} settings differ from the recipe")
     return {
         **({"ablation": ablation} if ablation is not None else {}),
+        **(
+            {"batch_minibatch_size": batch_minibatch_size}
+            if batch_minibatch_size is not None
+            else {}
+        ),
+        **({"command_step_counts": dict(command_totals)} if command_counts_present else {}),
         "device": config["device"],
         "genesis_version": config["genesis_version"],
         "torch_version": config["torch_version"],
@@ -328,7 +379,16 @@ def main():
     parser.add_argument("run", type=Path)
     parser.add_argument("update", type=int, help="Checkpoint update to verify")
     parser.add_argument("--expected-sha256", help="Compare with the producer's checkpoint hash")
-    parser.add_argument("--ablation", choices=ABLATIONS, help="Select a #446 800-update ablation")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument(
+        "--ablation", choices=ABLATIONS, help="Select a #446 800-update ablation"
+    )
+    comparison.add_argument(
+        "--batch-minibatch-size",
+        type=int,
+        metavar="N",
+        help="Verify the #446 1024-environment comparison with the declared PPO minibatch size",
+    )
     parser.add_argument("--baseline-config", type=Path, help="Original #409 run's config.json")
     args = parser.parse_args()
     try:
@@ -338,6 +398,7 @@ def main():
             args.expected_sha256,
             ablation=args.ablation,
             baseline_config=args.baseline_config,
+            batch_minibatch_size=args.batch_minibatch_size,
         )
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         parser.error(str(error))

@@ -117,6 +117,36 @@ def test_inspector_distinguishes_maneuver_exposure_and_course_progress(tmp_path)
             inspect.inspect_run(tmp_path, 100, expected_hash, **options)
     (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
 
+    candidate = deepcopy(config)
+    candidate["training"].update(num_envs=1024, iterations=300)
+    candidate["ppo"]["minibatch_size"] = 4096
+    (tmp_path / "config.json").write_text(json.dumps(candidate), encoding="utf-8")
+    batch_rows = deepcopy(rows)
+    for batch_row in batch_rows:
+        batch_row["transitions"] *= 8
+        batch_row["height_scan_noise"]["active_modes"] = [688, 272, 64]
+        batch_row["terrain"]["level_counts"][0][0] += 896
+        batch_row["command_step_counts"] = dict.fromkeys(inspect.COMMAND_MODES, 0)
+        batch_row["command_step_counts"].update(stop=100, forward=24_476)
+    log.write_text("".join(json.dumps(row) + "\n" for row in batch_rows), encoding="utf-8")
+    options = {"batch_minibatch_size": 4096, "baseline_config": baseline}
+    batch = inspect.inspect_run(tmp_path, 100, expected_hash, **options)
+    assert batch["verified_transitions"] == 2_457_600
+    assert batch["command_step_counts"]["forward"] == 2_447_600
+    with pytest.raises(ValueError, match="minibatch_size"):
+        inspect.inspect_run(tmp_path, 100, baseline_config=baseline, batch_minibatch_size=1024)
+    candidate["terrain"]["stair_rises_m"][0] = 0.030
+    (tmp_path / "config.json").write_text(json.dumps(candidate), encoding="utf-8")
+    with pytest.raises(ValueError, match="stair_rises_m"):
+        inspect.inspect_run(tmp_path, 100, **options)
+    candidate["terrain"]["stair_rises_m"][0] = recipe["terrain"]["stair_rises_m"][0]
+    (tmp_path / "config.json").write_text(json.dumps(candidate), encoding="utf-8")
+    batch_rows[35]["command_step_counts"]["forward"] -= 1
+    log.write_text("".join(json.dumps(row) + "\n" for row in batch_rows), encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid command step counts at update 36"):
+        inspect.inspect_run(tmp_path, 100, **options)
+    (tmp_path / "config.json").write_text(json.dumps(config), encoding="utf-8")
+
     for update, record in enumerate(rows, 1):
         terrain = record["terrain"]
         crossings = int(update >= 75)

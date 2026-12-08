@@ -104,14 +104,27 @@ MUJOCO_GL=egl uv run --locked python tools/eval_acceptance.py \
 
 ## 阶段 D：只改高度的隔离验证
 
-为了把高度改动与停步改动分开，从同一个 `policy-0600` 起一个只改高度的 300 次精调（[configs/stage-d-height-only.toml](../../configs/stage-d-height-only.toml)）：`base_height_range_m = [0.16, 0.32]`、`base_height = 7.0`，`stand_still` 与 `maneuver_fraction` 保持阶段 B 的 0.8 / 0.12，其余不变。逐检查点评开发集，并复核 0.4 m/s 录像。
+为了把高度改动与停步改动分开，从同一个 `policy-0600` 起一个只改高度的 300 次精调（[configs/stage-d-height-only.toml](../../configs/stage-d-height-only.toml)）：`base_height_range_m = [0.16, 0.32]`、`base_height = 7.0`，`stand_still` 与 `maneuver_fraction` 保持阶段 B 的 0.8 / 0.12，其余不变。
+
+检查点 0100/0200/0300 都是 **7/17**；候选 `policy-0200`（SHA-256 `b7e0c9d8…fffb2835`）通过 `stand`、`stop-after-lateral`、`stop-after-yaw`、`walk-and-trot`、`running-stop`、`six-directions`、`push-left`，`speed-change` 只差 `turn-running/vy_rmse`；补充诊断 `stairs-down` 与 `sprint-stop` 都通过。
+
+高度部分跟踪：0.18/0.24/0.27/0.31 m 指令实测 0.293/0.297/0.300/0.304 m；`crouch`/`low-walk` 的高度 RMSE 约 0.13 m，`rise-while-walking` 0.044 m。坡面、起伏、碎块、低/高摩擦都跑完路线，仍只差地形停步；台阶停在 120 mm 第一级。
+
+关键负结果是低速步态：三视角录像里 0.4 m/s 仍是快速拖步的四拍爬行，离地低、脚尖刮地，缺少周期性摆动屈腿与对角配合。接触统计从阶段 C 的 67.5% 四足着地降到 44%，但仍不是可用的小跑。`stand_still`/`maneuver_fraction` 已保持阶段 B，退化仍出现，说明问题来自高度项/高度范围本身。对比之下，阶段 B 的 `policy-0600` 在 0.4 m/s 是干净的对称对角小跑，只是高度不跟踪。
+
+结论：用 `base_height` 权重（6–8）加放宽高度范围的直接方式，会把低速步态拉向四拍爬行；继续加大权重预计只会更差。高度控制需要解耦的做法（只在蹲起/高度指令样本上更新，或单独的高度条件模块），不应继续在主策略上加权。
+
+## 演示入口
+
+零参数 `uv run go2-demo` 现在默认解析到最新的、带 `go2-demo.json` 标记的 GitHub Release。阶段 B 的干净步态候选 `policy-0600` 已加标记并实测：解析到 `go2-463-stage-b`、校验 SHA-256、在六类地形上跑通冒烟。阶段 C/D 的候选没有加标记，因为低速步态不达标。
 
 ## 结论与下一步
 
 1. 阶段 A 越过“原地冻结”，阶段 B 把平地能力补齐：0.4–1.2 m/s 跟踪误差在 0.03 m/s 内，倒走 −0.89/−0.99，2.0 m/s 出现真实腾空相；坡面、起伏、碎块与两种摩擦地形都能跑完路线，`sprint-stop` 通过。
 2. 开发集从阶段 A 的 1/17 提升到阶段 B 的 8/17。剩余缺口按影响排序：地形停步（5 项地形只差这一条）、120 mm 台阶路线、130 mm 障碍路线、`height` 指令、`push-forward` 扰动恢复、`extreme` 极限指令。
 3. 最终检查点会退化：`policy-0800` 从 8/17 掉到 1/17，表现为走完后零指令停不住。后续训练固定“逐检查点评开发集、择优发布”，不默认取最后一点。
-4. 阶段 C 把开发集推到 9/17，`stairs-down` 与 `sprint-stop` 通过，高度开始跟踪，但 0.4 m/s 退化成四拍爬行；阶段 D 只保留高度改动，验证能否在不牺牲低速步态的前提下保留这些收益。
+4. 阶段 C 把开发集推到 9/17、`stairs-down`/`sprint-stop` 通过、高度部分跟踪，但 0.4 m/s 退化成四拍爬行。阶段 D 只保留高度改动，0.4 m/s 仍退化，说明高度项本身与低速步态冲突。
+5. 当前干净步态基线仍是阶段 B 的 `policy-0600`（8/17），已作为零参数演示的最新权重；高度控制需要独立的解耦方案，不再在主策略上加大 `base_height`。
 
 ## 产物
 
@@ -123,3 +136,4 @@ MUJOCO_GL=egl uv run --locked python tools/eval_acceptance.py \
 - 阶段 B 开发集报告与补充诊断：同一 Release 的 `stage-b-dev.tar.gz`、`stage-b-extra.tar.gz`
 - 阶段 B 三视角录像：`front/side/rear-{0.4,1.2,2}.mp4`（0.4/1.2/2.0 m/s）
 - 阶段 C 权重与报告：[go2-463-stage-c](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-c)，候选 `policy-0200.pt` SHA-256 `35d58f542af0500e02b57f2bf067790023c7d39fe7a936875c90f7323b44bfdb`
+- 阶段 D 权重与报告：[go2-463-stage-d](https://github.com/Mtrya/go2-stride/releases/tag/go2-463-stage-d)，候选 `policy-0200.pt` SHA-256 `b7e0c9d8d38db6a84e2b604e438deee15b535e81c73c6c772ec2ce7cfffb2835`

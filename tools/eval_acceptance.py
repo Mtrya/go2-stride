@@ -54,6 +54,17 @@ class Case:
     supplementary: bool = False
     scene: str | None = None
     scene_overrides: dict | None = None
+    descending: bool = False
+
+
+STAIRS_DOWN = Case(
+    "stairs",
+    (("stand", STOP), ("descent", CommandSegment(7, 0.34, 0, 0)), ("stand", STOP)),
+    route=True,
+    supplementary=True,
+    scene="stairs-down",
+    descending=True,
+)
 
 
 def cases(split: str) -> dict[str, Case]:
@@ -348,15 +359,24 @@ def evaluate_case(
         scene_dir / "scene.xml"
         if scene_dir.is_dir()
         else generate_terrain(
-            scene_dir, case.terrain, SPLITS[split], parameter_overrides=case.scene_overrides or {}
+            scene_dir,
+            case.terrain,
+            SPLITS[split],
+            parameter_overrides=case.scene_overrides or {},
+            descending=case.descending,
         )
     )
     scenario = json.loads((scene.parent / "terrain.json").read_text())
-    schedule = tuple(segment for _, segment in case.segments)
+    schedule = tuple(
+        replace(segment, target_base_height_m=STANDING_HEIGHT_TARGET_M)
+        if phase == "rise" and segment.target_base_height_m is None
+        else segment
+        for phase, segment in case.segments
+    )
     feet: list[FootSample] = []
     motion: list[MotionSample] = []
     clearance: list[ObstacleClearance] | None = (
-        [] if case.terrain in ("stairs", "obstacles") else None
+        [] if case.terrain in ("stairs", "obstacles") and not case.descending else None
     )
     contacts: list[ObstacleContact] = []
     rollout, trajectory = evaluate_policy_in_mujoco(
@@ -372,6 +392,7 @@ def evaluate_case(
         obstacle_clearance=clearance,
         lateral_push=case.push,
         friction_scale=case.friction_scale,
+        spawn_surface_height_m=scenario.get("spawn_surface_height_m", 0.0),
     )
     save_trajectory_csv(output / "velocity.csv", trajectory)
     save_foot_trajectory_csv(output / "feet.csv", feet)
@@ -519,13 +540,15 @@ def evaluate_case(
             flat_forward_height=flat_forward_height,
             lateral_push=case.push,
             friction_scale=case.friction_scale,
+            spawn_surface_height_m=scenario.get("spawn_surface_height_m", 0.0),
         )
     payload = asdict(rollout)
     payload["scene_path"] = str(scene.relative_to(output.parent))
     return {
         "passed": not reasons,
         "reasons": reasons,
-        "protocol": asdict(case),
+        "protocol": {key: value for key, value in asdict(case).items() if key != "descending"}
+        | ({"descending": True} if case.descending else {}),
         "scenario": scenario,
         "rollout": payload,
         "clearance": asdict(clearance[0]) if clearance else None,
@@ -541,7 +564,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("output", type=Path)
     parser.add_argument("--split", choices=SPLITS, default="dev")
     parser.add_argument(
-        "--case", choices=cases("dev"), action="append", help="Repeat to select multiple cases"
+        "--case",
+        choices=(*cases("dev"), "stairs-down"),
+        action="append",
+        help="Repeat to select multiple cases; stairs-down is an opt-in development diagnostic",
     )
     video_options = parser.add_mutually_exclusive_group()
     video_options.add_argument("--no-video", action="store_true", help="Skip rendering videos")
@@ -554,6 +580,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Replace forward geometry with a flat surface under the base",
     )
     args = parser.parse_args(argv)
+    if args.split != "dev" and "stairs-down" in (args.case or ()):
+        parser.error("stairs-down is available only on the development split")
     policy, control = load_mujoco_policy(args.checkpoint)
     if args.flat_forward_height and not policy.config.forward_height_probes_m:
         parser.error("--flat-forward-height requires a checkpoint with forward height probes")
@@ -561,8 +589,11 @@ def main(argv: list[str] | None = None) -> int:
     with args.checkpoint.open("rb") as checkpoint:
         digest = file_digest(checkpoint, "sha256").hexdigest()
     available = cases(args.split)
+    selected = args.case or tuple(available)
+    if "stairs-down" in selected:
+        available["stairs-down"] = STAIRS_DOWN
     results = {}
-    for name in dict.fromkeys(args.case or available):
+    for name in dict.fromkeys(selected):
         results[name] = evaluate_case(
             available[name],
             policy,
@@ -587,7 +618,7 @@ def main(argv: list[str] | None = None) -> int:
         "terrain": ("ramp", "stairs", "obstacles", "rough", "rubble"),
         "perturbation": ("push-left", "push-forward", "low-friction", "high-friction"),
         "operator": ("extreme",),
-        "supplementary": ("ramp-platform",),
+        "supplementary": ("ramp-platform", "stairs-down"),
     }
     grouped = {
         name: {

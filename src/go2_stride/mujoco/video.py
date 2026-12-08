@@ -1,7 +1,10 @@
 """Write a side view of the Go2 rollout using MuJoCo and FFmpeg."""
 
+from contextlib import ExitStack
+from os import name as os_name
 from pathlib import Path
 from subprocess import PIPE, Popen
+from tempfile import TemporaryDirectory
 
 import mujoco
 import numpy as np
@@ -25,8 +28,13 @@ class FollowVideo:
             raise FileExistsError(self.path)
         self.model.vis.global_.offwidth = self.width
         self.model.vis.global_.offheight = self.height
-        self.renderer = mujoco.Renderer(self.model, height=self.height, width=self.width)
-        try:
+        with ExitStack() as resources:
+            staging = resources.enter_context(
+                TemporaryDirectory(prefix=".recording-", dir=self.path.parent)
+            )
+            self._staged_path = Path(staging) / self.path.name
+            self.renderer = mujoco.Renderer(self.model, height=self.height, width=self.width)
+            resources.callback(self.renderer.close)
             self.encoder = Popen(
                 [
                     "ffmpeg",
@@ -48,13 +56,12 @@ class FollowVideo:
                     "libx264",
                     "-pix_fmt",
                     "yuv420p",
-                    str(self.path),
+                    str(self._staged_path),
                 ],
                 stdin=PIPE,
             )
-        except BaseException:
-            self.renderer.close()
-            raise
+            self._resources = resources.pop_all()
+        self._wrote_frame = False
         return self
 
     def write(self, data: mujoco.MjData, base_pos_m: np.ndarray) -> None:
@@ -63,12 +70,25 @@ class FollowVideo:
         mujoco.mj_kinematics(self.model, data)
         self.renderer.update_scene(data, camera=self.camera)
         self.encoder.stdin.write(self.renderer.render().tobytes())
+        self._wrote_frame = True
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
-        try:
-            self.encoder.stdin.close()
-        finally:
-            status = self.encoder.wait()
-            self.renderer.close()
-        if status and exc_type is None:
-            raise RuntimeError(f"FFmpeg exited with status {status} while writing {self.path}")
+        with self._resources:
+            try:
+                self.encoder.stdin.close()
+            except BrokenPipeError:
+                if exc_type is None:
+                    raise
+            finally:
+                status = self.encoder.wait()
+            if exc_type is not None:
+                return
+            if status:
+                raise RuntimeError(f"FFmpeg exited with status {status} while writing {self.path}")
+            if not self._wrote_frame:
+                return
+            # Windows rename refuses to replace a destination, while POSIX rename overwrites it.
+            if os_name == "nt":
+                self._staged_path.rename(self.path)
+            else:
+                self.path.hardlink_to(self._staged_path)

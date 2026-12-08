@@ -91,7 +91,13 @@ def test_inspector_distinguishes_maneuver_exposure_and_course_progress(tmp_path)
         inspect.inspect_run(tmp_path, 100, "0" * 64)
 
     baseline = tmp_path / "baseline.json"
-    baseline.write_text(json.dumps(config), encoding="utf-8")
+    legacy = deepcopy(config)
+    for section, fields in inspect.LEGACY_DEFAULTS.items():
+        for field in fields:
+            legacy[section].pop(field, None)
+    baseline.write_text(json.dumps(legacy), encoding="utf-8")
+    (tmp_path / "config.json").write_text(json.dumps(legacy), encoding="utf-8")
+    assert inspect.inspect_run(tmp_path, 100, expected_hash) == result
     for ablation, (section, key, value) in inspect.ABLATIONS.items():
         candidate = deepcopy(config)
         candidate["training"]["iterations"] = 800
@@ -135,6 +141,11 @@ def test_inspector_distinguishes_maneuver_exposure_and_course_progress(tmp_path)
     assert batch["command_step_counts"]["forward"] == 2_447_600
     with pytest.raises(ValueError, match="minibatch_size"):
         inspect.inspect_run(tmp_path, 100, baseline_config=baseline, batch_minibatch_size=1024)
+    candidate["terrain"]["downhill_fraction"] = 0.25
+    (tmp_path / "config.json").write_text(json.dumps(candidate), encoding="utf-8")
+    with pytest.raises(ValueError, match="downhill_fraction"):
+        inspect.inspect_run(tmp_path, 100, **options)
+    candidate["terrain"].pop("downhill_fraction")
     candidate["terrain"]["stair_rises_m"][0] = 0.030
     (tmp_path / "config.json").write_text(json.dumps(candidate), encoding="utf-8")
     with pytest.raises(ValueError, match="stair_rises_m"):

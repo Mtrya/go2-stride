@@ -63,7 +63,8 @@ def verify_full_suite(report, arm, directory):
         item = results[name]
         if item["rollout"] is None:
             raise ValueError(f"{arm}/{name}: case was not executed")
-        if item["protocol"] != json.loads(json.dumps(asdict(case))):
+        protocol = {"descending": False, **item["protocol"]}
+        if protocol != json.loads(json.dumps(asdict(case))):
             raise ValueError(f"{arm}/{name}: does not use the fixed protocol")
         parameters = replace(defaults, **(case.scene_overrides or {}))
         _, goal = terrain_course(case.terrain, parameters, seed)

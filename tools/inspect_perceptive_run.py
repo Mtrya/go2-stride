@@ -10,6 +10,7 @@ from pathlib import Path
 
 from go2_stride.genesis.continuation import build_model_settings, read_settings
 from go2_stride.genesis.terrain_commands import ManeuverPhase
+from go2_stride.interface import ControlConfig
 from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, terrain_course
 from go2_stride.perception import HEIGHT_PROBES_M
 from go2_stride.rl.policy import load_policy
@@ -33,6 +34,27 @@ COMMAND_MODES = (
     "turn_right",
     "combined",
 )
+
+
+LEGACY_DEFAULTS = {
+    "control": {
+        "standing_height_target_m": ControlConfig.standing_height_target_m,
+        "standing_spawn_height_m": ControlConfig.standing_spawn_height_m,
+    },
+    "environment": {
+        "sprint_min_forward_m_s": None,
+        "sprint_base_height_scale": 1.0,
+        "sprint_vertical_velocity_scale": 1.0,
+    },
+    "terrain": {"downhill_fraction": 0.0},
+}
+
+
+def with_legacy_defaults(config: dict) -> dict:
+    """Interpret absent fields using the behavior before they were introduced."""
+    return config | {
+        section: defaults | config[section] for section, defaults in LEGACY_DEFAULTS.items()
+    }
 
 
 def verify_course_manifest(courses: list, recipe: dict) -> int:
@@ -137,7 +159,7 @@ def comparison_recipe(
     ablation: str | None,
     batch_minibatch_size: int | None,
 ) -> dict:
-    reference = json.loads(baseline.read_text(encoding="utf-8"))
+    reference = with_legacy_defaults(json.loads(baseline.read_text(encoding="utf-8")))
     verify_recipe(reference, recipe)
     if ablation is None:
         section, key, value = "ppo", "minibatch_size", batch_minibatch_size
@@ -175,7 +197,9 @@ def inspect_run(
     batch_minibatch_size: int | None = None,
 ) -> dict:
     recipe = read_settings(RECIPE)
-    config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
+    config = with_legacy_defaults(
+        json.loads((directory / "config.json").read_text(encoding="utf-8"))
+    )
     if batch_minibatch_size is not None and (batch_minibatch_size <= 0 or ablation is not None):
         raise ValueError("A batch comparison requires a positive minibatch size and no ablation")
     if (ablation is not None or batch_minibatch_size is not None) != (baseline_config is not None):

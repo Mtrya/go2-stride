@@ -260,6 +260,27 @@ def terrain_course(
     return boxes, x + (params.obstacle_count - 1) * params.obstacle_spacing_m + 0.25
 
 
+def descending_course(
+    kind: str, params: TerrainParameters, seed: int
+) -> tuple[list[TerrainBox], float, float]:
+    """Return a +x descent, its ground-level finish, and the start platform height."""
+    if kind not in ("ramp", "stairs"):
+        raise ValueError("Descending courses require a ramp or stairs")
+    boxes, _ = terrain_course(kind, params, seed)
+    platform = boxes[-1]
+    platform_x, _, platform_z = platform.center_m
+    pivot = platform_x - platform.half_size_m[0] + params.start_x_m
+    descending = [
+        replace(
+            box,
+            center_m=(pivot - box.center_m[0], *box.center_m[1:]),
+            pitch_rad=-box.pitch_rad,
+        )
+        for box in boxes
+    ]
+    return descending, pivot - params.start_x_m + 0.35, platform_z + platform.half_size_m[2]
+
+
 def route_half_width_m(kind: str, params: TerrainParameters) -> float:
     """Return the lateral limit of the course around its centerline."""
     half_width = params.width_m / 2
@@ -288,6 +309,7 @@ def generate_terrain(
     *,
     seed: int | None = None,
     parameter_overrides: dict | None = None,
+    descending: bool = False,
 ) -> Path:
     """Make a portable scene directory with the pinned model, scenario data, and schedules."""
     if kind not in KINDS:
@@ -301,7 +323,10 @@ def generate_terrain(
         raise ValueError("Seed must be nonnegative")
     source = default_go2_scene_path()
     scene = ET.parse(source)
-    boxes, route_goal = terrain_course(kind, params, seed)
+    if descending:
+        boxes, route_goal, spawn_surface = descending_course(kind, params, seed)
+    else:
+        boxes, route_goal = terrain_course(kind, params, seed)
     world = scene.getroot().find("worldbody")
     for box in boxes:
         _add_box(world, box)
@@ -331,6 +356,8 @@ def generate_terrain(
         "route_goal_x_m": route_goal,
         "route_half_width_m": route_half_width_m(kind, params),
     }
+    if descending:
+        metadata["spawn_surface_height_m"] = spawn_surface
     (directory / "terrain.json").write_text(json.dumps(metadata, indent=2) + "\n")
     for filename, commands in (("regular.json", regular), ("extreme.json", extreme)):
         (directory / filename).write_text(

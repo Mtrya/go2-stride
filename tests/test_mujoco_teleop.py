@@ -23,6 +23,13 @@ def test_gamepad_preserves_three_independent_axes_and_center() -> None:
     np.testing.assert_allclose(gamepad_command(0, 1, 0, 1.5), (-1, 0, 0))
 
 
+def test_high_speed_checkpoint_adds_a_forward_only_gear() -> None:
+    gear = teleop.ForwardGear.for_control(ControlConfig(forward_speed_limit_m_s=2.8))
+    gear.shift(1)
+    np.testing.assert_allclose(gamepad_command(0, -1, 0, gear.speed_m_s), (2.8, 0, 0))
+    np.testing.assert_allclose(gamepad_command(0, 1, 0, gear.speed_m_s), (-1, 0, 0))
+
+
 def test_drive_records_sampled_controls_with_the_applied_commands(monkeypatch) -> None:
     def gamepad(*pressed):
         axes = [0.0] * 6

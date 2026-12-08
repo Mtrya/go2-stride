@@ -263,6 +263,28 @@ def test_checkpoint_accepts_high_speed_and_crouch_schedule(tmp_path) -> None:
         assert float(row["meas_base_height_m"]) == pytest.approx(float(row["base_z_m"]))
 
 
+def test_tall_stance_settles_with_four_feet_and_reports_its_target():
+    control = ControlConfig(
+        nominal_joint_pos_rad=(0, 0.69, -1.38) * 4,
+        base_height_range_m=(0.18, 0.32),
+        standing_height_target_m=0.315,
+        standing_spawn_height_m=0.34,
+        forward_speed_limit_m_s=2.8,
+    )
+    policy = ActorCritic(PolicyConfig(actor_obs_size=control.proprioceptive_size))
+    with torch.no_grad():
+        for parameter in policy.actor.parameters():
+            parameter.zero_()
+    feet = []
+    result, trajectory = evaluate_policy_in_mujoco(
+        policy, control, (CommandSegment(2.0, 0, 0, 0),), foot_samples=feet
+    )
+    assert not result.fell
+    assert trajectory[-1].cmd_base_height_m == pytest.approx(0.315)
+    assert 0.31 < trajectory[-1].meas_base_height_m < 0.32
+    assert all(foot.contact for foot in feet[-40:])
+
+
 def test_flat_preview_changes_sensor_input_on_the_same_obstacle_scene(tmp_path) -> None:
     torch.manual_seed(4)
     probes = ((0.35, -0.1), (0.91, 0.1))

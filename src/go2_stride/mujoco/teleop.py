@@ -12,7 +12,7 @@ import glfw
 import mujoco
 import numpy as np
 
-from go2_stride.interface import COMMAND_LIMITS, STANDING_HEIGHT_TARGET_M, ControlConfig
+from go2_stride.interface import COMMAND_LIMITS, ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z
 from go2_stride.mujoco.policy import load_mujoco_policy
 from go2_stride.mujoco.sim import Go2MuJoCoSim
@@ -272,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
     if heights is not None:
         print(
             f"Hold C or gamepad B to crouch to {heights[0]:g} m. "
-            f"Release to stand at {STANDING_HEIGHT_TARGET_M:g} m."
+            f"Release to stand at {control.standing_height_target_m:g} m."
         )
     gear = ForwardGear.for_control(control)
     speeds = ", ".join(f"{i}: {speed:g} m/s" for i, speed in enumerate(gear.speeds, 1))

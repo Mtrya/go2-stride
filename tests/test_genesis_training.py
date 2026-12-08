@@ -1,6 +1,7 @@
 """Exercise scaled and normalized checkpoints through both simulator entry points."""
 
 import json
+from hashlib import sha256
 
 import numpy as np
 import pytest
@@ -43,6 +44,9 @@ normalize_observations = true
     if actor_history == "ssm":
         args.extend(("--actor-history", "ssm", "--history-size", "96"))
     assert train(args) == 0
+    provenance = json.loads((output / "config.json").read_text())
+    assert "initial_checkpoint" not in provenance
+    assert "initial_checkpoint_sha256" not in provenance
     metrics = json.loads((output / "training.jsonl").read_text())
     assert metrics["min_sampled_abs_vx_m_s"] == 0.5
     assert sum(metrics["command_step_counts"].values()) == 32
@@ -57,6 +61,33 @@ normalize_observations = true
     assert policy.critic_normalizer.count.item() == 32
     assert replay([str(checkpoint)]) == 0
     assert '"finite": true' in capsys.readouterr().out
+
+
+def test_tall_nominal_stance_settles_at_normal_height_in_genesis() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.interface import ACTION_SIZE, ControlConfig
+
+    control = ControlConfig(
+        nominal_joint_pos_rad=(0, 0.69, -1.38) * 4,
+        base_height_range_m=(0.16, 0.32),
+        standing_height_target_m=0.315,
+        standing_spawn_height_m=0.34,
+    )
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(1, control, VelocityTrackingConfig(friction_ratio=(1.0, 1.0)))
+        env.commands.zero_()
+        env._height_commands_m.fill_(control.standing_height_target_m)
+        action = torch.zeros(1, ACTION_SIZE)
+        for _ in range(100):
+            transition = env.step(action)
+            assert not transition.terminated.any()
+        assert 0.31 < env.state.base_pos[0, 2].item() < 0.32
+        contact_force = env.robot.get_links_net_contact_force()[0, list(env.feet), 2]
+        assert (contact_force > 0).all()
+    finally:
+        gs.destroy()
 
 
 def test_new_height_target_restarts_the_standing_settle_window() -> None:
@@ -166,6 +197,8 @@ forward_height_encoder_sizes = [8, 4]
     metrics = json.loads((output / "training.jsonl").read_text())
     assert np.isfinite(metrics["posture_reference_mse"])
     provenance = json.loads((output / "config.json").read_text())
+    assert provenance["initial_checkpoint"] == checkpoint.name
+    assert provenance["initial_checkpoint_sha256"] == sha256(checkpoint.read_bytes()).hexdigest()
     assert provenance["actor_reference"]["banks"]["posture"]["frames"] == len(observations)
 
 

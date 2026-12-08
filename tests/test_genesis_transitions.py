@@ -134,22 +134,30 @@ def _batch_task(*, terrain: bool):
     return task
 
 
-@pytest.mark.parametrize("upper", (1.0, 2.0))
+@pytest.mark.parametrize("upper", (1.0, 2.0, 2.8))
 def test_command_floor_uses_each_direction_limit(monkeypatch, upper):
     task = _batch_task(terrain=False)
     task.config = replace(
         task.config,
         command_ranges=((-1.0, upper), (-0.3, 0.3), (-1.2, 1.2)),
         command_min_abs_vx_m_s=0.25,
+        mix_command_axes=True,
+        command_mode_weights=(1, 0, 0, 1, 0),
     )
+    task._command_mode_boundaries = torch.tensor([1, 1, 1, 2, 2])
+    task._command_mode_total = 2
     task.command_low, task.command_high = torch.tensor(task.config.command_ranges).T
     units = torch.tensor([[0.0, 0.5, 0.5], [0.25, 0.5, 0.5], [0.5, 0.5, 0.5], [0.9, 0.5, 0.5]])
     monkeypatch.setattr(torch, "rand_like", lambda _: units)
+    monkeypatch.setattr(torch, "randint", lambda *args, **kwargs: torch.zeros(4, 1))
     task._sample_commands(torch.tensor([True, True, True, True]))
     torch.testing.assert_close(
         task.commands[:, 0], torch.tensor([-1.0, -0.625, 0.25, upper * 0.8 + 0.05])
     )
     torch.testing.assert_close(task.commands[:, 1:], torch.zeros(4, 2))
+    monkeypatch.setattr(torch, "randint", lambda *args, **kwargs: torch.ones(4, 1))
+    task._sample_commands(torch.ones(4, dtype=torch.bool))
+    torch.testing.assert_close(task.commands, torch.zeros(4, 3))
 
 
 def test_hip_position_cost_changes_only_the_moving_reward_rows():
@@ -242,6 +250,41 @@ def test_climb_reward_only_changes_fast_forward_motion_at_nominal_height():
     expected = 0.5 * (0.35 - 0.27) ** 2 - 0.1
     torch.testing.assert_close(delta[:3], torch.zeros(3), rtol=0, atol=0)
     torch.testing.assert_close(delta[3], torch.tensor(expected))
+
+
+def test_sprint_posture_cost_only_relaxes_fast_flat_motion_at_standing_height():
+    baseline = _batch_task(terrain=True)
+    treatment = _batch_task(terrain=True)
+    for task in (baseline, treatment):
+        task.control = replace(
+            task.control, standing_height_target_m=0.32, base_height_range_m=(0.18, 0.32)
+        )
+        task._height_commands_m = torch.tensor([0.32, 0.32, 0.18, 0.32])
+        task.config = replace(task.config, base_height=2.0, vertical_velocity=0.4)
+        task.commands[:, 0] = torch.tensor([0.0, 1.6, 2.8, 2.8])
+        task.terrain.crossing[3] = True
+    treatment.config = replace(
+        treatment.config,
+        sprint_min_forward_m_s=1.6,
+        sprint_base_height_scale=0.5,
+        sprint_vertical_velocity_scale=0.25,
+    )
+    baseline.config = replace(baseline.config, command_hold_s=4.0)
+    treatment.config = replace(treatment.config, command_hold_s=4.0)
+    for task in (baseline, treatment):
+        task.episode_steps.zero_()
+        task.command_steps = 20
+        task.robot.get_links_net_contact_force().zero_()
+    state = baseline.state
+    action = torch.zeros(4, 12)
+    delta = treatment.step(action).reward - baseline.step(action).reward
+    expected = torch.zeros(4)
+    expected[1] = (state.base_pos[1, 2] - 0.32) ** 2 + 0.3 * state.base_velocity[1, 2] ** 2
+    assert expected[1] > 0
+    torch.testing.assert_close(delta, expected)
+    for task in (baseline, treatment):
+        task.commands[:, 0] = 1.0
+    torch.testing.assert_close(treatment.step(action).reward, baseline.step(action).reward)
 
 
 def test_maneuver_honors_terrain_entry_and_updates_bootstrap_commands():

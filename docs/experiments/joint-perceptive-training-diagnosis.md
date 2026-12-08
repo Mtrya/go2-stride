@@ -64,6 +64,17 @@
 
 阶段二恢复了坡面/起伏/碎块的通过并保住了站立与大部分指令跟踪，但 70 mm 台阶没有从阶段一迁移过来——阶段一的课程只到 25 mm。把阶段一延长到 900 次（累计 580 次时：台阶 12 mm 617 次、25 mm 55 次、vx 跟踪 0.222）仍在 45 mm 之前，说明台阶难度需要按课程逐级推进，不能跳档。
 
+**5 级细阶梯**（[configs/stage1-gentle-terrain.toml](../../configs/stage1-gentle-terrain.toml) 的台阶/障碍/起伏改为 12/25/40/55/70 mm、坡面五档，其余不变）：1,200 次训练（600 + 600 续训）后 vx 跟踪 0.214，台阶 12 mm 170、25 mm 1,079、**40 mm 0**；障碍 40 mm 322、55 mm 4；坡面/起伏/碎块均到最高档。40 mm 连续台阶在 1,200 次内仍未通过，而 40 mm 离散障碍可以，差别在连续多级台阶的落脚。
+
+**从 5 级阶梯续训联合特征**（保留阶梯地形，叠加全速段、噪声 100 次升满、地形变指令 0.15、`hip_pos`，各 400 次）：
+
+| 续训 | 训练 crossing（台阶 12/25/40） | vx 跟踪 | 开发集 |
+| --- | --- | ---: | ---: |
+| 第一段 | 124 / 588 / 5 | 0.400 | **3/17**（站立组 3/3） |
+| 第二段 | 102 / 571 / 60 | 0.337 | 2/17（`stand`、`stop-after-yaw`） |
+
+第一段是当前最好成绩：`stand`、`stop-after-lateral`、`stop-after-yaw` 全部通过；其余用例主要差在速度跟踪与地形停步细节（`push-left` 只差 `recover/vx_rmse`），坡面判倒、70 mm 台阶未清障。第二段把台阶 40 mm 的训练通过从 5 次提高到 60 次，但开发集没有稳定收益。
+
 ## 复跑
 
 ```bash
@@ -76,11 +87,12 @@ uv run --locked python tools/eval_acceptance.py runs/stage2/policy-0400.pt runs/
   --split dev --no-video
 ```
 
-阶段一权重、日志与阶段二的 19 份开发集报告已发布：[阶段一](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-gentle)、[阶段二](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2-joint)。
+阶段一权重、日志与阶段二的 19 份开发集报告已发布：[阶段一](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-gentle)、[阶段二](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2-joint)、[5 级阶梯](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-ladder5)、[阶梯续训](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage1-ladder5b)、[联合特征第一段](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2b)、[第二段](https://github.com/Mtrya/go2-stride/releases/tag/go2-446-stage2c)。
 
 ## 待解决
 
-- 台阶与障碍需要更长的分阶段课程（当前只到 25 mm/30 mm），或专门的越障课程；跳档到 70 mm 不会迁移。
-- 全速段（1.5–2.0 m/s 奔跑）与横移在分阶段权重上仍未学会；开发集的 `walk-and-trot`、`six-directions`、`running-stop` 均因此失分。
+- 40 mm 以上连续台阶仍未通过：1,200 次阶梯课程只到 25 mm，联合续训后 40 mm 训练通过 60 次但开发集 70 mm 未清障。需要更长的阶梯课程或专门的台阶课程（例如更窄的档位间距、后足净空项）。
+- 全速段（1.5–2.0 m/s 奔跑）与横移仍未学会；开发集的 `walk-and-trot`、`six-directions`、`running-stop`、`height` 均因此失分。2.0 m/s 的锚定样本只占 10%，可能需要单独的高速阶段。
+- 地形停步（`terrain-stop` 的四足着地、抬脚、关节速度、滑移）在坡面与起伏上仍不达标，是 `ramp`、`rough`、`rubble` 失分的主因之一。
 - 单种子对照不可靠，下一轮对照与最终训练需要至少两个种子。
-- 正式验收（预留集、遮蔽对照、Demo 实装）仍以 #409 为准；本轮没有可冻结的交付权重。
+- 正式验收（预留集、遮蔽对照、Demo 实装）仍以 #409 为准；本轮最好成绩是 3/17，没有可冻结的交付权重。

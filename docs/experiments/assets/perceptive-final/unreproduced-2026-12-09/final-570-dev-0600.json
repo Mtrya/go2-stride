@@ -1,0 +1,5732 @@
+{
+  "checkpoint_sha256": "7364418a4936e6cc92340ae614b25a232196b11018eb0d4ace8d161cbdb3b25c",
+  "split": "dev",
+  "groups": {
+    "standing": {
+      "passed": 3,
+      "total": 3
+    },
+    "speed_and_direction": {
+      "passed": 4,
+      "total": 4
+    },
+    "height": {
+      "passed": 1,
+      "total": 1
+    },
+    "terrain": {
+      "passed": 3,
+      "total": 5
+    },
+    "perturbation": {
+      "passed": 3,
+      "total": 4
+    },
+    "operator": {
+      "passed": 0,
+      "total": 1
+    },
+    "supplementary": {
+      "passed": 1,
+      "total": 1
+    }
+  },
+  "forward_height": "actual",
+  "acceptance": {
+    "passed": 14,
+    "total": 17
+  },
+  "results": {
+    "stand": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "flat",
+        "segments": [
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": false,
+        "terrain_stop": false,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "flat",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 1.2,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/flat/scene.xml",
+        "total_steps": 100,
+        "completed_steps": 100,
+        "survival_time_s": 2.0,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.024710123430058295,
+        "vy_rmse_m_s": 0.0007124802408508032,
+        "wz_rmse_rad_s": 0.0025455630810513144,
+        "distance_xy_m": 0.029325851924614264,
+        "min_base_z_m": 0.293254608098066,
+        "final_base_pos_m": [
+          0.0043538912766819034,
+          -0.0003232402064803647,
+          0.293254608098066
+        ]
+      },
+      "clearance": null,
+      "route_completed": null,
+      "first_obstacle_contact": null,
+      "phases": [
+        {
+          "phase": "stand",
+          "worst_video_frame": 50,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.004437641147655335,
+            "yaw_speed_rms_rad_s": 0.002370425275065681,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.008510714939314934,
+            "support_slip_p95_m_s": 0.0011180839065404434
+          },
+          "reasons": [],
+          "worst_time_s": 1.0200000000000007
+        }
+      ]
+    },
+    "stop-after-lateral": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "flat",
+        "segments": [
+          [
+            "lateral",
+            {
+              "duration_s": 2,
+              "vx_m_s": 0,
+              "vy_m_s": 0.35,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": false,
+        "terrain_stop": false,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "flat",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 1.2,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/flat/scene.xml",
+        "total_steps": 200,
+        "completed_steps": 200,
+        "survival_time_s": 4.0,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.015569255618118744,
+        "vy_rmse_m_s": 0.06900331163184749,
+        "wz_rmse_rad_s": 0.028190416015897123,
+        "distance_xy_m": 0.6737821158126924,
+        "min_base_z_m": 0.29837542065338785,
+        "final_base_pos_m": [
+          0.030532600311410977,
+          0.6616599604867472,
+          0.30139126534895294
+        ]
+      },
+      "clearance": null,
+      "route_completed": null,
+      "first_obstacle_contact": null,
+      "phases": [
+        {
+          "phase": "lateral",
+          "worst_video_frame": 51,
+          "metrics": {
+            "velocity_rmse": [
+              0.015495123171410259,
+              0.01882461060780957,
+              0.03506716574053906
+            ],
+            "stance_fraction_by_foot": [
+              0.88,
+              0.8,
+              0.6,
+              0.66
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.2,
+              0.12
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              5.0,
+              5.0,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.06940215751529348,
+              "FR": 0.06767855811690664,
+              "RL": 0.06897366931366904,
+              "RR": 0.06861984849634961
+            },
+            "support_slip_p95_m_s": 0.5670637325700147,
+            "roll_pitch_rate_rms_rad_s": 0.3090541946227885,
+            "brief_swings_by_foot": [
+              4,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.08,
+              0.06
+            ],
+            "low_swing_clearance_fraction": 0.8679245283018868
+          },
+          "reasons": [],
+          "worst_time_s": 1.0400000000000007
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 150,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.001405934849839948,
+            "yaw_speed_rms_rad_s": 0.0032076330925050562,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.01049317782217183,
+            "support_slip_p95_m_s": 0.0006408821700085021
+          },
+          "reasons": [],
+          "worst_time_s": 3.019999999999889
+        }
+      ]
+    },
+    "stop-after-yaw": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "flat",
+        "segments": [
+          [
+            "yaw",
+            {
+              "duration_s": 2,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": -0.9,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": false,
+        "terrain_stop": false,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "flat",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 1.2,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/flat/scene.xml",
+        "total_steps": 200,
+        "completed_steps": 200,
+        "survival_time_s": 4.0,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.021776464008598815,
+        "vy_rmse_m_s": 0.015037039661442798,
+        "wz_rmse_rad_s": 0.02579540481359703,
+        "distance_xy_m": 0.07414598950138591,
+        "min_base_z_m": 0.298217061022042,
+        "final_base_pos_m": [
+          0.01452463343819677,
+          0.042699313581296354,
+          0.29962446754384225
+        ]
+      },
+      "clearance": null,
+      "route_completed": null,
+      "first_obstacle_contact": null,
+      "phases": [
+        {
+          "phase": "yaw",
+          "worst_video_frame": 53,
+          "metrics": {
+            "velocity_rmse": [
+              0.02200609924949504,
+              0.016770169604378694,
+              0.0251761996633741
+            ],
+            "stance_fraction_by_foot": [
+              1.0,
+              1.0,
+              0.7,
+              1.0
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.0,
+              0.0
+            ],
+            "cadence_hz_by_foot": [
+              0.0,
+              0.0,
+              5.0,
+              0.0
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": 0.04105651529030102,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.5529367342721067,
+            "roll_pitch_rate_rms_rad_s": 0.28916702602627875,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.3
+            ],
+            "low_swing_clearance_fraction": 0.9285714285714286
+          },
+          "reasons": [],
+          "worst_time_s": 1.0800000000000007
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 150,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.0016013699879012828,
+            "yaw_speed_rms_rad_s": 0.006421942047966611,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.009284878547183783,
+            "support_slip_p95_m_s": 0.0006655475920636915
+          },
+          "reasons": [],
+          "worst_time_s": 3.019999999999889
+        }
+      ]
+    },
+    "walk-and-trot": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "flat",
+        "segments": [
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "walk",
+            {
+              "duration_s": 2,
+              "vx_m_s": 0.4,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "trot",
+            {
+              "duration_s": 3,
+              "vx_m_s": 0.9,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": false,
+        "terrain_stop": false,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "flat",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 1.2,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/flat/scene.xml",
+        "total_steps": 450,
+        "completed_steps": 450,
+        "survival_time_s": 9.0,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.10497804134426576,
+        "vy_rmse_m_s": 0.02791230793399867,
+        "wz_rmse_rad_s": 0.029202492779778256,
+        "distance_xy_m": 3.3247468679427037,
+        "min_base_z_m": 0.293254608098066,
+        "final_base_pos_m": [
+          3.2512190452579466,
+          0.061041381870768276,
+          0.2984730853090027
+        ]
+      },
+      "clearance": null,
+      "route_completed": null,
+      "first_obstacle_contact": null,
+      "phases": [
+        {
+          "phase": "stand",
+          "worst_video_frame": 50,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.004437641147655335,
+            "yaw_speed_rms_rad_s": 0.002370425275065681,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.008510714939314934,
+            "support_slip_p95_m_s": 0.0011180839065404434
+          },
+          "reasons": [],
+          "worst_time_s": 1.0200000000000007
+        },
+        {
+          "phase": "walk",
+          "worst_video_frame": 154,
+          "metrics": {
+            "velocity_rmse": [
+              0.016790260830567876,
+              0.03375738636315513,
+              0.030300321126886423
+            ],
+            "stance_fraction_by_foot": [
+              0.86,
+              0.86,
+              0.7,
+              0.7
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.14,
+              0.14
+            ],
+            "cadence_hz_by_foot": [
+              4.0,
+              4.0,
+              4.0,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.08584642753927445,
+              "FR": 0.0807238438697931,
+              "RL": 0.08277150416341071,
+              "RR": 0.08541125257639731
+            },
+            "support_slip_p95_m_s": 0.6328283269585596,
+            "roll_pitch_rate_rms_rad_s": 0.1480878948917915,
+            "brief_swings_by_foot": [
+              1,
+              1,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.0
+            ],
+            "low_swing_clearance_fraction": 1.0
+          },
+          "reasons": [],
+          "worst_time_s": 3.09999999999988
+        },
+        {
+          "phase": "trot",
+          "worst_video_frame": 307,
+          "metrics": {
+            "velocity_rmse": [
+              0.05838523191467349,
+              0.02919133045489157,
+              0.0418028020074245
+            ],
+            "stance_fraction_by_foot": [
+              0.6666666666666666,
+              0.68,
+              0.5466666666666666,
+              0.5466666666666666
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.32,
+              0.3333333333333333
+            ],
+            "cadence_hz_by_foot": [
+              4.0,
+              4.666666666666667,
+              4.666666666666667,
+              4.666666666666667
+            ],
+            "mean_stride_m": {
+              "FL": 0.1794675451961092,
+              "FR": 0.18172585123165216,
+              "RL": 0.1801160447256559,
+              "RR": 0.18058569502714816
+            },
+            "support_slip_p95_m_s": 0.7204165912955078,
+            "roll_pitch_rate_rms_rad_s": 0.28993385427113993,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.013333333333333334,
+              0.0
+            ],
+            "low_swing_clearance_fraction": 0.6637931034482759
+          },
+          "reasons": [],
+          "worst_time_s": 6.159999999999544
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 400,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.006624563738361719,
+            "yaw_speed_rms_rad_s": 0.004545540348751118,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.011473546219924923,
+            "support_slip_p95_m_s": 0.0008187251171572867
+          },
+          "reasons": [],
+          "worst_time_s": 8.019999999999348
+        }
+      ]
+    },
+    "running-stop": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "flat",
+        "segments": [
+          [
+            "walk",
+            {
+              "duration_s": 2,
+              "vx_m_s": 0.4,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "trot",
+            {
+              "duration_s": 2,
+              "vx_m_s": 0.9,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "run",
+            {
+              "duration_s": 2,
+              "vx_m_s": 1.5,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "run",
+            {
+              "duration_s": 2,
+              "vx_m_s": 2,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": false,
+        "terrain_stop": false,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "flat",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 1.2,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/flat/scene.xml",
+        "total_steps": 500,
+        "completed_steps": 500,
+        "survival_time_s": 10.0,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.23365244904176707,
+        "vy_rmse_m_s": 0.032433058962392486,
+        "wz_rmse_rad_s": 0.04369714243882788,
+        "distance_xy_m": 9.377800212667083,
+        "min_base_z_m": 0.29649946294459834,
+        "final_base_pos_m": [
+          9.336405640943244,
+          -0.06347138960928096,
+          0.29820209727993896
+        ]
+      },
+      "clearance": null,
+      "route_completed": null,
+      "first_obstacle_contact": null,
+      "phases": [
+        {
+          "phase": "walk",
+          "worst_video_frame": 69,
+          "metrics": {
+            "velocity_rmse": [
+              0.015039357662495098,
+              0.03195070738104472,
+              0.031070114547459435
+            ],
+            "stance_fraction_by_foot": [
+              0.9,
+              0.84,
+              0.68,
+              0.68
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.16,
+              0.1
+            ],
+            "cadence_hz_by_foot": [
+              4.0,
+              5.0,
+              5.0,
+              4.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.08115710194689299,
+              "FR": 0.08517870570175526,
+              "RL": 0.08426335069508266,
+              "RR": 0.0831759423728397
+            },
+            "support_slip_p95_m_s": 0.6947499349248858,
+            "roll_pitch_rate_rms_rad_s": 0.14673893289801124,
+            "brief_swings_by_foot": [
+              3,
+              2,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.06,
+              0.0
+            ],
+            "low_swing_clearance_fraction": 1.0
+          },
+          "reasons": [],
+          "worst_time_s": 1.400000000000001
+        },
+        {
+          "phase": "trot",
+          "worst_video_frame": 190,
+          "metrics": {
+            "velocity_rmse": [
+              0.05809764433870034,
+              0.02842175865108872,
+              0.04174780212586998
+            ],
+            "stance_fraction_by_foot": [
+              0.68,
+              0.68,
+              0.54,
+              0.56
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.32,
+              0.32
+            ],
+            "cadence_hz_by_foot": [
+              4.0,
+              5.0,
+              5.0,
+              4.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.1802188334132265,
+              "FR": 0.17840470672653203,
+              "RL": 0.18073944932818428,
+              "RR": 0.18064112697977333
+            },
+            "support_slip_p95_m_s": 0.7388388229225059,
+            "roll_pitch_rate_rms_rad_s": 0.28222613485483994,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.02
+            ],
+            "low_swing_clearance_fraction": 0.64
+          },
+          "reasons": [],
+          "worst_time_s": 3.819999999999801
+        },
+        {
+          "phase": "run",
+          "worst_video_frame": 295,
+          "metrics": {
+            "velocity_rmse": [
+              0.06605335490544641,
+              0.032677685329934675,
+              0.03387715132661314
+            ],
+            "stance_fraction_by_foot": [
+              0.6,
+              0.58,
+              0.5,
+              0.48
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.42,
+              0.4
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              4.0,
+              4.0,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.29544011549004173,
+              "FR": 0.2959905199226045,
+              "RL": 0.2955861255639302,
+              "RR": 0.2969773114445339
+            },
+            "support_slip_p95_m_s": 0.8533856762203321,
+            "roll_pitch_rate_rms_rad_s": 0.3905660170246862,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.02,
+              0.02
+            ],
+            "low_swing_clearance_fraction": 0.4222222222222222
+          },
+          "reasons": [],
+          "worst_time_s": 5.91999999999957
+        },
+        {
+          "phase": "run",
+          "worst_video_frame": 383,
+          "metrics": {
+            "velocity_rmse": [
+              0.03622904348458803,
+              0.031464158999356125,
+              0.03922993192552412
+            ],
+            "stance_fraction_by_foot": [
+              0.54,
+              0.58,
+              0.44,
+              0.42
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.42,
+              0.44
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              5.0,
+              5.0,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.3812887651137635,
+              "FR": 0.38278231385619177,
+              "RL": 0.3832129520347112,
+              "RR": 0.3828014523285157
+            },
+            "support_slip_p95_m_s": 0.9528504462958389,
+            "roll_pitch_rate_rms_rad_s": 0.38936659618976827,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.04,
+              0.02
+            ],
+            "low_swing_clearance_fraction": 0.494949494949495
+          },
+          "reasons": [],
+          "worst_time_s": 7.679999999999376
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 450,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.007713676289045097,
+            "yaw_speed_rms_rad_s": 0.010853709744092789,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.01606131621105979,
+            "support_slip_p95_m_s": 0.0008646391597303415
+          },
+          "reasons": [],
+          "worst_time_s": 9.019999999999682
+        }
+      ]
+    },
+    "speed-change": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "flat",
+        "segments": [
+          [
+            "run",
+            {
+              "duration_s": 2,
+              "vx_m_s": 1.6,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "turn-running",
+            {
+              "duration_s": 2,
+              "vx_m_s": 1.6,
+              "vy_m_s": -0.3,
+              "wz_rad_s": 0.9,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "reverse",
+            {
+              "duration_s": 2,
+              "vx_m_s": -0.75,
+              "vy_m_s": 0.0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "lateral",
+            {
+              "duration_s": 2,
+              "vx_m_s": 0,
+              "vy_m_s": 0.35,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": false,
+        "terrain_stop": false,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "flat",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 1.2,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/flat/scene.xml",
+        "total_steps": 500,
+        "completed_steps": 500,
+        "survival_time_s": 10.0,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.32636362017233206,
+        "vy_rmse_m_s": 0.08516488059381108,
+        "wz_rmse_rad_s": 0.08257375990371425,
+        "distance_xy_m": 8.136802145246225,
+        "min_base_z_m": 0.29508487267990413,
+        "final_base_pos_m": [
+          4.665429667000548,
+          0.6897020355707429,
+          0.3004176262565621
+        ]
+      },
+      "clearance": null,
+      "route_completed": null,
+      "first_obstacle_contact": null,
+      "phases": [
+        {
+          "phase": "run",
+          "worst_video_frame": 89,
+          "metrics": {
+            "velocity_rmse": [
+              0.06180164474369516,
+              0.03280255640965087,
+              0.033252816134755045
+            ],
+            "stance_fraction_by_foot": [
+              0.56,
+              0.6,
+              0.48,
+              0.46
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.4,
+              0.42
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              5.0,
+              5.0,
+              4.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.31254579232702523,
+              "FR": 0.31437944690899206,
+              "RL": 0.3140773118172736,
+              "RR": 0.3139267805519978
+            },
+            "support_slip_p95_m_s": 0.8069273084014509,
+            "roll_pitch_rate_rms_rad_s": 0.3794079037899303,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.04,
+              0.02
+            ],
+            "low_swing_clearance_fraction": 0.43010752688172044
+          },
+          "reasons": [],
+          "worst_time_s": 1.8000000000000014
+        },
+        {
+          "phase": "turn-running",
+          "worst_video_frame": 174,
+          "metrics": {
+            "velocity_rmse": [
+              0.054925044360295036,
+              0.04831076631233877,
+              0.08193234312196006
+            ],
+            "stance_fraction_by_foot": [
+              0.52,
+              0.58,
+              0.46,
+              0.48
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.42,
+              0.44
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              5.0,
+              5.0,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.29633861503975745,
+              "FR": 0.34737291897734934,
+              "RL": 0.3135592614420475,
+              "RR": 0.3580240431374526
+            },
+            "support_slip_p95_m_s": 0.7716998107879567,
+            "roll_pitch_rate_rms_rad_s": 0.6309113263864776,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.06,
+              0.02
+            ],
+            "low_swing_clearance_fraction": 0.375
+          },
+          "reasons": [],
+          "worst_time_s": 3.499999999999836
+        },
+        {
+          "phase": "reverse",
+          "worst_video_frame": 251,
+          "metrics": {
+            "velocity_rmse": [
+              0.02946070983911373,
+              0.02967317017922801,
+              0.06817247671082431
+            ],
+            "stance_fraction_by_foot": [
+              0.56,
+              0.62,
+              0.44,
+              0.34
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.32,
+              0.38
+            ],
+            "cadence_hz_by_foot": [
+              4.0,
+              4.0,
+              5.0,
+              4.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.16985709417337533,
+              "FR": 0.1726357684287636,
+              "RL": 0.17179494194171407,
+              "RR": 0.17257190969558464
+            },
+            "support_slip_p95_m_s": 0.6132124373121588,
+            "roll_pitch_rate_rms_rad_s": 0.5067807474178868,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.06,
+              0.1
+            ],
+            "low_swing_clearance_fraction": 0.5050505050505051
+          },
+          "reasons": [],
+          "worst_time_s": 5.039999999999667
+        },
+        {
+          "phase": "lateral",
+          "worst_video_frame": 393,
+          "metrics": {
+            "velocity_rmse": [
+              0.016554582283473066,
+              0.019424649088718455,
+              0.035814423964807024
+            ],
+            "stance_fraction_by_foot": [
+              0.88,
+              0.8,
+              0.6,
+              0.64
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.2,
+              0.12
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              5.0,
+              5.0,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.06931995318855294,
+              "FR": 0.06770383523046944,
+              "RL": 0.06931946298378876,
+              "RR": 0.06867843365067844
+            },
+            "support_slip_p95_m_s": 0.5901103842939907,
+            "roll_pitch_rate_rms_rad_s": 0.3029447410274948,
+            "brief_swings_by_foot": [
+              4,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.08,
+              0.04
+            ],
+            "low_swing_clearance_fraction": 0.8653846153846154
+          },
+          "reasons": [],
+          "worst_time_s": 7.879999999999354
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 450,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.0005869114958153375,
+            "yaw_speed_rms_rad_s": 0.0026865188140180202,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.009964656883320431,
+            "support_slip_p95_m_s": 0.0006299381240572894
+          },
+          "reasons": [],
+          "worst_time_s": 9.019999999999682
+        }
+      ]
+    },
+    "six-directions": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "flat",
+        "segments": [
+          [
+            "forward",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0.6,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "left",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0.35,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "right",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": -0.35,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "left-yaw",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0.9,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "right-yaw",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": -0.9,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "reverse",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": -0.75,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "combined",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": -0.45,
+              "vy_m_s": 0.25,
+              "wz_rad_s": -0.65,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": false,
+        "terrain_stop": false,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "flat",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 1.2,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/flat/scene.xml",
+        "total_steps": 800,
+        "completed_steps": 800,
+        "survival_time_s": 16.0,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.08681522183712202,
+        "vy_rmse_m_s": 0.0716522790247768,
+        "wz_rmse_rad_s": 0.05496508212812317,
+        "distance_xy_m": 5.083129752104107,
+        "min_base_z_m": 0.2968817541380358,
+        "final_base_pos_m": [
+          -0.6274941228482812,
+          0.8557027323754619,
+          0.30108382629264147
+        ]
+      },
+      "clearance": null,
+      "route_completed": null,
+      "first_obstacle_contact": null,
+      "phases": [
+        {
+          "phase": "forward",
+          "worst_video_frame": 59,
+          "metrics": {
+            "velocity_rmse": [
+              0.030982649094860138,
+              0.029322271770637513,
+              0.04213382989651163
+            ],
+            "stance_fraction_by_foot": [
+              0.76,
+              0.72,
+              0.58,
+              0.62
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.28,
+              0.24
+            ],
+            "cadence_hz_by_foot": [
+              4.0,
+              5.0,
+              5.0,
+              4.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.12207895871168854,
+              "FR": 0.12541102799944187,
+              "RL": 0.12479858671935912,
+              "RR": 0.12335011089061076
+            },
+            "support_slip_p95_m_s": 0.5507284471891207,
+            "roll_pitch_rate_rms_rad_s": 0.22469882244807923,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.04,
+              0.04
+            ],
+            "low_swing_clearance_fraction": 0.7846153846153846
+          },
+          "reasons": [],
+          "worst_time_s": 1.2000000000000008
+        },
+        {
+          "phase": "left",
+          "worst_video_frame": 152,
+          "metrics": {
+            "velocity_rmse": [
+              0.016601351818086356,
+              0.01944377512134188,
+              0.03552127528664945
+            ],
+            "stance_fraction_by_foot": [
+              0.88,
+              0.82,
+              0.6,
+              0.64
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.18,
+              0.12
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              5.0,
+              5.0,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.06943709854859367,
+              "FR": 0.06756646768865349,
+              "RL": 0.06897287810292503,
+              "RR": 0.06841082005480967
+            },
+            "support_slip_p95_m_s": 0.5875436877876731,
+            "roll_pitch_rate_rms_rad_s": 0.3143018376625583,
+            "brief_swings_by_foot": [
+              4,
+              1,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.06,
+              0.04
+            ],
+            "low_swing_clearance_fraction": 0.8846153846153846
+          },
+          "reasons": [],
+          "worst_time_s": 3.0599999999998846
+        },
+        {
+          "phase": "right",
+          "worst_video_frame": 282,
+          "metrics": {
+            "velocity_rmse": [
+              0.014157216217930568,
+              0.018287004072985127,
+              0.040260505540408414
+            ],
+            "stance_fraction_by_foot": [
+              0.82,
+              0.88,
+              0.6,
+              0.6
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.12,
+              0.18
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              5.0,
+              5.0,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.07079472410808532,
+              "FR": 0.06819476449673564,
+              "RL": 0.0682272308393032,
+              "RR": 0.06821866595153557
+            },
+            "support_slip_p95_m_s": 0.6225311222232152,
+            "roll_pitch_rate_rms_rad_s": 0.3167033013700867,
+            "brief_swings_by_foot": [
+              1,
+              4,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.06,
+              0.0
+            ],
+            "low_swing_clearance_fraction": 0.8703703703703703
+          },
+          "reasons": [],
+          "worst_time_s": 5.659999999999599
+        },
+        {
+          "phase": "left-yaw",
+          "worst_video_frame": 384,
+          "metrics": {
+            "velocity_rmse": [
+              0.019822508421519985,
+              0.013269884341508146,
+              0.031561879434476275
+            ],
+            "stance_fraction_by_foot": [
+              1.0,
+              1.0,
+              1.0,
+              0.72
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.0,
+              0.0
+            ],
+            "cadence_hz_by_foot": [
+              0.0,
+              0.0,
+              0.0,
+              4.0
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": null,
+              "RR": 0.04116261470416028
+            },
+            "support_slip_p95_m_s": 0.5459903415075252,
+            "roll_pitch_rate_rms_rad_s": 0.3060942227958869,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.28
+            ],
+            "low_swing_clearance_fraction": 0.8571428571428571
+          },
+          "reasons": [],
+          "worst_time_s": 7.699999999999374
+        },
+        {
+          "phase": "right-yaw",
+          "worst_video_frame": 464,
+          "metrics": {
+            "velocity_rmse": [
+              0.01771216170476899,
+              0.014750222625535069,
+              0.02436224599773289
+            ],
+            "stance_fraction_by_foot": [
+              1.0,
+              1.0,
+              0.68,
+              1.0
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.0,
+              0.0
+            ],
+            "cadence_hz_by_foot": [
+              0.0,
+              0.0,
+              4.0,
+              0.0
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": 0.03798113798292301,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.5542753743431783,
+            "roll_pitch_rate_rms_rad_s": 0.2819363219128216,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.32
+            ],
+            "low_swing_clearance_fraction": 1.0
+          },
+          "reasons": [],
+          "worst_time_s": 9.299999999999775
+        },
+        {
+          "phase": "reverse",
+          "worst_video_frame": 562,
+          "metrics": {
+            "velocity_rmse": [
+              0.03224497259949223,
+              0.028819439390394174,
+              0.0670690663572552
+            ],
+            "stance_fraction_by_foot": [
+              0.62,
+              0.56,
+              0.34,
+              0.46
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.4,
+              0.32
+            ],
+            "cadence_hz_by_foot": [
+              4.0,
+              4.0,
+              4.0,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.17311700048798762,
+              "FR": 0.17424186586950388,
+              "RL": 0.1730022430982847,
+              "RR": 0.17370420187307484
+            },
+            "support_slip_p95_m_s": 0.6370188486889427,
+            "roll_pitch_rate_rms_rad_s": 0.5026176288371975,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.06,
+              0.12
+            ],
+            "low_swing_clearance_fraction": 0.5151515151515151
+          },
+          "reasons": [],
+          "worst_time_s": 11.26000000000043
+        },
+        {
+          "phase": "combined",
+          "worst_video_frame": 666,
+          "metrics": {
+            "velocity_rmse": [
+              0.01935491885726892,
+              0.03744815713821205,
+              0.056554445859581366
+            ],
+            "stance_fraction_by_foot": [
+              0.84,
+              0.6,
+              0.4,
+              0.6
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.4,
+              0.16
+            ],
+            "cadence_hz_by_foot": [
+              4.0,
+              5.0,
+              4.0,
+              4.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.09075775410568761,
+              "FR": 0.12128208449005488,
+              "RL": 0.1169886678715788,
+              "RR": 0.14307608955504034
+            },
+            "support_slip_p95_m_s": 0.8626206640076084,
+            "roll_pitch_rate_rms_rad_s": 0.47568692021254316,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.24,
+              0.2
+            ],
+            "low_swing_clearance_fraction": 0.4025974025974026
+          },
+          "reasons": [],
+          "worst_time_s": 13.340000000001124
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 750,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.004636259898697445,
+            "yaw_speed_rms_rad_s": 0.0034441010322387626,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.016555318415256058,
+            "support_slip_p95_m_s": 0.0008725013415044219
+          },
+          "reasons": [],
+          "worst_time_s": 15.020000000001685
+        }
+      ]
+    },
+    "height": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "flat",
+        "segments": [
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "crouch",
+            {
+              "duration_s": 2,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": 0.21
+            }
+          ],
+          [
+            "rise",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "low-walk",
+            {
+              "duration_s": 2,
+              "vx_m_s": 0.4,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": 0.22
+            }
+          ],
+          [
+            "rise-while-walking",
+            {
+              "duration_s": 2,
+              "vx_m_s": 0.4,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": 0.27
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": false,
+        "terrain_stop": false,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "flat",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 1.2,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/flat/scene.xml",
+        "total_steps": 600,
+        "completed_steps": 600,
+        "survival_time_s": 12.0,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.06390859598099886,
+        "vy_rmse_m_s": 0.02157266270357956,
+        "wz_rmse_rad_s": 0.027106490634935376,
+        "distance_xy_m": 1.3877262572709652,
+        "min_base_z_m": 0.20644371278179963,
+        "final_base_pos_m": [
+          1.3147397922851132,
+          0.008615343160122793,
+          0.2984828366891692
+        ]
+      },
+      "clearance": null,
+      "route_completed": null,
+      "first_obstacle_contact": null,
+      "phases": [
+        {
+          "phase": "stand",
+          "worst_video_frame": 50,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.004437641147655335,
+            "yaw_speed_rms_rad_s": 0.002370425275065681,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.008510714939314934,
+            "support_slip_p95_m_s": 0.0011180839065404434
+          },
+          "reasons": [],
+          "worst_time_s": 1.0200000000000007
+        },
+        {
+          "phase": "crouch",
+          "worst_video_frame": 150,
+          "metrics": {
+            "velocity_rmse": [
+              0.0014464855560377158,
+              6.444146020495203e-05,
+              0.0008038154923654668
+            ],
+            "stance_fraction_by_foot": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.0,
+              0.0
+            ],
+            "cadence_hz_by_foot": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": null,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.000553298821992852,
+            "roll_pitch_rate_rms_rad_s": 0.0007089549170234298,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.0
+            ],
+            "low_swing_clearance_fraction": null,
+            "height_rmse_m": 0.003416326087842905,
+            "nonfoot_terrain_contact_ticks": 0,
+            "joint_limit_ticks": 0
+          },
+          "reasons": [],
+          "worst_time_s": 3.019999999999889
+        },
+        {
+          "phase": "rise",
+          "worst_video_frame": 250,
+          "metrics": {
+            "velocity_rmse": [
+              9.328979261745825e-05,
+              0.0002655740071219452,
+              0.0012571478547951692
+            ],
+            "stance_fraction_by_foot": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.0,
+              0.0
+            ],
+            "cadence_hz_by_foot": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": null,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.0007258704880271443,
+            "roll_pitch_rate_rms_rad_s": 0.0013912284633932476,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.0
+            ],
+            "low_swing_clearance_fraction": null,
+            "height_rmse_m": 0.02742756621469816,
+            "nonfoot_terrain_contact_ticks": 0,
+            "joint_limit_ticks": 0
+          },
+          "reasons": [],
+          "worst_time_s": 5.019999999999669
+        },
+        {
+          "phase": "low-walk",
+          "worst_video_frame": 382,
+          "metrics": {
+            "velocity_rmse": [
+              0.0820458416980987,
+              0.04188195249264754,
+              0.04879873043947277
+            ],
+            "stance_fraction_by_foot": [
+              0.82,
+              0.78,
+              0.78,
+              0.78
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.22,
+              0.18
+            ],
+            "cadence_hz_by_foot": [
+              4.0,
+              5.0,
+              5.0,
+              4.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.06934365772305753,
+              "FR": 0.07036028018996085,
+              "RL": 0.07067252626488699,
+              "RR": 0.0677419682898996
+            },
+            "support_slip_p95_m_s": 0.6276976093172772,
+            "roll_pitch_rate_rms_rad_s": 0.1710102671537511,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.04,
+              0.0
+            ],
+            "low_swing_clearance_fraction": 1.0,
+            "height_rmse_m": 0.011565234266377393,
+            "nonfoot_terrain_contact_ticks": 0,
+            "joint_limit_ticks": 0
+          },
+          "reasons": [],
+          "worst_time_s": 7.659999999999378
+        },
+        {
+          "phase": "rise-while-walking",
+          "worst_video_frame": 497,
+          "metrics": {
+            "velocity_rmse": [
+              0.04020626342206997,
+              0.03220911180314806,
+              0.044426406299741046
+            ],
+            "stance_fraction_by_foot": [
+              0.78,
+              0.8,
+              0.8,
+              0.72
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.2,
+              0.22
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              4.0,
+              4.0,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.07651777321849758,
+              "FR": 0.07689684642320815,
+              "RL": 0.07804662557064705,
+              "RR": 0.07648531872148033
+            },
+            "support_slip_p95_m_s": 0.5823376844607547,
+            "roll_pitch_rate_rms_rad_s": 0.13682473099428338,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.02,
+              0.08
+            ],
+            "low_swing_clearance_fraction": 1.0,
+            "height_rmse_m": 0.004794318111847981,
+            "nonfoot_terrain_contact_ticks": 0,
+            "joint_limit_ticks": 0
+          },
+          "reasons": [],
+          "worst_time_s": 9.959999999999996
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 550,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.003991643393783915,
+            "yaw_speed_rms_rad_s": 0.0017434555556739798,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.008255141352338083,
+            "support_slip_p95_m_s": 0.0007306798811919303
+          },
+          "reasons": [],
+          "worst_time_s": 11.02000000000035
+        }
+      ]
+    },
+    "ramp": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "ramp",
+        "segments": [
+          [
+            "approach",
+            {
+              "duration_s": 2.3000000000000003,
+              "vx_m_s": 0.45,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "terrain-stop",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "left-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.4,
+              "vy_m_s": 0.1,
+              "wz_rad_s": 0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "right-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.5,
+              "vy_m_s": -0.1,
+              "wz_rad_s": -0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "finish",
+            {
+              "duration_s": 6,
+              "vx_m_s": 0.5,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": true,
+        "terrain_stop": true,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "ramp",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 2.0500000000000003,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/ramp/scene.xml",
+        "total_steps": 695,
+        "completed_steps": 695,
+        "survival_time_s": 13.9,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.0608275854866265,
+        "vy_rmse_m_s": 0.03641052887105126,
+        "wz_rmse_rad_s": 0.04395334022741529,
+        "distance_xy_m": 4.500543588850739,
+        "min_base_z_m": 0.2880519334468001,
+        "final_base_pos_m": [
+          4.369181927840385,
+          -0.1541505525602785,
+          0.298330553357741
+        ]
+      },
+      "clearance": null,
+      "route_completed": true,
+      "first_obstacle_contact": {
+        "sim_time_s": 1.398000000000001,
+        "obstacle_geom": "stride_ramp",
+        "robot_body": "FL_calf",
+        "robot_geom_id": 22,
+        "robot_geom": "FL"
+      },
+      "phases": [
+        {
+          "phase": "approach",
+          "worst_video_frame": 89,
+          "metrics": {
+            "velocity_rmse": [
+              0.037389858258980516,
+              0.022633999392766627,
+              0.03871105761076859
+            ],
+            "stance_fraction_by_foot": [
+              0.7241379310344828,
+              0.6551724137931034,
+              0.7068965517241379,
+              0.7241379310344828
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.29310344827586204,
+              0.25862068965517243
+            ],
+            "cadence_hz_by_foot": [
+              3.4482758620689657,
+              3.4482758620689657,
+              3.4482758620689657,
+              4.310344827586207
+            ],
+            "mean_stride_m": {
+              "FL": 0.1170117644783017,
+              "FR": 0.11616668404958541,
+              "RL": 0.11038634381095769,
+              "RR": 0.10939997045865676
+            },
+            "support_slip_p95_m_s": 0.46212437158332176,
+            "roll_pitch_rate_rms_rad_s": 0.23178117897550538,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.06896551724137931,
+              0.017241379310344827
+            ],
+            "low_swing_clearance_fraction": 0.8382352941176471
+          },
+          "reasons": [],
+          "worst_time_s": 1.8000000000000014
+        },
+        {
+          "phase": "terrain-stop",
+          "worst_video_frame": 165,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.008661086242096142,
+            "yaw_speed_rms_rad_s": 0.011424918940342607,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.012512563147243416,
+            "support_slip_p95_m_s": 0.001305736396692436
+          },
+          "reasons": [],
+          "worst_time_s": 3.319999999999856
+        },
+        {
+          "phase": "left-oblique",
+          "worst_video_frame": 238,
+          "metrics": {
+            "velocity_rmse": [
+              0.02911632781499134,
+              0.02368609940273907,
+              0.030236032637042262
+            ],
+            "stance_fraction_by_foot": [
+              0.65,
+              0.65,
+              0.8,
+              0.75
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.2,
+              0.25
+            ],
+            "cadence_hz_by_foot": [
+              2.5,
+              5.0,
+              5.0,
+              2.5
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": 0.11269292518558773,
+              "RL": 0.07630329081167207,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.4963632097562531,
+            "roll_pitch_rate_rms_rad_s": 0.32346118082988823,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.05
+            ],
+            "low_swing_clearance_fraction": 0.8571428571428571
+          },
+          "reasons": [],
+          "worst_time_s": 4.779999999999696
+        },
+        {
+          "phase": "right-oblique",
+          "worst_video_frame": 281,
+          "metrics": {
+            "velocity_rmse": [
+              0.04034818318935025,
+              0.027214631929413792,
+              0.03596904831550219
+            ],
+            "stance_fraction_by_foot": [
+              0.8,
+              0.45,
+              0.65,
+              0.8
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.35,
+              0.2
+            ],
+            "cadence_hz_by_foot": [
+              2.5,
+              5.0,
+              5.0,
+              2.5
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": 0.11795757871194834,
+              "RL": 0.14046675769328723,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.4717826276776716,
+            "roll_pitch_rate_rms_rad_s": 0.3374814266392175,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.35,
+              0.15
+            ],
+            "low_swing_clearance_fraction": 0.6666666666666666
+          },
+          "reasons": [],
+          "worst_time_s": 5.639999999999601
+        },
+        {
+          "phase": "finish",
+          "worst_video_frame": 546,
+          "metrics": {
+            "velocity_rmse": [
+              0.045268194341952325,
+              0.05565986409037443,
+              0.07108849793773005
+            ],
+            "stance_fraction_by_foot": [
+              0.7466666666666667,
+              0.7466666666666667,
+              0.6133333333333333,
+              0.58
+            ],
+            "airborne_fraction": 0.006666666666666667,
+            "diagonal_support_fraction": [
+              0.22,
+              0.21333333333333335
+            ],
+            "cadence_hz_by_foot": [
+              3.3333333333333335,
+              3.6666666666666665,
+              4.0,
+              4.666666666666667
+            ],
+            "mean_stride_m": {
+              "FL": 0.15033795212480305,
+              "FR": 0.13017577022454666,
+              "RL": 0.1151950504008874,
+              "RR": 0.1055167508611087
+            },
+            "support_slip_p95_m_s": 0.7227758082996252,
+            "roll_pitch_rate_rms_rad_s": 0.4832744385788112,
+            "brief_swings_by_foot": [
+              1,
+              1,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.03333333333333333
+            ],
+            "low_swing_clearance_fraction": 0.6205128205128205
+          },
+          "reasons": [],
+          "worst_time_s": 10.940000000000323
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 645,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.005153566729032049,
+            "yaw_speed_rms_rad_s": 0.0014385905710781316,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.007690829505877925,
+            "support_slip_p95_m_s": 0.0007248335863099878
+          },
+          "reasons": [],
+          "worst_time_s": 12.920000000000984
+        }
+      ]
+    },
+    "stairs": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "stairs",
+        "segments": [
+          [
+            "approach",
+            {
+              "duration_s": 2.3000000000000003,
+              "vx_m_s": 0.45,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "terrain-stop",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "left-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.4,
+              "vy_m_s": 0.1,
+              "wz_rad_s": 0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "right-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.5,
+              "vy_m_s": -0.1,
+              "wz_rad_s": -0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "finish",
+            {
+              "duration_s": 6,
+              "vx_m_s": 0.5,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": true,
+        "terrain_stop": true,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": {
+          "stair_platform_m": 4.0
+        }
+      },
+      "scenario": {
+        "terrain": "stairs",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 4.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 1.8099999999999998,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/stairs/scene.xml",
+        "total_steps": 695,
+        "completed_steps": 695,
+        "survival_time_s": 13.9,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.09201237928869775,
+        "vy_rmse_m_s": 0.03827314799555481,
+        "wz_rmse_rad_s": 0.04989729900302419,
+        "distance_xy_m": 4.7789605295718225,
+        "min_base_z_m": 0.29564119207300116,
+        "final_base_pos_m": [
+          4.703063999339589,
+          0.10848251027671446,
+          0.7738306688890236
+        ]
+      },
+      "clearance": {
+        "last_obstacle_far_x_m": 1.6100000000000003,
+        "first_all_feet_clear_s": 6.139999999999546
+      },
+      "route_completed": true,
+      "first_obstacle_contact": {
+        "sim_time_s": 1.2300000000000009,
+        "obstacle_geom": "stride_step_0",
+        "robot_body": "FL_calf",
+        "robot_geom_id": 25,
+        "robot_geom": "FL"
+      },
+      "phases": [
+        {
+          "phase": "approach",
+          "worst_video_frame": 110,
+          "metrics": {
+            "velocity_rmse": [
+              0.1161711435618446,
+              0.07287339339817339,
+              0.07080651555994821
+            ],
+            "stance_fraction_by_foot": [
+              0.6379310344827587,
+              0.43103448275862066,
+              0.46551724137931033,
+              0.603448275862069
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.4482758620689655,
+              0.27586206896551724
+            ],
+            "cadence_hz_by_foot": [
+              2.586206896551724,
+              2.586206896551724,
+              2.586206896551724,
+              2.586206896551724
+            ],
+            "mean_stride_m": {
+              "FL": 0.17477878248680598,
+              "FR": 0.20862298776939175,
+              "RL": 0.1330358291268285,
+              "RR": 0.17719158528589135
+            },
+            "support_slip_p95_m_s": 0.4492898641897606,
+            "roll_pitch_rate_rms_rad_s": 0.7444241985389627,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.20689655172413793,
+              0.13793103448275862
+            ],
+            "low_swing_clearance_fraction": 0.16981132075471697
+          },
+          "reasons": [],
+          "worst_time_s": 2.219999999999977
+        },
+        {
+          "phase": "terrain-stop",
+          "worst_video_frame": 167,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.019808318918973042,
+            "yaw_speed_rms_rad_s": 0.004040318015661878,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.129248161228791,
+            "support_slip_p95_m_s": 0.0047816633188529105
+          },
+          "reasons": [],
+          "worst_time_s": 3.3599999999998515
+        },
+        {
+          "phase": "left-oblique",
+          "worst_video_frame": 243,
+          "metrics": {
+            "velocity_rmse": [
+              0.03983032730538908,
+              0.05237303788273744,
+              0.07152739333069771
+            ],
+            "stance_fraction_by_foot": [
+              0.4,
+              0.7,
+              0.7,
+              0.5
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.25,
+              0.5
+            ],
+            "cadence_hz_by_foot": [
+              0.0,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": null,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.44626065737054194,
+            "roll_pitch_rate_rms_rad_s": 0.47065446737906375,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.3,
+              0.2
+            ],
+            "low_swing_clearance_fraction": 0.12121212121212122
+          },
+          "reasons": [],
+          "worst_time_s": 4.879999999999685
+        },
+        {
+          "phase": "right-oblique",
+          "worst_video_frame": 278,
+          "metrics": {
+            "velocity_rmse": [
+              0.03564794324674212,
+              0.03471399242440279,
+              0.07531894676683248
+            ],
+            "stance_fraction_by_foot": [
+              0.55,
+              0.75,
+              0.6,
+              0.5
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.25,
+              0.4
+            ],
+            "cadence_hz_by_foot": [
+              2.5,
+              5.0,
+              5.0,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": 0.12116826123235397,
+              "RL": 0.1458192287312453,
+              "RR": 0.13641617980123663
+            },
+            "support_slip_p95_m_s": 0.5803351523842123,
+            "roll_pitch_rate_rms_rad_s": 0.6183805954506242,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.2,
+              0.1
+            ],
+            "low_swing_clearance_fraction": 0.36666666666666664
+          },
+          "reasons": [],
+          "worst_time_s": 5.5799999999996075
+        },
+        {
+          "phase": "finish",
+          "worst_video_frame": 470,
+          "metrics": {
+            "velocity_rmse": [
+              0.020162582100917502,
+              0.031257742191407284,
+              0.03735437270081428
+            ],
+            "stance_fraction_by_foot": [
+              0.7733333333333333,
+              0.78,
+              0.64,
+              0.6333333333333333
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.22,
+              0.22666666666666666
+            ],
+            "cadence_hz_by_foot": [
+              4.666666666666667,
+              4.666666666666667,
+              4.333333333333333,
+              4.666666666666667
+            ],
+            "mean_stride_m": {
+              "FL": 0.10457219888253667,
+              "FR": 0.10354437048779758,
+              "RL": 0.103955921974425,
+              "RR": 0.10449660562890843
+            },
+            "support_slip_p95_m_s": 0.565244311843643,
+            "roll_pitch_rate_rms_rad_s": 0.1844320506920345,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.006666666666666667,
+              0.006666666666666667
+            ],
+            "low_swing_clearance_fraction": 1.0
+          },
+          "reasons": [],
+          "worst_time_s": 9.419999999999815
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 666,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.008584521987741556,
+            "yaw_speed_rms_rad_s": 0.0037471742235184982,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.01686659104754572,
+            "support_slip_p95_m_s": 0.0010568334663093497
+          },
+          "reasons": [],
+          "worst_time_s": 13.340000000001124
+        }
+      ]
+    },
+    "obstacles": {
+      "passed": false,
+      "reasons": [
+        "terrain-stop/four_feet_contact_fraction",
+        "terrain-stop/foot_lifts",
+        "terrain-stop/joint_speed_rms_rad_s",
+        "terrain-stop/support_slip_p95_m_s"
+      ],
+      "protocol": {
+        "terrain": "obstacles",
+        "segments": [
+          [
+            "approach",
+            {
+              "duration_s": 2.3000000000000003,
+              "vx_m_s": 0.45,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "terrain-stop",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "left-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.4,
+              "vy_m_s": 0.1,
+              "wz_rad_s": 0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "right-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.5,
+              "vy_m_s": -0.1,
+              "wz_rad_s": -0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "finish",
+            {
+              "duration_s": 6,
+              "vx_m_s": 0.5,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": true,
+        "terrain_stop": true,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "obstacles",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 2.65,
+        "route_half_width_m": 0.35
+      },
+      "rollout": {
+        "scene_path": "scenes/obstacles/scene.xml",
+        "total_steps": 695,
+        "completed_steps": 695,
+        "survival_time_s": 13.9,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.0931022129605831,
+        "vy_rmse_m_s": 0.05120040134755372,
+        "wz_rmse_rad_s": 0.0929035669304639,
+        "distance_xy_m": 4.774979532401479,
+        "min_base_z_m": 0.29628468837846933,
+        "final_base_pos_m": [
+          4.618512337804434,
+          0.16933091927495736,
+          0.2982237830751605
+        ]
+      },
+      "clearance": {
+        "last_obstacle_far_x_m": 2.4584545316322206,
+        "first_all_feet_clear_s": 8.099999999999374
+      },
+      "route_completed": true,
+      "first_obstacle_contact": {
+        "sim_time_s": 1.0520000000000007,
+        "obstacle_geom": "stride_obstacle_0",
+        "robot_body": "FL_calf",
+        "robot_geom_id": 26,
+        "robot_geom": "FL"
+      },
+      "phases": [
+        {
+          "phase": "approach",
+          "worst_video_frame": 82,
+          "metrics": {
+            "velocity_rmse": [
+              0.07504993188056233,
+              0.05862372826980337,
+              0.09723919204857656
+            ],
+            "stance_fraction_by_foot": [
+              0.7068965517241379,
+              0.5862068965517241,
+              0.5517241379310345,
+              0.4482758620689655
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.29310344827586204,
+              0.29310344827586204
+            ],
+            "cadence_hz_by_foot": [
+              2.586206896551724,
+              2.586206896551724,
+              3.4482758620689657,
+              2.586206896551724
+            ],
+            "mean_stride_m": {
+              "FL": 0.17858223018543773,
+              "FR": 0.1647282816829186,
+              "RL": 0.0976145515752605,
+              "RR": 0.17960817289088554
+            },
+            "support_slip_p95_m_s": 0.7899146387550904,
+            "roll_pitch_rate_rms_rad_s": 0.7655825618438873,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.1206896551724138,
+              0.10344827586206896
+            ],
+            "low_swing_clearance_fraction": 0.17525773195876287
+          },
+          "reasons": [],
+          "worst_time_s": 1.6600000000000013
+        },
+        {
+          "phase": "terrain-stop",
+          "worst_video_frame": 178,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.0630736141537714,
+            "yaw_speed_rms_rad_s": 0.07776231338212455,
+            "four_feet_contact_fraction": 0.2,
+            "foot_lifts": 9,
+            "joint_speed_rms_rad_s": 1.5101131523975773,
+            "support_slip_p95_m_s": 0.47600601681839827
+          },
+          "reasons": [
+            "four_feet_contact_fraction",
+            "foot_lifts",
+            "joint_speed_rms_rad_s",
+            "support_slip_p95_m_s"
+          ],
+          "worst_time_s": 3.5799999999998273
+        },
+        {
+          "phase": "left-oblique",
+          "worst_video_frame": 235,
+          "metrics": {
+            "velocity_rmse": [
+              0.03971312643930197,
+              0.051629640278528274,
+              0.14228604144385157
+            ],
+            "stance_fraction_by_foot": [
+              0.3,
+              0.8,
+              0.9,
+              0.5
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.05,
+              0.5
+            ],
+            "cadence_hz_by_foot": [
+              2.5,
+              2.5,
+              2.5,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": null,
+              "RR": 0.11325199071540211
+            },
+            "support_slip_p95_m_s": 0.46186181686695127,
+            "roll_pitch_rate_rms_rad_s": 0.5675556185336658,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.5,
+              0.4
+            ],
+            "low_swing_clearance_fraction": 0.42857142857142855
+          },
+          "reasons": [],
+          "worst_time_s": 4.719999999999702
+        },
+        {
+          "phase": "right-oblique",
+          "worst_video_frame": 290,
+          "metrics": {
+            "velocity_rmse": [
+              0.03318438915583125,
+              0.061824428118985364,
+              0.11831032233057534
+            ],
+            "stance_fraction_by_foot": [
+              0.6,
+              0.6,
+              0.45,
+              0.6
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.35,
+              0.25
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "mean_stride_m": {
+              "FL": 0.1088367520491153,
+              "FR": null,
+              "RL": null,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.5979637849483591,
+            "roll_pitch_rate_rms_rad_s": 0.9273288442622332,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.15
+            ],
+            "low_swing_clearance_fraction": 0.23529411764705882
+          },
+          "reasons": [],
+          "worst_time_s": 5.819999999999581
+        },
+        {
+          "phase": "finish",
+          "worst_video_frame": 536,
+          "metrics": {
+            "velocity_rmse": [
+              0.021281220597865663,
+              0.031009107613445157,
+              0.037515375844344126
+            ],
+            "stance_fraction_by_foot": [
+              0.7733333333333333,
+              0.78,
+              0.6466666666666666,
+              0.6266666666666667
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.22,
+              0.22666666666666666
+            ],
+            "cadence_hz_by_foot": [
+              4.666666666666667,
+              4.333333333333333,
+              4.333333333333333,
+              4.666666666666667
+            ],
+            "mean_stride_m": {
+              "FL": 0.1046602847685795,
+              "FR": 0.10485119193494201,
+              "RL": 0.10512685669944942,
+              "RR": 0.10496421433643853
+            },
+            "support_slip_p95_m_s": 0.5826244078355025,
+            "roll_pitch_rate_rms_rad_s": 0.18415579546787203,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.006666666666666667,
+              0.02
+            ],
+            "low_swing_clearance_fraction": 1.0
+          },
+          "reasons": [],
+          "worst_time_s": 10.740000000000256
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 645,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.003961100902752296,
+            "yaw_speed_rms_rad_s": 0.0030076462719986715,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.007354508478166655,
+            "support_slip_p95_m_s": 0.0006680145481988687
+          },
+          "reasons": [],
+          "worst_time_s": 12.920000000000984
+        }
+      ]
+    },
+    "rough": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "rough",
+        "segments": [
+          [
+            "approach",
+            {
+              "duration_s": 2.3000000000000003,
+              "vx_m_s": 0.45,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "terrain-stop",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "left-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.4,
+              "vy_m_s": 0.1,
+              "wz_rad_s": 0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "right-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.5,
+              "vy_m_s": -0.1,
+              "wz_rad_s": -0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "finish",
+            {
+              "duration_s": 6,
+              "vx_m_s": 0.5,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": true,
+        "terrain_stop": true,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "rough",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 3.1999999999999997,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/rough/scene.xml",
+        "total_steps": 695,
+        "completed_steps": 695,
+        "survival_time_s": 13.9,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.0660214191318524,
+        "vy_rmse_m_s": 0.03614678266023293,
+        "wz_rmse_rad_s": 0.04793008771368914,
+        "distance_xy_m": 4.496746868397161,
+        "min_base_z_m": 0.29810255471861574,
+        "final_base_pos_m": [
+          4.367237643395927,
+          0.18705062654942614,
+          0.29844603385346385
+        ]
+      },
+      "clearance": null,
+      "route_completed": true,
+      "first_obstacle_contact": {
+        "sim_time_s": 1.394000000000001,
+        "obstacle_geom": "stride_rough_surface",
+        "robot_body": "FR_calf",
+        "robot_geom_id": 33,
+        "robot_geom": "FR"
+      },
+      "phases": [
+        {
+          "phase": "approach",
+          "worst_video_frame": 98,
+          "metrics": {
+            "velocity_rmse": [
+              0.07963245525516645,
+              0.033840033613589525,
+              0.058345526620615526
+            ],
+            "stance_fraction_by_foot": [
+              0.6724137931034483,
+              0.7413793103448276,
+              0.6724137931034483,
+              0.6206896551724138
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.2413793103448276,
+              0.25862068965517243
+            ],
+            "cadence_hz_by_foot": [
+              3.4482758620689657,
+              3.4482758620689657,
+              3.4482758620689657,
+              3.4482758620689657
+            ],
+            "mean_stride_m": {
+              "FL": 0.11295604875702696,
+              "FR": 0.10733597614062762,
+              "RL": 0.10285270366984105,
+              "RR": 0.12001973583393126
+            },
+            "support_slip_p95_m_s": 0.45802858584716727,
+            "roll_pitch_rate_rms_rad_s": 0.4223184751659511,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.06896551724137931,
+              0.05172413793103448
+            ],
+            "low_swing_clearance_fraction": 0.4189189189189189
+          },
+          "reasons": [],
+          "worst_time_s": 1.9800000000000015
+        },
+        {
+          "phase": "terrain-stop",
+          "worst_video_frame": 165,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.009704254043935804,
+            "yaw_speed_rms_rad_s": 0.0012938671648287695,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.016516738611825944,
+            "support_slip_p95_m_s": 0.0015619713227848987
+          },
+          "reasons": [],
+          "worst_time_s": 3.319999999999856
+        },
+        {
+          "phase": "left-oblique",
+          "worst_video_frame": 237,
+          "metrics": {
+            "velocity_rmse": [
+              0.047498719379602775,
+              0.04327858417127983,
+              0.06717281170071354
+            ],
+            "stance_fraction_by_foot": [
+              0.65,
+              0.75,
+              0.85,
+              0.55
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.15,
+              0.35
+            ],
+            "cadence_hz_by_foot": [
+              2.5,
+              5.0,
+              5.0,
+              2.5
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": 0.0995917642815912,
+              "RL": 0.07321162352583346,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.6531898036441462,
+            "roll_pitch_rate_rms_rad_s": 0.4182193316954809,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.1,
+              0.3
+            ],
+            "low_swing_clearance_fraction": 0.6818181818181818
+          },
+          "reasons": [],
+          "worst_time_s": 4.759999999999698
+        },
+        {
+          "phase": "right-oblique",
+          "worst_video_frame": 276,
+          "metrics": {
+            "velocity_rmse": [
+              0.03393205871432239,
+              0.05167420355366318,
+              0.07844008099798136
+            ],
+            "stance_fraction_by_foot": [
+              0.85,
+              0.85,
+              0.5,
+              0.45
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.15,
+              0.15
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              0.0,
+              2.5,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.15009203837856638,
+              "FR": null,
+              "RL": null,
+              "RR": 0.11022659289647523
+            },
+            "support_slip_p95_m_s": 0.8145863951259863,
+            "roll_pitch_rate_rms_rad_s": 0.440510869885362,
+            "brief_swings_by_foot": [
+              1,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.05
+            ],
+            "low_swing_clearance_fraction": 0.46153846153846156
+          },
+          "reasons": [],
+          "worst_time_s": 5.539999999999612
+        },
+        {
+          "phase": "finish",
+          "worst_video_frame": 452,
+          "metrics": {
+            "velocity_rmse": [
+              0.027845283920007898,
+              0.03339156751453676,
+              0.043376328684973604
+            ],
+            "stance_fraction_by_foot": [
+              0.8,
+              0.7733333333333333,
+              0.6066666666666667,
+              0.6133333333333333
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.22666666666666666,
+              0.2
+            ],
+            "cadence_hz_by_foot": [
+              4.333333333333333,
+              4.666666666666667,
+              4.666666666666667,
+              4.666666666666667
+            ],
+            "mean_stride_m": {
+              "FL": 0.11259595341881551,
+              "FR": 0.10268514315367437,
+              "RL": 0.10455666061461014,
+              "RR": 0.10587970871564252
+            },
+            "support_slip_p95_m_s": 0.6187004772550255,
+            "roll_pitch_rate_rms_rad_s": 0.2578867354635028,
+            "brief_swings_by_foot": [
+              2,
+              1,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.02666666666666667,
+              0.006666666666666667
+            ],
+            "low_swing_clearance_fraction": 0.8770949720670391
+          },
+          "reasons": [],
+          "worst_time_s": 9.059999999999695
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 645,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.004169548841109512,
+            "yaw_speed_rms_rad_s": 0.003599357392089354,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.007179122604877307,
+            "support_slip_p95_m_s": 0.0006660723988900782
+          },
+          "reasons": [],
+          "worst_time_s": 12.920000000000984
+        }
+      ]
+    },
+    "rubble": {
+      "passed": false,
+      "reasons": [
+        "terrain-stop/four_feet_contact_fraction",
+        "terrain-stop/foot_lifts",
+        "finish/vx_rmse",
+        "route"
+      ],
+      "protocol": {
+        "terrain": "rubble",
+        "segments": [
+          [
+            "approach",
+            {
+              "duration_s": 2.3000000000000003,
+              "vx_m_s": 0.45,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "terrain-stop",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "left-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.4,
+              "vy_m_s": 0.1,
+              "wz_rad_s": 0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "right-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.5,
+              "vy_m_s": -0.1,
+              "wz_rad_s": -0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "finish",
+            {
+              "duration_s": 6,
+              "vx_m_s": 0.5,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": true,
+        "terrain_stop": true,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "rubble",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 3.1999999999999997,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/rubble/scene.xml",
+        "total_steps": 695,
+        "completed_steps": 695,
+        "survival_time_s": 13.9,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.28918408379361615,
+        "vy_rmse_m_s": 0.04481393009580162,
+        "wz_rmse_rad_s": 0.052966594050838804,
+        "distance_xy_m": 2.2711731570509563,
+        "min_base_z_m": 0.2991894843474163,
+        "final_base_pos_m": [
+          2.20755709226035,
+          0.1023500439486745,
+          0.39429347574029533
+        ]
+      },
+      "clearance": null,
+      "route_completed": false,
+      "first_obstacle_contact": {
+        "sim_time_s": 1.322000000000001,
+        "obstacle_geom": "stride_rough_surface",
+        "robot_body": "FR_calf",
+        "robot_geom_id": 33,
+        "robot_geom": "FR"
+      },
+      "phases": [
+        {
+          "phase": "approach",
+          "worst_video_frame": 90,
+          "metrics": {
+            "velocity_rmse": [
+              0.06030475146435404,
+              0.034200605965622195,
+              0.04745395674810885
+            ],
+            "stance_fraction_by_foot": [
+              0.603448275862069,
+              0.6724137931034483,
+              0.6724137931034483,
+              0.6896551724137931
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.29310344827586204,
+              0.2413793103448276
+            ],
+            "cadence_hz_by_foot": [
+              4.310344827586207,
+              3.4482758620689657,
+              2.586206896551724,
+              3.4482758620689657
+            ],
+            "mean_stride_m": {
+              "FL": 0.09909759513980602,
+              "FR": 0.1287464046918347,
+              "RL": 0.12899003151185728,
+              "RR": 0.12692065687939927
+            },
+            "support_slip_p95_m_s": 0.4537513260291515,
+            "roll_pitch_rate_rms_rad_s": 0.4210421901865393,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.06896551724137931,
+              0.017241379310344827
+            ],
+            "low_swing_clearance_fraction": 0.5844155844155844
+          },
+          "reasons": [],
+          "worst_time_s": 1.8200000000000014
+        },
+        {
+          "phase": "terrain-stop",
+          "worst_video_frame": 165,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.0021425740504935798,
+            "yaw_speed_rms_rad_s": 0.028953822564202047,
+            "four_feet_contact_fraction": 0.0,
+            "foot_lifts": 1,
+            "joint_speed_rms_rad_s": 0.012160746342902649,
+            "support_slip_p95_m_s": 0.0010746613489982261
+          },
+          "reasons": [
+            "four_feet_contact_fraction",
+            "foot_lifts"
+          ],
+          "worst_time_s": 3.319999999999856
+        },
+        {
+          "phase": "left-oblique",
+          "worst_video_frame": 241,
+          "metrics": {
+            "velocity_rmse": [
+              0.07411732364312862,
+              0.027916457940052097,
+              0.09018244364948359
+            ],
+            "stance_fraction_by_foot": [
+              0.65,
+              0.7,
+              0.8,
+              0.55
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.1,
+              0.35
+            ],
+            "cadence_hz_by_foot": [
+              2.5,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": null,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.5745463252407443,
+            "roll_pitch_rate_rms_rad_s": 0.39835274927007625,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              1,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.05,
+              0.25
+            ],
+            "low_swing_clearance_fraction": 0.3076923076923077
+          },
+          "reasons": [],
+          "worst_time_s": 4.839999999999689
+        },
+        {
+          "phase": "right-oblique",
+          "worst_video_frame": 294,
+          "metrics": {
+            "velocity_rmse": [
+              0.07904072926879359,
+              0.06732437915463049,
+              0.11158920386013892
+            ],
+            "stance_fraction_by_foot": [
+              0.65,
+              0.75,
+              0.55,
+              0.8
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.25,
+              0.1
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              2.5,
+              2.5,
+              2.5
+            ],
+            "mean_stride_m": {
+              "FL": 0.08422756720294032,
+              "FR": null,
+              "RL": null,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.7547407638284915,
+            "roll_pitch_rate_rms_rad_s": 0.7046865076443848,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.1,
+              0.25
+            ],
+            "low_swing_clearance_fraction": 0.2916666666666667
+          },
+          "reasons": [],
+          "worst_time_s": 5.899999999999572
+        },
+        {
+          "phase": "finish",
+          "worst_video_frame": 445,
+          "metrics": {
+            "velocity_rmse": [
+              0.4999889366665785,
+              1.7642842689142304e-05,
+              6.81972385815598e-05
+            ],
+            "stance_fraction_by_foot": [
+              1.0,
+              0.0,
+              1.0,
+              1.0
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.0,
+              0.0
+            ],
+            "cadence_hz_by_foot": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": null,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.0015917539414056566,
+            "roll_pitch_rate_rms_rad_s": 0.00016092436856322563,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              1.0,
+              0.0
+            ],
+            "low_swing_clearance_fraction": 0.0
+          },
+          "reasons": [
+            "vx_rmse"
+          ],
+          "worst_time_s": 8.919999999999648
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 645,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.0003370355159243289,
+            "yaw_speed_rms_rad_s": 0.0003730383595155545,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.006307715970613403,
+            "support_slip_p95_m_s": 0.0008615906289728224
+          },
+          "reasons": [],
+          "worst_time_s": 12.920000000000984
+        }
+      ]
+    },
+    "push-left": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "rough",
+        "segments": [
+          [
+            "approach",
+            {
+              "duration_s": 2.3000000000000003,
+              "vx_m_s": 0.45,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "impulse",
+            {
+              "duration_s": 1,
+              "vx_m_s": 0.52,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "recover",
+            {
+              "duration_s": 5,
+              "vx_m_s": 0.52,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": true,
+        "terrain_stop": false,
+        "push": {
+          "start_s": 2.3000000000000003,
+          "duration_s": 0.16,
+          "force_n": 35,
+          "world_axis": "y"
+        },
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "rough",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 3.1999999999999997,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/rough/scene.xml",
+        "total_steps": 515,
+        "completed_steps": 515,
+        "survival_time_s": 10.3,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.06882058886607603,
+        "vy_rmse_m_s": 0.045113404904088814,
+        "wz_rmse_rad_s": 0.04881851883182592,
+        "distance_xy_m": 3.8342509998847345,
+        "min_base_z_m": 0.2982333755294891,
+        "final_base_pos_m": [
+          3.7740907829740493,
+          0.237812372923884,
+          0.29858576182518326
+        ]
+      },
+      "clearance": null,
+      "route_completed": true,
+      "first_obstacle_contact": {
+        "sim_time_s": 1.394000000000001,
+        "obstacle_geom": "stride_rough_surface",
+        "robot_body": "FR_calf",
+        "robot_geom_id": 33,
+        "robot_geom": "FR"
+      },
+      "phases": [
+        {
+          "phase": "approach",
+          "worst_video_frame": 98,
+          "metrics": {
+            "velocity_rmse": [
+              0.07963245525516645,
+              0.033840033613589525,
+              0.058345526620615526
+            ],
+            "stance_fraction_by_foot": [
+              0.6724137931034483,
+              0.7413793103448276,
+              0.6724137931034483,
+              0.6206896551724138
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.2413793103448276,
+              0.25862068965517243
+            ],
+            "cadence_hz_by_foot": [
+              3.4482758620689657,
+              3.4482758620689657,
+              3.4482758620689657,
+              3.4482758620689657
+            ],
+            "mean_stride_m": {
+              "FL": 0.11295604875702696,
+              "FR": 0.10733597614062762,
+              "RL": 0.10285270366984105,
+              "RR": 0.12001973583393126
+            },
+            "support_slip_p95_m_s": 0.45802858584716727,
+            "roll_pitch_rate_rms_rad_s": 0.4223184751659511,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.06896551724137931,
+              0.05172413793103448
+            ],
+            "low_swing_clearance_fraction": 0.4189189189189189
+          },
+          "reasons": [],
+          "worst_time_s": 1.9800000000000015
+        },
+        {
+          "phase": "impulse",
+          "worst_video_frame": 141,
+          "metrics": {
+            "velocity_rmse": [
+              0.05334140349728323,
+              0.03295431922051278,
+              0.05148876999006217
+            ],
+            "stance_fraction_by_foot": [
+              0.64,
+              0.72,
+              0.68,
+              0.48
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.2,
+              0.36
+            ],
+            "cadence_hz_by_foot": [
+              4.0,
+              4.0,
+              4.0,
+              4.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.12114990979356016,
+              "FR": 0.10951473022481174,
+              "RL": 0.14467816625076507,
+              "RR": 0.13763030239885451
+            },
+            "support_slip_p95_m_s": 0.3314019930195182,
+            "roll_pitch_rate_rms_rad_s": 0.3546598908829741,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.08,
+              0.2
+            ],
+            "low_swing_clearance_fraction": 0.4722222222222222
+          },
+          "reasons": [],
+          "worst_time_s": 2.839999999999909
+        },
+        {
+          "phase": "recover",
+          "worst_video_frame": 308,
+          "metrics": {
+            "velocity_rmse": [
+              0.03492444685552008,
+              0.031668626365342234,
+              0.04695583083224169
+            ],
+            "stance_fraction_by_foot": [
+              0.776,
+              0.768,
+              0.616,
+              0.552
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.216,
+              0.224
+            ],
+            "cadence_hz_by_foot": [
+              4.4,
+              4.4,
+              4.4,
+              4.8
+            ],
+            "mean_stride_m": {
+              "FL": 0.11719908669038104,
+              "FR": 0.10365927852279733,
+              "RL": 0.10703299464381447,
+              "RR": 0.10683602807006967
+            },
+            "support_slip_p95_m_s": 0.6572201163985201,
+            "roll_pitch_rate_rms_rad_s": 0.29427141396848844,
+            "brief_swings_by_foot": [
+              1,
+              1,
+              1,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.008,
+              0.064
+            ],
+            "low_swing_clearance_fraction": 0.6956521739130435
+          },
+          "reasons": [],
+          "worst_time_s": 6.179999999999541
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 465,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.004373436269284547,
+            "yaw_speed_rms_rad_s": 0.0008010716839369198,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.007252505688186972,
+            "support_slip_p95_m_s": 0.0006703648027004489
+          },
+          "reasons": [],
+          "worst_time_s": 9.319999999999782
+        }
+      ]
+    },
+    "push-forward": {
+      "passed": false,
+      "reasons": [
+        "impulse/vx_rmse",
+        "recover/vx_rmse",
+        "route"
+      ],
+      "protocol": {
+        "terrain": "rubble",
+        "segments": [
+          [
+            "approach",
+            {
+              "duration_s": 2.3000000000000003,
+              "vx_m_s": 0.45,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "impulse",
+            {
+              "duration_s": 1,
+              "vx_m_s": 0.52,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "recover",
+            {
+              "duration_s": 5,
+              "vx_m_s": 0.52,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": true,
+        "terrain_stop": false,
+        "push": {
+          "start_s": 2.3000000000000003,
+          "duration_s": 0.16,
+          "force_n": 35,
+          "world_axis": "x"
+        },
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "rubble",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 3.1999999999999997,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/rubble/scene.xml",
+        "total_steps": 515,
+        "completed_steps": 515,
+        "survival_time_s": 10.3,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.3766631054385608,
+        "vy_rmse_m_s": 0.020375045725018647,
+        "wz_rmse_rad_s": 0.0318936264505833,
+        "distance_xy_m": 1.2892189466534374,
+        "min_base_z_m": 0.2991894843474163,
+        "final_base_pos_m": [
+          1.271199081710285,
+          -0.008773823902932269,
+          0.37830552610908236
+        ]
+      },
+      "clearance": null,
+      "route_completed": false,
+      "first_obstacle_contact": {
+        "sim_time_s": 1.322000000000001,
+        "obstacle_geom": "stride_rough_surface",
+        "robot_body": "FR_calf",
+        "robot_geom_id": 33,
+        "robot_geom": "FR"
+      },
+      "phases": [
+        {
+          "phase": "approach",
+          "worst_video_frame": 90,
+          "metrics": {
+            "velocity_rmse": [
+              0.06030475146435404,
+              0.034200605965622195,
+              0.04745395674810885
+            ],
+            "stance_fraction_by_foot": [
+              0.603448275862069,
+              0.6724137931034483,
+              0.6724137931034483,
+              0.6896551724137931
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.29310344827586204,
+              0.2413793103448276
+            ],
+            "cadence_hz_by_foot": [
+              4.310344827586207,
+              3.4482758620689657,
+              2.586206896551724,
+              3.4482758620689657
+            ],
+            "mean_stride_m": {
+              "FL": 0.09909759513980602,
+              "FR": 0.1287464046918347,
+              "RL": 0.12899003151185728,
+              "RR": 0.12692065687939927
+            },
+            "support_slip_p95_m_s": 0.4537513260291515,
+            "roll_pitch_rate_rms_rad_s": 0.4210421901865393,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.06896551724137931,
+              0.017241379310344827
+            ],
+            "low_swing_clearance_fraction": 0.5844155844155844
+          },
+          "reasons": [],
+          "worst_time_s": 1.8200000000000014
+        },
+        {
+          "phase": "impulse",
+          "worst_video_frame": 157,
+          "metrics": {
+            "velocity_rmse": [
+              0.42734272060182976,
+              0.03142929263139084,
+              0.040500754906035295
+            ],
+            "stance_fraction_by_foot": [
+              0.44,
+              0.92,
+              0.84,
+              0.72
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.08,
+              0.16
+            ],
+            "cadence_hz_by_foot": [
+              2.0,
+              2.0,
+              2.0,
+              2.0
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": null,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.1920445314459462,
+            "roll_pitch_rate_rms_rad_s": 0.40658179286074086,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.48,
+              0.12
+            ],
+            "low_swing_clearance_fraction": 0.36
+          },
+          "reasons": [
+            "vx_rmse"
+          ],
+          "worst_time_s": 3.1599999999998736
+        },
+        {
+          "phase": "recover",
+          "worst_video_frame": 414,
+          "metrics": {
+            "velocity_rmse": [
+              0.5201406633151303,
+              0.00024284046099827314,
+              0.0011245051673878562
+            ],
+            "stance_fraction_by_foot": [
+              0.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.0,
+              0.0
+            ],
+            "cadence_hz_by_foot": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": null,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.0016151577246954995,
+            "roll_pitch_rate_rms_rad_s": 0.0006880505633069817,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              1.0,
+              0.0
+            ],
+            "low_swing_clearance_fraction": 0.0
+          },
+          "reasons": [
+            "vx_rmse"
+          ],
+          "worst_time_s": 8.299999999999441
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 465,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.00028369644919310014,
+            "yaw_speed_rms_rad_s": 0.001315335827803953,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.0051897883707984266,
+            "support_slip_p95_m_s": 0.002312025265112172
+          },
+          "reasons": [],
+          "worst_time_s": 9.319999999999782
+        }
+      ]
+    },
+    "low-friction": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "rough",
+        "segments": [
+          [
+            "approach",
+            {
+              "duration_s": 2.3000000000000003,
+              "vx_m_s": 0.45,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "terrain-stop",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "left-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.4,
+              "vy_m_s": 0.1,
+              "wz_rad_s": 0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "right-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.5,
+              "vy_m_s": -0.1,
+              "wz_rad_s": -0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "finish",
+            {
+              "duration_s": 6,
+              "vx_m_s": 0.5,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": true,
+        "terrain_stop": true,
+        "push": null,
+        "friction_scale": 0.55,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "rough",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 3.1999999999999997,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/rough/scene.xml",
+        "total_steps": 695,
+        "completed_steps": 695,
+        "survival_time_s": 13.9,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.08135533700064551,
+        "vy_rmse_m_s": 0.03475491469647498,
+        "wz_rmse_rad_s": 0.04973103128143406,
+        "distance_xy_m": 4.50403772221761,
+        "min_base_z_m": 0.2974542183246771,
+        "final_base_pos_m": [
+          4.377182646771484,
+          0.2585894732999331,
+          0.2983986950327292
+        ]
+      },
+      "clearance": null,
+      "route_completed": true,
+      "first_obstacle_contact": {
+        "sim_time_s": 1.462000000000001,
+        "obstacle_geom": "stride_rough_surface",
+        "robot_body": "FL_calf",
+        "robot_geom_id": 21,
+        "robot_geom": "FL"
+      },
+      "phases": [
+        {
+          "phase": "approach",
+          "worst_video_frame": 93,
+          "metrics": {
+            "velocity_rmse": [
+              0.1024203591357758,
+              0.03158429821033766,
+              0.05031975792695377
+            ],
+            "stance_fraction_by_foot": [
+              0.6724137931034483,
+              0.7931034482758621,
+              0.7068965517241379,
+              0.6206896551724138
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.15517241379310345,
+              0.25862068965517243
+            ],
+            "cadence_hz_by_foot": [
+              3.4482758620689657,
+              3.4482758620689657,
+              3.4482758620689657,
+              2.586206896551724
+            ],
+            "mean_stride_m": {
+              "FL": 0.10645367470001448,
+              "FR": 0.10541282298311516,
+              "RL": 0.09919338247357092,
+              "RR": 0.09699644372358904
+            },
+            "support_slip_p95_m_s": 0.708112266877405,
+            "roll_pitch_rate_rms_rad_s": 0.46541776369352555,
+            "brief_swings_by_foot": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.1206896551724138,
+              0.08620689655172414
+            ],
+            "low_swing_clearance_fraction": 0.5942028985507246
+          },
+          "reasons": [],
+          "worst_time_s": 1.8800000000000014
+        },
+        {
+          "phase": "terrain-stop",
+          "worst_video_frame": 165,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.010542009499360426,
+            "yaw_speed_rms_rad_s": 0.0020081512369505105,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.017040030594684816,
+            "support_slip_p95_m_s": 0.0035752240853991948
+          },
+          "reasons": [],
+          "worst_time_s": 3.319999999999856
+        },
+        {
+          "phase": "left-oblique",
+          "worst_video_frame": 251,
+          "metrics": {
+            "velocity_rmse": [
+              0.12007181233645181,
+              0.04726313108342269,
+              0.06054728282866508
+            ],
+            "stance_fraction_by_foot": [
+              0.8,
+              0.6,
+              0.7,
+              0.65
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.25,
+              0.2
+            ],
+            "cadence_hz_by_foot": [
+              2.5,
+              2.5,
+              2.5,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": null,
+              "RR": 0.07934892814132002
+            },
+            "support_slip_p95_m_s": 0.6646080893763774,
+            "roll_pitch_rate_rms_rad_s": 0.5190519384897151,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.2,
+              0.05
+            ],
+            "low_swing_clearance_fraction": 0.5
+          },
+          "reasons": [],
+          "worst_time_s": 5.039999999999667
+        },
+        {
+          "phase": "right-oblique",
+          "worst_video_frame": 292,
+          "metrics": {
+            "velocity_rmse": [
+              0.05914335328090846,
+              0.06879611007656888,
+              0.06847271771306027
+            ],
+            "stance_fraction_by_foot": [
+              1.0,
+              1.0,
+              0.5,
+              0.45
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.0,
+              0.0
+            ],
+            "cadence_hz_by_foot": [
+              0.0,
+              0.0,
+              5.0,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": 0.07501833192011403,
+              "RR": 0.0943917478053219
+            },
+            "support_slip_p95_m_s": 1.3980634788111808,
+            "roll_pitch_rate_rms_rad_s": 0.5203762380820659,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.05
+            ],
+            "low_swing_clearance_fraction": 0.4
+          },
+          "reasons": [],
+          "worst_time_s": 5.859999999999577
+        },
+        {
+          "phase": "finish",
+          "worst_video_frame": 452,
+          "metrics": {
+            "velocity_rmse": [
+              0.016467742523248743,
+              0.028590976078319924,
+              0.039546148302691896
+            ],
+            "stance_fraction_by_foot": [
+              0.8733333333333333,
+              0.8533333333333334,
+              0.6733333333333333,
+              0.66
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.14,
+              0.12666666666666668
+            ],
+            "cadence_hz_by_foot": [
+              4.0,
+              4.333333333333333,
+              4.333333333333333,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.12238970215892019,
+              "FR": 0.12100153642746746,
+              "RL": 0.11354346919783047,
+              "RR": 0.1058943552416979
+            },
+            "support_slip_p95_m_s": 1.0113521669400771,
+            "roll_pitch_rate_rms_rad_s": 0.2687536502218098,
+            "brief_swings_by_foot": [
+              7,
+              4,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.02,
+              0.013333333333333334
+            ],
+            "low_swing_clearance_fraction": 0.8785714285714286
+          },
+          "reasons": [],
+          "worst_time_s": 9.059999999999695
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 645,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.0025132574523747814,
+            "yaw_speed_rms_rad_s": 0.0010563874150959348,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.006558100034067966,
+            "support_slip_p95_m_s": 0.0005130123541792532
+          },
+          "reasons": [],
+          "worst_time_s": 12.920000000000984
+        }
+      ]
+    },
+    "high-friction": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "ramp",
+        "segments": [
+          [
+            "approach",
+            {
+              "duration_s": 2.3000000000000003,
+              "vx_m_s": 0.45,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "terrain-stop",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "left-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.4,
+              "vy_m_s": 0.1,
+              "wz_rad_s": 0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "right-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.5,
+              "vy_m_s": -0.1,
+              "wz_rad_s": -0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "finish",
+            {
+              "duration_s": 6,
+              "vx_m_s": 0.5,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": true,
+        "terrain_stop": true,
+        "push": null,
+        "friction_scale": 1.4,
+        "extreme": false,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "ramp",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 2.0500000000000003,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/ramp/scene.xml",
+        "total_steps": 695,
+        "completed_steps": 695,
+        "survival_time_s": 13.9,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.06364963899153037,
+        "vy_rmse_m_s": 0.03615077552447559,
+        "wz_rmse_rad_s": 0.04721855927688608,
+        "distance_xy_m": 4.399207119206645,
+        "min_base_z_m": 0.2943012786631107,
+        "final_base_pos_m": [
+          4.2618623834721285,
+          0.1965696265402564,
+          0.2974410697937918
+        ]
+      },
+      "clearance": null,
+      "route_completed": true,
+      "first_obstacle_contact": {
+        "sim_time_s": 1.394000000000001,
+        "obstacle_geom": "stride_ramp",
+        "robot_body": "FR_calf",
+        "robot_geom_id": 34,
+        "robot_geom": "FR"
+      },
+      "phases": [
+        {
+          "phase": "approach",
+          "worst_video_frame": 83,
+          "metrics": {
+            "velocity_rmse": [
+              0.04823683728778566,
+              0.022780555355580934,
+              0.03412128124337316
+            ],
+            "stance_fraction_by_foot": [
+              0.6379310344827587,
+              0.6896551724137931,
+              0.7241379310344828,
+              0.6551724137931034
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.27586206896551724,
+              0.3448275862068966
+            ],
+            "cadence_hz_by_foot": [
+              3.4482758620689657,
+              3.4482758620689657,
+              3.4482758620689657,
+              3.4482758620689657
+            ],
+            "mean_stride_m": {
+              "FL": 0.11614765937977102,
+              "FR": 0.1181420478568736,
+              "RL": 0.11332394473456221,
+              "RR": 0.1110087969432244
+            },
+            "support_slip_p95_m_s": 0.31697322079907053,
+            "roll_pitch_rate_rms_rad_s": 0.23608662166946226,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.05172413793103448,
+              0.06896551724137931
+            ],
+            "low_swing_clearance_fraction": 0.7066666666666667
+          },
+          "reasons": [],
+          "worst_time_s": 1.6800000000000013
+        },
+        {
+          "phase": "terrain-stop",
+          "worst_video_frame": 165,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.00580518727683802,
+            "yaw_speed_rms_rad_s": 0.017383708247951185,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.011470680848412093,
+            "support_slip_p95_m_s": 0.0012572296400182562
+          },
+          "reasons": [],
+          "worst_time_s": 3.319999999999856
+        },
+        {
+          "phase": "left-oblique",
+          "worst_video_frame": 243,
+          "metrics": {
+            "velocity_rmse": [
+              0.04369514871908292,
+              0.020561415698892513,
+              0.049601092094028014
+            ],
+            "stance_fraction_by_foot": [
+              0.75,
+              0.5,
+              0.75,
+              0.85
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.25,
+              0.15
+            ],
+            "cadence_hz_by_foot": [
+              2.5,
+              2.5,
+              5.0,
+              2.5
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": null,
+              "RL": 0.07466765587947267,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.4289074066076289,
+            "roll_pitch_rate_rms_rad_s": 0.35614751171002634,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.25,
+              0.1
+            ],
+            "low_swing_clearance_fraction": 0.6086956521739131
+          },
+          "reasons": [],
+          "worst_time_s": 4.879999999999685
+        },
+        {
+          "phase": "right-oblique",
+          "worst_video_frame": 292,
+          "metrics": {
+            "velocity_rmse": [
+              0.045454147280194736,
+              0.03343853695845742,
+              0.033188695809184224
+            ],
+            "stance_fraction_by_foot": [
+              0.65,
+              0.6,
+              0.65,
+              0.7
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.3,
+              0.3
+            ],
+            "cadence_hz_by_foot": [
+              5.0,
+              2.5,
+              2.5,
+              5.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.1386241451560826,
+              "FR": null,
+              "RL": null,
+              "RR": 0.11415294151189634
+            },
+            "support_slip_p95_m_s": 0.36237032270101033,
+            "roll_pitch_rate_rms_rad_s": 0.34465009976679023,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.05,
+              0.05
+            ],
+            "low_swing_clearance_fraction": 0.6538461538461539
+          },
+          "reasons": [],
+          "worst_time_s": 5.859999999999577
+        },
+        {
+          "phase": "finish",
+          "worst_video_frame": 553,
+          "metrics": {
+            "velocity_rmse": [
+              0.06511524452118235,
+              0.055134760033225545,
+              0.07459523824768616
+            ],
+            "stance_fraction_by_foot": [
+              0.7466666666666667,
+              0.76,
+              0.5466666666666666,
+              0.5666666666666667
+            ],
+            "airborne_fraction": 0.006666666666666667,
+            "diagonal_support_fraction": [
+              0.18666666666666668,
+              0.2
+            ],
+            "cadence_hz_by_foot": [
+              3.3333333333333335,
+              3.3333333333333335,
+              3.6666666666666665,
+              4.0
+            ],
+            "mean_stride_m": {
+              "FL": 0.12396870802329538,
+              "FR": 0.13089231648455948,
+              "RL": 0.10029051263067212,
+              "RR": 0.10715342140081222
+            },
+            "support_slip_p95_m_s": 0.615192843744746,
+            "roll_pitch_rate_rms_rad_s": 0.5419648846983788,
+            "brief_swings_by_foot": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.013333333333333334,
+              0.02
+            ],
+            "low_swing_clearance_fraction": 0.5845410628019324
+          },
+          "reasons": [],
+          "worst_time_s": 11.08000000000037
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 645,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.005704551800401095,
+            "yaw_speed_rms_rad_s": 0.0028315368114871712,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.009047865087875726,
+            "support_slip_p95_m_s": 0.0008777032995143336
+          },
+          "reasons": [],
+          "worst_time_s": 12.920000000000984
+        }
+      ]
+    },
+    "extreme": {
+      "passed": false,
+      "reasons": [
+        "full_stick_not_exercised"
+      ],
+      "protocol": {
+        "terrain": "stairs",
+        "segments": [
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "forward",
+            {
+              "duration_s": 0.6,
+              "vx_m_s": 2,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "full-stick",
+            {
+              "duration_s": 3,
+              "vx_m_s": 2,
+              "vy_m_s": 0.5,
+              "wz_rad_s": 1.5,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": false,
+        "terrain_stop": false,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": true,
+        "supplementary": false,
+        "scene": null,
+        "scene_overrides": null
+      },
+      "scenario": {
+        "terrain": "stairs",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 2.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 4.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 1.8099999999999998,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/stairs/scene.xml",
+        "total_steps": 280,
+        "completed_steps": 126,
+        "survival_time_s": 2.519999999999944,
+        "fell": true,
+        "finite": true,
+        "vx_rmse_m_s": 0.46125727834386193,
+        "vy_rmse_m_s": 0.03415777584570601,
+        "wz_rmse_rad_s": 0.04868191754079507,
+        "distance_xy_m": 0.6046598484917426,
+        "min_base_z_m": 0.28817282793310295,
+        "final_base_pos_m": [
+          0.5724210468056021,
+          0.03089883625542872,
+          0.322503094294018
+        ]
+      },
+      "clearance": {
+        "last_obstacle_far_x_m": 1.6100000000000003,
+        "first_all_feet_clear_s": null
+      },
+      "route_completed": null,
+      "first_obstacle_contact": {
+        "sim_time_s": 2.447999999999952,
+        "obstacle_geom": "stride_step_0",
+        "robot_body": "FL_calf",
+        "robot_geom_id": 25,
+        "robot_geom": "FL"
+      },
+      "phases": [
+        {
+          "phase": "stand",
+          "worst_video_frame": 50,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.003923686451026002,
+            "yaw_speed_rms_rad_s": 0.0034426289912213195,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.007907557412997925,
+            "support_slip_p95_m_s": 0.0015433914057040132
+          },
+          "reasons": [],
+          "worst_time_s": 1.0200000000000007
+        },
+        {
+          "phase": "forward",
+          "reasons": [
+            "incomplete_window"
+          ],
+          "worst_time_s": null
+        },
+        {
+          "phase": "full-stick",
+          "reasons": [
+            "incomplete_window"
+          ],
+          "worst_time_s": null
+        },
+        {
+          "phase": "operator-intent",
+          "full_stick_ticks": 0,
+          "first_full_stick_s": null,
+          "torque_delta_vs_zero_rms_nm": null,
+          "compared_ticks": 0,
+          "zero_branch_completed_ticks": null,
+          "flat_paired_mean_velocity_delta": [
+            1.2784269209550123,
+            0.14964816252461421,
+            1.3376054728495554
+          ],
+          "flat_compared_ticks": 30,
+          "fall_s": 2.519999999999944
+        }
+      ]
+    },
+    "ramp-platform": {
+      "passed": true,
+      "reasons": [],
+      "protocol": {
+        "terrain": "ramp",
+        "segments": [
+          [
+            "approach",
+            {
+              "duration_s": 2.3000000000000003,
+              "vx_m_s": 0.45,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "terrain-stop",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "left-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.4,
+              "vy_m_s": 0.1,
+              "wz_rad_s": 0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "right-oblique",
+            {
+              "duration_s": 0.8,
+              "vx_m_s": 0.5,
+              "vy_m_s": -0.1,
+              "wz_rad_s": -0.3,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "finish",
+            {
+              "duration_s": 6,
+              "vx_m_s": 0.5,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ],
+          [
+            "stand",
+            {
+              "duration_s": 2.0,
+              "vx_m_s": 0,
+              "vy_m_s": 0,
+              "wz_rad_s": 0,
+              "target_base_height_m": null
+            }
+          ]
+        ],
+        "route": true,
+        "terrain_stop": true,
+        "push": null,
+        "friction_scale": 1.0,
+        "extreme": false,
+        "supplementary": true,
+        "scene": "ramp-platform",
+        "scene_overrides": {
+          "ramp_platform_m": 4.0
+        }
+      },
+      "scenario": {
+        "terrain": "ramp",
+        "split": "rough-development",
+        "seed": 4919,
+        "parameters": {
+          "start_x_m": 0.65,
+          "width_m": 2.0,
+          "ramp_run_m": 1.2,
+          "ramp_angle_deg": 8.0,
+          "ramp_platform_m": 4.0,
+          "stair_count": 4,
+          "stair_rise_m": 0.12,
+          "stair_tread_m": 0.24,
+          "stair_platform_m": 2.0,
+          "obstacle_count": 6,
+          "obstacle_height_m": 0.13,
+          "obstacle_spacing_m": 0.35,
+          "obstacle_height_min_ratio": 0.65,
+          "rough_height_m": 0.12
+        },
+        "menagerie_commit": "79a68d43c43bf2a2b281495be4c0fe7759506db2",
+        "route_goal_x_m": 2.0500000000000003,
+        "route_half_width_m": 1.0
+      },
+      "rollout": {
+        "scene_path": "scenes/ramp-platform/scene.xml",
+        "total_steps": 695,
+        "completed_steps": 695,
+        "survival_time_s": 13.9,
+        "fell": false,
+        "finite": true,
+        "vx_rmse_m_s": 0.06032449901214015,
+        "vy_rmse_m_s": 0.029682251494516216,
+        "wz_rmse_rad_s": 0.03395778553814378,
+        "distance_xy_m": 4.57617375966971,
+        "min_base_z_m": 0.3003092194797228,
+        "final_base_pos_m": [
+          4.462423274970598,
+          -0.09379907915857402,
+          0.466518942032521
+        ]
+      },
+      "clearance": null,
+      "route_completed": true,
+      "first_obstacle_contact": {
+        "sim_time_s": 1.398000000000001,
+        "obstacle_geom": "stride_ramp",
+        "robot_body": "FL_calf",
+        "robot_geom_id": 22,
+        "robot_geom": "FL"
+      },
+      "phases": [
+        {
+          "phase": "approach",
+          "worst_video_frame": 89,
+          "metrics": {
+            "velocity_rmse": [
+              0.037389858258980516,
+              0.022633999392766627,
+              0.03871105761076859
+            ],
+            "stance_fraction_by_foot": [
+              0.7241379310344828,
+              0.6551724137931034,
+              0.7068965517241379,
+              0.7241379310344828
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.29310344827586204,
+              0.25862068965517243
+            ],
+            "cadence_hz_by_foot": [
+              3.4482758620689657,
+              3.4482758620689657,
+              3.4482758620689657,
+              4.310344827586207
+            ],
+            "mean_stride_m": {
+              "FL": 0.1170117644783017,
+              "FR": 0.11616668404958541,
+              "RL": 0.11038634381095769,
+              "RR": 0.10939997045865676
+            },
+            "support_slip_p95_m_s": 0.46212437158332176,
+            "roll_pitch_rate_rms_rad_s": 0.23178117897550538,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.06896551724137931,
+              0.017241379310344827
+            ],
+            "low_swing_clearance_fraction": 0.8382352941176471
+          },
+          "reasons": [],
+          "worst_time_s": 1.8000000000000014
+        },
+        {
+          "phase": "terrain-stop",
+          "worst_video_frame": 165,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.008661086242096142,
+            "yaw_speed_rms_rad_s": 0.011424918940342607,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.012512563147243416,
+            "support_slip_p95_m_s": 0.001305736396692436
+          },
+          "reasons": [],
+          "worst_time_s": 3.319999999999856
+        },
+        {
+          "phase": "left-oblique",
+          "worst_video_frame": 238,
+          "metrics": {
+            "velocity_rmse": [
+              0.02911632781499134,
+              0.02368609940273907,
+              0.030236032637042262
+            ],
+            "stance_fraction_by_foot": [
+              0.65,
+              0.65,
+              0.8,
+              0.75
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.2,
+              0.25
+            ],
+            "cadence_hz_by_foot": [
+              2.5,
+              5.0,
+              5.0,
+              2.5
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": 0.11269292518558773,
+              "RL": 0.07630329081167207,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.4963632097562531,
+            "roll_pitch_rate_rms_rad_s": 0.32346118082988823,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.05
+            ],
+            "low_swing_clearance_fraction": 0.8571428571428571
+          },
+          "reasons": [],
+          "worst_time_s": 4.779999999999696
+        },
+        {
+          "phase": "right-oblique",
+          "worst_video_frame": 281,
+          "metrics": {
+            "velocity_rmse": [
+              0.04034818318935025,
+              0.027214631929413792,
+              0.03596904831550219
+            ],
+            "stance_fraction_by_foot": [
+              0.8,
+              0.45,
+              0.65,
+              0.8
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.35,
+              0.2
+            ],
+            "cadence_hz_by_foot": [
+              2.5,
+              5.0,
+              5.0,
+              2.5
+            ],
+            "mean_stride_m": {
+              "FL": null,
+              "FR": 0.11795757871194834,
+              "RL": 0.14046675769328723,
+              "RR": null
+            },
+            "support_slip_p95_m_s": 0.4717826276776716,
+            "roll_pitch_rate_rms_rad_s": 0.3374814266392175,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.35,
+              0.15
+            ],
+            "low_swing_clearance_fraction": 0.6666666666666666
+          },
+          "reasons": [],
+          "worst_time_s": 5.639999999999601
+        },
+        {
+          "phase": "finish",
+          "worst_video_frame": 447,
+          "metrics": {
+            "velocity_rmse": [
+              0.020549137150213014,
+              0.031339438469182544,
+              0.03733749422123027
+            ],
+            "stance_fraction_by_foot": [
+              0.7733333333333333,
+              0.7733333333333333,
+              0.6266666666666667,
+              0.6333333333333333
+            ],
+            "airborne_fraction": 0.0,
+            "diagonal_support_fraction": [
+              0.22666666666666666,
+              0.22666666666666666
+            ],
+            "cadence_hz_by_foot": [
+              4.666666666666667,
+              4.666666666666667,
+              4.666666666666667,
+              4.666666666666667
+            ],
+            "mean_stride_m": {
+              "FL": 0.10486104627480185,
+              "FR": 0.10574559111443202,
+              "RL": 0.10499916265839063,
+              "RR": 0.104977293155386
+            },
+            "support_slip_p95_m_s": 0.573186128576109,
+            "roll_pitch_rate_rms_rad_s": 0.18330524452829136,
+            "brief_swings_by_foot": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "left_right_stance_fraction_difference": [
+              0.0,
+              0.006666666666666667
+            ],
+            "low_swing_clearance_fraction": 1.0
+          },
+          "reasons": [],
+          "worst_time_s": 8.959999999999662
+        },
+        {
+          "phase": "stand",
+          "worst_video_frame": 645,
+          "metrics": {
+            "horizontal_speed_rms_m_s": 0.0034673558227120457,
+            "yaw_speed_rms_rad_s": 0.0027715504876664712,
+            "four_feet_contact_fraction": 1.0,
+            "foot_lifts": 0,
+            "joint_speed_rms_rad_s": 0.007657888452648771,
+            "support_slip_p95_m_s": 0.0006944673748049999
+          },
+          "reasons": [],
+          "worst_time_s": 12.920000000000984
+        }
+      ]
+    }
+  }
+}

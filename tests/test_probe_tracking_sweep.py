@@ -102,7 +102,12 @@ def test_gait_metrics_count_only_complete_swings(sweep) -> None:
 def test_reward_terms_price_a_steady_overspeed_and_a_high_stance(sweep) -> None:
     control = ControlConfig(base_height_range_m=(0.17, 0.32), standing_height_target_m=0.315)
     config = sweep.VelocityTrackingConfig(
-        tracking_linear=2.0, tracking_yaw=1.0, base_height=3.0, stand_still=0.8, hip_pos=0.4
+        tracking_linear=2.0,
+        tracking_yaw=1.0,
+        base_height=3.0,
+        stand_still=0.8,
+        hip_pos=0.4,
+        diagonal_contact=0.1,
     )
     # 2 s at rest, then 1 s commanded 0.4 m/s while moving at 0.6 m/s and standing high.
     samples = [

@@ -22,6 +22,8 @@ from go2_stride.mujoco.eval import (
 from go2_stride.rl.policy import load_policy
 
 REPO = Path(__file__).resolve().parents[1]
+# Recipes from the original experiment; the active-tree copies were retired in the
+# reward-knob cleanup and remain in git history for historical reproduction.
 RECIPES = {
     "four": REPO / "configs/flat-ground-scaled-four-axis.toml",
     "all": REPO / "configs/flat-ground-scaled-all-axes.toml",

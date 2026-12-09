@@ -25,7 +25,6 @@ rollout_steps = 8
 
 [environment]
 command_ranges = [[-0.5, 0.5], [0.0, 0.0], [0.0, 0.0]]
-command_min_abs_vx_m_s = 0.5
 
 [control.observation_scales]
 command = [2.0, 2.0, 0.25]
@@ -49,7 +48,6 @@ normalize_observations = true
     assert "initial_checkpoint" not in provenance
     assert "initial_checkpoint_sha256" not in provenance
     metrics = json.loads((output / "training.jsonl").read_text())
-    assert metrics["min_sampled_abs_vx_m_s"] == 0.5
     assert sum(metrics["command_step_counts"].values()) == 32
 
     checkpoint = output / "policy-0001.pt"
@@ -400,80 +398,6 @@ def test_slow_forward_touchdown_reward_is_independent_of_forward_limit(forward_l
         torch.testing.assert_close(reward[2], reward[3])
     finally:
         gs.destroy()
-
-
-def test_flat_forward_gait_maximum_only_gates_the_extra_straight_rewards():
-    gs = pytest.importorskip("genesis")
-    from dataclasses import replace
-
-    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
-    from go2_stride.interface import ControlConfig
-
-    gs.init(backend=gs.cpu, seed=1, logging_level="error")
-    try:
-        env = Go2VelocityTracking(
-            6,
-            ControlConfig(forward_speed_limit_m_s=2.0),
-            VelocityTrackingConfig(
-                diagonal_contact=0.10,
-                flat_forward_diagonal_bonus=0.35,
-                flat_forward_front_hind_penalty=0.25,
-                flat_forward_gait_max_m_s=1.10,
-            ),
-        )
-        env.commands.zero_()
-        env.commands[:, 0] = torch.tensor((0.90, 1.10, 1.80, 0.90, 1.80, -0.90))
-        diagonal, front = (True, False, False, True), (True, True, False, False)
-        contact = torch.tensor((diagonal, diagonal, diagonal, front, front, diagonal))
-        torch.testing.assert_close(
-            env._contact_gait_reward(contact),
-            torch.tensor((0.45, 0.45, 0.10, -0.25, 0.0, 0.10)),
-        )
-
-        env.config = replace(env.config, flat_forward_gait_max_m_s=None)
-        torch.testing.assert_close(
-            env._contact_gait_reward(contact),
-            torch.tensor((0.45, 0.45, 0.45, -0.25, -0.25, 0.10)),
-        )
-    finally:
-        gs.destroy()
-
-
-def test_sprint_tracking_penalizes_only_high_forward_commands_on_flat() -> None:
-    gs = pytest.importorskip("genesis")
-    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
-    from go2_stride.genesis.terrain import TerrainCurriculumConfig
-    from go2_stride.interface import ACTION_SIZE, ControlConfig
-    from go2_stride.mujoco.terrain import STANDARD_KINDS
-
-    def first_step(weight: float):
-        gs.init(backend=gs.cpu, seed=1, logging_level="error")
-        try:
-            env = Go2VelocityTracking(
-                len(STANDARD_KINDS) + 4,
-                ControlConfig(forward_speed_limit_m_s=2.0),
-                VelocityTrackingConfig(flat_sprint_tracking=weight),
-                TerrainCurriculumConfig(flat_envs_per_group=5),
-            )
-            env.commands[:] = torch.tensor([2.0, 0.0, 0.0])
-            env.commands[:5] = torch.tensor(
-                [
-                    [2.0, 0.0, 0.0],
-                    [1.8, 0.0, 0.0],
-                    [0.9, 0.0, 0.0],
-                    [2.0, 0.20, 0.0],
-                    [2.0, 0.0, 0.40],
-                ]
-            )
-            return env.step(torch.zeros(env.num_envs, ACTION_SIZE))
-        finally:
-            gs.destroy()
-
-    baseline, sprint = (first_step(weight) for weight in (0.0, 2.0))
-    torch.testing.assert_close(baseline.tracking_error_sq, sprint.tracking_error_sq)
-    expected_delta = torch.zeros_like(baseline.reward)
-    expected_delta[:2] = 2.0 * baseline.tracking_error_sq[:2, 0]
-    torch.testing.assert_close(baseline.reward - sprint.reward, expected_delta)
 
 
 def test_genesis_step_with_hip_position_reward_remains_finite() -> None:

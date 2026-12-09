@@ -108,10 +108,6 @@ def reward_terms(
     linear_scale = np.full(len(samples), config.tracking_linear_error_scale)
     yaw_scale = np.full(len(samples), 0.25)
     stopping = (command == 0).all(axis=-1)
-    if config.stop_linear_error_scale is not None:
-        linear_scale = np.where(stopping, config.stop_linear_error_scale, linear_scale)
-    if config.stop_yaw_error_scale is not None:
-        yaw_scale = np.where(stopping, config.stop_yaw_error_scale, yaw_scale)
     vx, vy, yaw = command.T
     moving = ((command / COMMAND_LIMITS) ** 2).sum(axis=-1) > 0.04
     fl, fr, rl, rr = contact.T

@@ -21,7 +21,7 @@ from go2_stride.mujoco.eval import main as evaluate
 from go2_stride.mujoco.terrain import generate_terrain
 
 # Development-only parameters, matching the nine-level Genesis curriculum in
-# configs/rough-terrain-scaled-curriculum.toml.
+# configs/perceptive-v2-stage-b.toml.
 SCENES: dict[str, tuple[str, dict]] = {
     "flat": ("flat", {}),
     "ramp-2deg": ("ramp", {"ramp_angle_deg": 2.0}),

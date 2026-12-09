@@ -78,6 +78,7 @@ class VelocityTrackingConfig:
     sprint_base_height_scale: float = 1.0
     sprint_base_height_upward_only: bool = False
     sprint_vertical_velocity_scale: float = 1.0
+    sprint_upright_scale: float = 1.0
     climb_upright_scale: float = 1.0
     climb_base_height_scale: float = 1.0
     climb_vertical_velocity_scale: float = 1.0
@@ -137,7 +138,11 @@ class VelocityTrackingConfig:
         sprint_min = self.sprint_min_forward_m_s
         if sprint_min is not None and (not isfinite(sprint_min) or sprint_min <= 0):
             raise ValueError("Sprint minimum forward speed must be finite and positive")
-        for scale in (self.sprint_base_height_scale, self.sprint_vertical_velocity_scale):
+        for scale in (
+            self.sprint_base_height_scale,
+            self.sprint_vertical_velocity_scale,
+            self.sprint_upright_scale,
+        ):
             if not 0 <= scale <= 1:
                 raise ValueError("Sprint posture scales must be between zero and one")
         if type(self.sprint_base_height_upward_only) is not bool:
@@ -922,6 +927,9 @@ class Go2VelocityTracking:
             )
             vertical_velocity_scale = vertical_velocity_scale * torch.where(
                 sprint, config.sprint_vertical_velocity_scale, 1.0
+            )
+            upright_scale = upright_scale * torch.where(
+                sprint, config.sprint_upright_scale, 1.0
             )
         height_error = base_height - target_height
         height_cost = (

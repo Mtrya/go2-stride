@@ -380,3 +380,11 @@ def test_invalid_base_height_loss_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="Base height loss"):
         VelocityTrackingConfig(base_height_loss="huber")
+
+
+def test_sprint_upright_scale_stays_within_zero_and_one() -> None:
+    from go2_stride.genesis.env import VelocityTrackingConfig
+
+    VelocityTrackingConfig(sprint_upright_scale=0.2)
+    with pytest.raises(ValueError, match="Sprint posture scales"):
+        VelocityTrackingConfig(sprint_upright_scale=1.2)

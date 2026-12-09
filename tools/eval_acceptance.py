@@ -124,9 +124,9 @@ def cases(split: str) -> dict[str, Case]:
             "flat",
             (
                 ("stand", STOP),
-                ("crouch", CommandSegment(2, 0, 0, 0, 0.16)),
+                ("crouch", CommandSegment(2, 0, 0, 0, 0.21)),
                 ("rise", STOP),
-                ("low-walk", CommandSegment(2, 0.4, 0, 0, 0.18)),
+                ("low-walk", CommandSegment(2, 0.4, 0, 0, 0.22)),
                 ("rise-while-walking", CommandSegment(2, 0.4, 0, 0, 0.27)),
                 ("stand", STOP),
             ),

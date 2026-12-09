@@ -333,13 +333,13 @@ def replay_session(directory: Path, output: Path, cache: Path, video: bool) -> N
         save_foot_trajectory_csv,
         save_trajectory_csv,
     )
-    from go2_stride.mujoco.policy import load_mujoco_policy
+    from go2_stride.rl.policy import load_policy
 
     metadata = json.loads((directory / "session.json").read_text(encoding="utf-8"))
     checkpoint = directory / "policy.pt"
     if digest(checkpoint) != metadata["checkpoint_sha256"]:
         raise ValueError("The session's checkpoint has changed since recording")
-    policy, control = load_mujoco_policy(checkpoint)
+    policy, control = load_policy(checkpoint)
     results = []
     scenes = metadata["scenes"]
     for (scene_index, reset), rows in trace_episodes(directory / "trace.jsonl"):
@@ -399,10 +399,10 @@ def live_demo(checkpoint: Path, arguments: list[str]) -> int:
 
 def smoke_demo(checkpoint: Path, scene_dirs: list[Path], steps: int) -> None:
     from go2_stride.mujoco.control import MuJoCoPolicy
-    from go2_stride.mujoco.policy import load_mujoco_policy
     from go2_stride.mujoco.sim import Go2MuJoCoSim
+    from go2_stride.rl.policy import load_policy
 
-    policy, control = load_mujoco_policy(checkpoint)
+    policy, control = load_policy(checkpoint)
     for scene_dir in scene_dirs:
         controller = MuJoCoPolicy(Go2MuJoCoSim(scene_dir / "scene.xml"), policy, control)
         for _ in range(steps):

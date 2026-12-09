@@ -5,13 +5,11 @@ import json
 from dataclasses import asdict, dataclass, replace
 from hashlib import file_digest
 from importlib.metadata import version
-from math import isfinite
 from pathlib import Path
 from time import monotonic
 
 import torch
 
-from go2_stride.genesis.actor_reference import configured_actor_references
 from go2_stride.genesis.continuation import (
     ALLOWED_POLICY_SETTINGS,
     CONFIG_SECTIONS,
@@ -19,18 +17,12 @@ from go2_stride.genesis.continuation import (
     compatible_control,
     read_settings,
 )
-from go2_stride.genesis.left_yaw_reference import left_yaw_references
-from go2_stride.genesis.left_yaw_supervision import LeftYawSupervision
 from go2_stride.genesis.terrain_commands import maneuver_step_counts
-from go2_stride.interface import OBSERVATION_SIZE
 from go2_stride.rl.policy import (
     ActorCritic,
     forward_grid_config,
     initialize_forward_grid,
-    initialize_window_from_mlp,
-    initialize_window_with_forward_height,
     load_policy,
-    proprioceptive_window_config,
     save_policy,
 )
 from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer
@@ -90,16 +82,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     initializer = parser.add_mutually_exclusive_group()
     initializer.add_argument(
-        "--init-window-from-mlp",
-        action="store_true",
-        help="Initialize a window actor to produce the same actions as the source MLP",
-    )
-    initializer.add_argument(
-        "--init-forward-height",
-        action="store_true",
-        help="Add zero-initialized forward-height inputs to a proprioceptive window checkpoint",
-    )
-    initializer.add_argument(
         "--init-forward-grid",
         action="store_true",
         help="Re-grid the forward-height probes of a probe-encoder checkpoint",
@@ -108,18 +90,6 @@ def main(argv: list[str] | None = None) -> int:
         "--init-actor-only",
         action="store_true",
         help="Copy the actor and initialize a fresh critic when the critic input width differs",
-    )
-    fixed_references = parser.add_mutually_exclusive_group()
-    fixed_references.add_argument(
-        "--left-yaw-reference-dir", type=Path, help="Load the fixed Go2 references"
-    )
-    fixed_references.add_argument(
-        "--actor-reference-recipe", type=Path, help="JSON mapping of fixed actor reference banks"
-    )
-    parser.add_argument(
-        "--left-yaw-reference-window",
-        choices=("entry", "sustained"),
-        help="Reference states for the second half of the fixed left-yaw samples",
     )
     args = parser.parse_args(argv)
     if args.device == "cuda" and not torch.cuda.is_available():
@@ -151,9 +121,6 @@ def main(argv: list[str] | None = None) -> int:
     sagittal_augmentation = ppo_settings.pop("sagittal_augmentation", False)
     if type(sagittal_augmentation) is not bool:
         parser.error("sagittal_augmentation must be a boolean")
-    left_yaw_supervision_coef = ppo_settings.pop("left_yaw_supervision_coef", 0.0)
-    if not isfinite(left_yaw_supervision_coef) or left_yaw_supervision_coef < 0:
-        parser.error("left_yaw_supervision_coef must be finite and nonnegative")
     ppo_config = replace(PPOConfig(minibatch_size=2048, entropy_coef=0.004), **ppo_settings)
     policy_settings = settings.get("policy", {})
     if unknown_policy_settings := policy_settings.keys() - ALLOWED_POLICY_SETTINGS:
@@ -167,39 +134,10 @@ def main(argv: list[str] | None = None) -> int:
     control = model_settings.control
     flat_policy_config = model_settings.flat_policy_config
     policy_config = model_settings.policy_config
-    if (args.left_yaw_reference_dir is None) != (args.left_yaw_reference_window is None):
-        parser.error("Specify both the left-yaw reference directory and its sampling window")
-    fixed_reference_requested = bool(args.left_yaw_reference_dir or args.actor_reference_recipe)
-    if fixed_reference_requested and (
-        args.init_policy is None
-        or policy_config.actor_history != "none"
-        or left_yaw_supervision_coef
-    ):
-        parser.error("Fixed actor references require an MLP checkpoint and zero online supervision")
-    if args.left_yaw_reference_dir is not None and policy_config.actor_obs_size != OBSERVATION_SIZE:
-        parser.error("Left-yaw reference archives require 45-input proprioceptive observations")
-    if left_yaw_supervision_coef and (
-        args.init_policy is None
-        or policy_config.actor_history != "none"
-        or policy_config.actor_obs_size != OBSERVATION_SIZE
-    ):
-        parser.error("Left-yaw supervision requires a proprioceptive MLP checkpoint")
-    if sagittal_augmentation and (
-        policy_config.actor_history not in ("none", "gru") or left_yaw_supervision_coef
-    ):
-        parser.error("Sagittal augmentation requires an MLP or GRU without online supervision")
+    if sagittal_augmentation and policy_config.actor_history not in ("none", "gru"):
+        parser.error("Sagittal augmentation requires an MLP or GRU")
     initial_policy = None
     initial_checkpoint_sha256 = None
-    if args.init_window_from_mlp and (
-        args.init_policy is None or policy_config.actor_history != "window"
-    ):
-        parser.error("--init-window-from-mlp requires --init-policy and a window actor")
-    if args.init_forward_height and (
-        args.init_policy is None
-        or policy_config.actor_history != "window"
-        or not policy_config.forward_height_probes_m
-    ):
-        parser.error("--init-forward-height requires --init-policy and a window with height probes")
     if args.init_forward_grid and (
         args.init_policy is None
         or policy_config.actor_history != "none"
@@ -214,31 +152,11 @@ def main(argv: list[str] | None = None) -> int:
             checkpoint.seek(0)
             initial_policy, initial_control = load_policy(checkpoint)
         if policy_config.actor_history == "window":
-            window_widths = (
-                initial_policy.config.hidden_sizes
-                if args.init_window_from_mlp
-                else initial_policy.config.window_hidden_sizes
-            )
+            window_widths = initial_policy.config.window_hidden_sizes
             if "window_hidden_sizes" not in policy_settings:
                 policy_config = replace(policy_config, window_hidden_sizes=window_widths)
                 flat_policy_config = replace(flat_policy_config, window_hidden_sizes=window_widths)
-            elif args.init_window_from_mlp and policy_config.window_hidden_sizes != window_widths:
-                parser.error(
-                    "--init-window-from-mlp requires window widths matching the source MLP"
-                )
         compatible = (policy_config, flat_policy_config)
-        if args.init_window_from_mlp:
-            compatible = tuple(
-                replace(
-                    config,
-                    actor_history="none",
-                    history_size=0,
-                    window_hidden_sizes=initial_policy.config.window_hidden_sizes,
-                )
-                for config in compatible
-            )
-        if args.init_forward_height:
-            compatible = (proprioceptive_window_config(policy_config),)
         if args.init_forward_grid:
             if (
                 policy_config.forward_height_probes_m
@@ -282,45 +200,15 @@ def main(argv: list[str] | None = None) -> int:
             if initial_policy is not None:
                 if args.init_forward_grid:
                     initialize_forward_grid(policy, initial_policy)
-                elif args.init_forward_height:
-                    initialize_window_with_forward_height(policy, initial_policy)
-                elif args.init_window_from_mlp:
-                    initialize_window_from_mlp(policy.actor, initial_policy.actor)
                 else:
                     policy.actor.load_state_dict(initial_policy.actor.state_dict())
-                if (
-                    policy.actor_normalizer is not None
-                    and not args.init_forward_height
-                    and not args.init_forward_grid
-                ):
+                if policy.actor_normalizer is not None and not args.init_forward_grid:
                     policy.actor_normalizer.load_state_dict(
                         initial_policy.actor_normalizer.state_dict()
                     )
-                if (
-                    args.init_window_from_mlp
-                    and initial_policy.config.critic_obs_size == policy_config.critic_obs_size
-                ):
-                    policy.critic.load_state_dict(initial_policy.critic.state_dict())
-                    if policy.critic_normalizer is not None:
-                        policy.critic_normalizer.load_state_dict(
-                            initial_policy.critic_normalizer.state_dict()
-                        )
-                if not args.init_forward_height and not args.init_forward_grid:
+                if not args.init_forward_grid:
                     with torch.no_grad():
                         policy.log_std.copy_(initial_policy.log_std)
-        replays = ()
-        reference_manifest = None
-        if args.left_yaw_reference_dir is not None:
-            replays, reference_manifest = left_yaw_references(
-                args.left_yaw_reference_dir,
-                policy,
-                args.left_yaw_reference_window == "sustained",
-                training.seed,
-            )
-        if args.actor_reference_recipe is not None:
-            replays, reference_manifest = configured_actor_references(
-                args.actor_reference_recipe, policy, training.seed
-            )
         reflection = None
         if sagittal_augmentation:
             reflection = Go2SagittalReflection(
@@ -329,15 +217,7 @@ def main(argv: list[str] | None = None) -> int:
                 HEIGHT_PROBES_M if terrain is not None else (),
                 actor_probes=policy_config.forward_height_probes_m,
             )
-        learner = PPO(policy.train(), ppo_config, replays, reflection=reflection)
-        left_yaw_supervision = None
-        if left_yaw_supervision_coef:
-            left_yaw_supervision = LeftYawSupervision(policy, control, left_yaw_supervision_coef)
-            flat = (
-                torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
-                if env.terrain is None
-                else ~env.terrain.crossing
-            )
+        learner = PPO(policy.train(), ppo_config, reflection=reflection)
         rollout = RolloutBuffer(training.rollout_steps, env.num_envs, policy_config, env.device)
         sampled_commands = env.commands.new_empty((training.rollout_steps, *env.commands.shape))
         maneuver_phase = env.terrain_maneuver_phase
@@ -362,16 +242,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.init_policy is not None:
             config["initial_checkpoint"] = args.init_policy.name
             config["initial_checkpoint_sha256"] = initial_checkpoint_sha256
-            if args.init_window_from_mlp:
-                config["init_window_from_mlp"] = True
-            if args.init_forward_height:
-                config["init_forward_height"] = True
-        if "left_yaw_supervision_coef" in settings.get("ppo", {}):
-            config["ppo"]["left_yaw_supervision_coef"] = left_yaw_supervision_coef
         if sagittal_augmentation:
             config["ppo"]["sagittal_augmentation"] = True
-        if reference_manifest is not None:
-            config["actor_reference"] = reference_manifest
         if env.terrain is not None:
             config["terrain"] = asdict(terrain) | {
                 "kind_order": env.terrain.kinds,
@@ -422,12 +294,7 @@ def main(argv: list[str] | None = None) -> int:
                         falls += outcome.fell.sum()
 
                 count = training.rollout_steps * env.num_envs
-                supervision = (
-                    left_yaw_supervision.targets(rollout.actor_obs, sampled_commands, flat)
-                    if left_yaw_supervision is not None
-                    else None
-                )
-                metrics = learner.update(rollout, supervision)
+                metrics = learner.update(rollout)
                 metrics.update(
                     iteration=iteration,
                     mean_reward=rollout.rewards.mean().item(),

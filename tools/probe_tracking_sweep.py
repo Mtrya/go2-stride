@@ -30,8 +30,8 @@ from go2_stride.mujoco.eval import (
     save_motion_trajectory_csv,
     save_trajectory_csv,
 )
-from go2_stride.mujoco.policy import load_mujoco_policy
 from go2_stride.mujoco.sim import Go2MuJoCoSim
+from go2_stride.rl.policy import load_policy
 
 FEET = ("FL", "FR", "RL", "RR")
 DEFAULT_COMMANDS = (-0.6, -0.4, -0.2, 0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2)
@@ -236,7 +236,7 @@ def run_sweep(
     hold_s: float = 4.0,
 ) -> dict:
     """Replay every forward command from rest and write one row per command and window."""
-    policy, control = load_mujoco_policy(checkpoint)
+    policy, control = load_policy(checkpoint)
     with checkpoint.open("rb") as stream:
         checkpoint_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
     torque_limit_nm = joint_torque_limits_nm(control)

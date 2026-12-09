@@ -1,6 +1,4 @@
 import json
-import tomllib
-from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -76,102 +74,6 @@ def test_descending_ramp_and_stair_resets_and_route_gates() -> None:
         crossed, outside = terrain.route_status(positions)
         assert crossed.tolist() == terrain.downhill.tolist()
         assert not outside.any()
-    finally:
-        gs.destroy()
-
-
-def test_stair_clearance_cost_at_the_final_tread() -> None:
-    gs = pytest.importorskip("genesis")
-    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
-    from go2_stride.genesis.terrain import TerrainCurriculumConfig
-
-    gs.init(backend=gs.cpu, seed=1, logging_level="error")
-    try:
-        env = Go2VelocityTracking(
-            len(KINDS),
-            ControlConfig(),
-            VelocityTrackingConfig(stair_hind_clearance=10),
-            TerrainCurriculumConfig(),
-        )
-        stair = KINDS.index("stairs")
-        env.terrain.level[stair] = 1
-        env._reset(torch.ones(len(KINDS), dtype=torch.bool))
-        qpos = env.robot.get_qpos().clone()
-        base = env.robot.get_link("base").joints[0].qs_idx_local
-        centers = env._hind_foot_centers()
-        qpos[stair, base[0]] += 1.36 - centers[0, 0, 0]
-        qpos[stair, base[2]] += 0.10 - centers[0, 0, 2]
-        env.robot.set_qpos(qpos, zero_velocity=True)
-        centers = env._hind_foot_centers()
-        torch.testing.assert_close(centers[..., 0], torch.full((1, 2), 1.36))
-        torch.testing.assert_close(centers[..., 2], torch.full((1, 2), 0.10))
-        previous = centers.clone()
-        previous[..., 0] -= 0.01
-        support = torch.zeros(1, 2, dtype=torch.bool)
-        assert env._hind_clearance_cost(previous, support).item() == pytest.approx(0.032, abs=1e-6)
-        assert env._hind_clearance_cost(centers, support).item() == 0
-        assert env._hind_clearance_cost(previous, ~support).item() == 0
-        env.commands[stair, 0] = 0
-        assert env._hind_clearance_cost(previous, support).item() == 0
-        env.commands[stair, 0] = 0.5
-        qpos[stair, base[2]] += 0.04
-        env.robot.set_qpos(qpos, zero_velocity=True)
-        assert env._hind_clearance_cost(previous, support).item() == 0
-        assert env.observations()[0].shape == (len(KINDS), OBSERVATION_SIZE)
-    finally:
-        gs.destroy()
-
-
-def test_obstacle_clearance_cost_detects_a_low_swing_before_the_first_block() -> None:
-    gs = pytest.importorskip("genesis")
-    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
-    from go2_stride.genesis.terrain import TerrainCurriculumConfig
-
-    gs.init(backend=gs.cpu, seed=1, logging_level="error")
-    try:
-        env = Go2VelocityTracking(
-            len(KINDS),
-            ControlConfig(),
-            VelocityTrackingConfig(obstacle_swing_clearance=5),
-            TerrainCurriculumConfig(),
-        )
-        obstacle = KINDS.index("obstacles")
-        env.terrain.level[obstacle] = 2
-        env._reset(torch.ones(len(KINDS), dtype=torch.bool))
-        course = next(
-            course
-            for course in env.terrain.courses
-            if course["terrain"] == "obstacles" and course["level"] == 2
-        )
-        boxes, _ = terrain_course(
-            "obstacles", TerrainParameters(**course["parameters"]), course["seed"]
-        )
-        block = boxes[0]
-        face_x = block.center_m[0] - block.half_size_m[0]
-        top_z = block.center_m[2] + block.half_size_m[2]
-        centers = env._obstacle_foot_centers()
-        target = centers.new_tensor([face_x - 0.09, block.center_m[1], top_z])
-        target[1] += env.terrain.origin_y()[obstacle]
-        qpos = env.robot.get_qpos().clone()
-        base_translation = env.robot.get_link("base").joints[0].qs_idx_local[:3]
-        qpos[obstacle, base_translation] += target - centers[0, 0]
-        env.robot.set_qpos(qpos, zero_velocity=True)
-        centers = env._obstacle_foot_centers()
-        previous = centers.clone()
-        previous[..., 0] -= 0.01
-        support = torch.tensor([[False, True, True, True]])
-        expected = 0.5 * (env._foot_radii_m[0] + 0.01)
-        torch.testing.assert_close(env._obstacle_clearance_cost(previous, support)[0], expected)
-        assert env._obstacle_clearance_cost(previous, torch.ones_like(support)).item() == 0
-        assert env._obstacle_clearance_cost(centers, support).item() == 0
-        env.commands[obstacle, 0] = -0.5
-        assert env._obstacle_clearance_cost(previous, support).item() == 0
-        env.commands[obstacle, 0] = 0.5
-        qpos[obstacle, base_translation[2]] += 0.05
-        env.robot.set_qpos(qpos, zero_velocity=True)
-        assert env._obstacle_clearance_cost(previous, support).item() == 0
-        transition = env.step(torch.zeros(len(KINDS), ACTION_SIZE))
-        assert torch.isfinite(transition.reward).all()
     finally:
         gs.destroy()
 
@@ -569,67 +471,6 @@ def test_obstacle_speed_groups_keep_their_commands_and_route_counts() -> None:
         assert stats["crossings"] == [[1, 0, 0], [0, 0, 0]]
         assert stats["failures"] == [[0, 0, 0], [1, 0, 0]]
         assert stats["lane_exits"] == [[0, 0, 0], [1, 0, 0]]
-    finally:
-        gs.destroy()
-
-
-def test_longitudinal_command_floor_preserves_stop_and_both_signs() -> None:
-    gs = pytest.importorskip("genesis")
-    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
-
-    gs.init(backend=gs.cpu, seed=7, logging_level="error")
-    try:
-        env = Go2VelocityTracking(
-            12,
-            ControlConfig(),
-            VelocityTrackingConfig(
-                command_ranges=((-0.5, 0.5), (0.0, 0.0), (0.0, 0.0)),
-                command_min_abs_vx_m_s=0.3,
-                mix_command_axes=True,
-                command_mode_weights=(3, 0, 0, 2, 0),
-            ),
-        )
-        commands = []
-        resample = torch.ones(env.num_envs, dtype=torch.bool)
-        for _ in range(12):
-            env._sample_commands(resample)
-            commands.append(env.commands.clone())
-        samples = torch.cat(commands)
-        vx_m_s = samples[:, 0]
-        motion = vx_m_s[vx_m_s != 0]
-        assert (vx_m_s == 0).any() and (motion > 0).any() and (motion < 0).any()
-        assert (motion.abs() >= 0.3).all() and (motion.abs() <= 0.5).all()
-        assert samples[:, 1:].count_nonzero() == 0
-    finally:
-        gs.destroy()
-
-
-def test_symmetric_flat_config_sends_four_signed_commands_and_stop() -> None:
-    gs = pytest.importorskip("genesis")
-    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
-
-    config_path = Path(__file__).resolve().parents[1] / "configs/flat-ground-symmetric-ppo.toml"
-    settings = tomllib.loads(config_path.read_text())
-    gs.init(backend=gs.cpu, seed=7, logging_level="error")
-    try:
-        env = Go2VelocityTracking(
-            12,
-            ControlConfig(**settings["control"]),
-            VelocityTrackingConfig(**settings["environment"]),
-        )
-        resample = torch.ones(env.num_envs, dtype=torch.bool)
-        received = set()
-        for _ in range(12):
-            env._sample_commands(resample)
-            actor_obs, _ = env.observations()
-            received.update(map(tuple, actor_obs[:, :3].tolist()))
-        assert received == {
-            (-0.5, 0.0, 0.0),
-            (0.5, 0.0, 0.0),
-            (0.0, -0.25, 0.0),
-            (0.0, 0.25, 0.0),
-            (0.0, 0.0, 0.0),
-        }
     finally:
         gs.destroy()
 

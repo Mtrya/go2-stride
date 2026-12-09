@@ -437,10 +437,6 @@ def main(argv: list[str] | None = None) -> int:
                     transitions=iteration * count,
                     elapsed_s=monotonic() - start,
                 )
-                if environment.command_min_abs_vx_m_s:
-                    vx_magnitudes = sampled_commands[..., 0].abs()
-                    minimum = vx_magnitudes.masked_fill(vx_magnitudes == 0, torch.inf).amin().item()
-                    metrics["min_sampled_abs_vx_m_s"] = minimum if isfinite(minimum) else None
                 if env.terrain is not None:
                     metrics["terrain"] = env.terrain.metrics(sampled_commands)
                     if sampled_phases is not None:
@@ -453,12 +449,6 @@ def main(argv: list[str] | None = None) -> int:
                     metrics["height_command_curriculum"] = curriculum
                 if (stall := env.stall_termination_metrics()) is not None:
                     metrics["stall_termination"] = stall
-                if environment.pure_yaw_stance_min_rad_s is not None:
-                    metrics["pure_yaw_stance"] = env.pure_yaw_stance_metrics()
-                    # The Gaussian's standard deviation is shared across rollout states.
-                    metrics["mean_raw_action_std"] = rollout.stds[0, 0].mean().item()
-                if environment.turn_entry_flat_envs:
-                    metrics["turn_entry"] = env.turn_entry.metrics()
                 if environment.forward_probe_dropout_probability:
                     metrics["masked_forward_probe_frames"] = masked_frames.item()
                 line = json.dumps(metrics, allow_nan=False)

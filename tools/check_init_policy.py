@@ -3,7 +3,7 @@
 Run from the repository root:
 
     uv run --locked python tools/check_init_policy.py \
-        configs/rough-terrain-scaled-curriculum.toml /path/to/policy.pt
+        configs/perceptive-v2-stage-b.toml /path/to/policy.pt
 
 The command prints a JSON report of every control/policy field that differs
 from the checkpoint and exits with status 1 when the trainer would reject the

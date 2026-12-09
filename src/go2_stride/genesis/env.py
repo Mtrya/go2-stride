@@ -235,7 +235,7 @@ class Go2VelocityTracking:
         import mujoco
 
         from go2_stride.genesis.terrain import TerrainCurriculum
-        from go2_stride.mujoco.terrain import KINDS, ROUGH_KINDS
+        from go2_stride.mujoco.terrain import KINDS
 
         if (
             config.command_ranges is not None
@@ -317,7 +317,9 @@ class Go2VelocityTracking:
             self._gate_terrain = self.terrain.kind == KINDS.index("stairs")
         if self.terrain is not None and terrain_config.maneuver_fraction:
             kind = self.terrain.kind
-            maneuvers = kind.new_tensor([KINDS.index(name) for name in ("ramp", *ROUGH_KINDS)])
+            maneuvers = kind.new_tensor(
+                [KINDS.index(name) for name in terrain_config.maneuver_kinds()]
+            )
             self._terrain_maneuvers = TerrainManeuvers(
                 torch.isin(kind, maneuvers) & ~self.terrain.downhill,
                 terrain_config.maneuver_fraction,

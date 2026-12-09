@@ -148,6 +148,11 @@ def cases(split: str) -> dict[str, Case]:
             route=True,
             terrain_stop=True,
         )
+    # The finish segment keeps commanding 0.5 m/s for 6 s, so the stair top
+    # platform must extend past the commanded distance instead of ending early.
+    terrain["stairs"] = replace(
+        terrain["stairs"], scene_overrides={"stair_platform_m": 4.0}
+    )
     perturbation = (
         ("approach", CommandSegment(approach, 0.45, 0, 0)),
         ("impulse", CommandSegment(1, 0.52, 0, 0)),
@@ -179,14 +184,6 @@ def cases(split: str) -> dict[str, Case]:
             supplementary=True,
             scene="ramp-platform",
             scene_overrides={"ramp_platform_m": 4.0},
-        ),
-        # Same stair course and gates with the top platform extended, so the
-        # finish segment is not forced over the platform edge.
-        "stairs-platform": replace(
-            terrain["stairs"],
-            supplementary=True,
-            scene="stairs-platform",
-            scene_overrides={"stair_platform_m": 4.0},
         ),
     }
 
@@ -634,7 +631,7 @@ def main(argv: list[str] | None = None) -> int:
         "terrain": ("ramp", "stairs", "obstacles", "rough", "rubble"),
         "perturbation": ("push-left", "push-forward", "low-friction", "high-friction"),
         "operator": ("extreme",),
-        "supplementary": ("ramp-platform", "stairs-platform", *optional_development),
+        "supplementary": ("ramp-platform", *optional_development),
     }
     grouped = {
         name: {

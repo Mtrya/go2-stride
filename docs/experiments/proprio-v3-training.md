@@ -58,4 +58,4 @@
 - 数据：`assets/proprio-v3/`（开发集 1500/1600/1800、预留集、诊断 summary 与三视角关键帧拼图）。
 - 权重、训练日志、开发集/预留集/诊断原始输出：Release `go2-556-proprio-v3`。
 - 配置：`configs/proprio-v3-stage-a.toml`、`configs/proprio-v3-stage-b.toml`。
-- PR：[#569](https://github.com/Mtrya/go2-stride/pull/569)。
+- PR：[#571](https://github.com/Mtrya/go2-stride/pull/571)。

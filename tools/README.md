@@ -9,11 +9,19 @@ This directory is for standalone scripts that support training and validation, s
 uv run --locked python tools/eval_acceptance.py policy.pt go2-acceptance-dev --split dev
 ```
 
-Use `--case` to select individual scenarios, `--no-video` for trace-only runs, and `--split held-out` for final validation. The supplementary `ramp-platform` case repeats the ramp course with the landing platform extended, separating ramp tracking from the 169 mm drop at the platform edge ([#401](https://github.com/Mtrya/go2-stride/issues/401)); it is reported in its own group and stays outside the 17-case acceptance total. Repeat a forward-height checkpoint with `--flat-forward-height` to remove the geometry ahead of the base from its input while keeping the same collision scene. Read the [acceptance criteria and frozen-policy example](../docs/experiments/acceptance-baseline.md) before comparing checkpoints.
+Use `--case` to select individual scenarios, `--no-video` for trace-only runs, and `--split held-out` for final validation. Repeat a forward-height checkpoint with `--flat-forward-height` to remove the geometry ahead of the base from its input while keeping the same collision scene. The [original 17-case criteria and frozen-policy example](../docs/experiments/acceptance-baseline.md) describe the tracking and gait gates.
+
+Both splits count the following four stress cases in the 21-case total. They record velocity errors and require a complete, finite rollout without a fall.
+
+- `high-speed-whip` and `high-speed-slalom` exercise abrupt high-speed direction changes and use the standard standing gates at the final stop.
+- `ramp-sprint-through` commands 2.8 m/s for 3 s after a 0.6 s stand, then stops for 2 s. The finish is 0.35 m beyond the far edge of the ramp platform.
+- `terrain-straight-through` commands 0.9 m/s for 8 s after a 0.6 s stand. All four subcases in `results.terrain-straight-through.subcases` must reach the finish within their lanes. The stair course has a stepped descent after the top platform.
+
+The supplementary `ramp-platform` case repeats the ramp tracking course with an extended platform to separate the ramp from its abrupt drop ([#401](https://github.com/Mtrya/go2-stride/issues/401)).
 
 Use `--split dev --case stairs-down` to evaluate a descent from the top platform
 of the development stairs. This opt-in case is reported in the supplementary
-group and stays outside the 17-case acceptance total.
+group.
 
 Use `--split dev --case sprint-stop` to add a 2.8 m/s straight run before
 the final stop in the standard running sequence. The report scores the

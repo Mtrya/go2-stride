@@ -12,7 +12,7 @@
 
 - 开发集 **12/17**，回到阶段 C 的水平：通过 `stand`、两组停步、`walk-and-trot`、`running-stop`、`speed-change`、`six-directions`、`ramp`、`rough`、`push-left`、`push-forward`、`high-friction`，补充 `ramp-platform` 通过；失败 `height`、`stairs`、`obstacles`、`rubble`、`low-friction`、`extreme`。
 - 训练末次 reward 2.498、falls 1、停滞终止 3；台阶最高档 **838 crossing / 54 failure（0.064）**，障碍 607 / 160（0.26）。爬台阶能力在原始奖励下保留下来，且训练中的台阶成功率大幅提高。
-- 开发集 `stairs`：`route_completed = True`，x=3.767 m，`approach`/`terrain-stop`/`left-oblique`/`right-oblique` 四段通过，`finish`/`stand` 因第 517 步（10.3 s）摔倒未完成。
+- 开发集 `stairs`：`route_completed = True`，x=3.767 m。前四段有完整评分窗口，其中 `approach`（爬台阶时 vx RMSE 0.198 m/s）与 `terrain-stop`（未停住，四足着地 12%、9 次抬脚）未通过；`finish`/`stand` 因第 517 步（10.3 s）摔倒没有评分窗口。原始原因见发布 summary，对照分析见 [stairs-platform-geometry.md](stairs-platform-geometry.md)。
 
 ## 诊断：摔倒发生在平台边缘之后
 

@@ -34,6 +34,19 @@ def test_descending_course_reuses_the_uphill_geometry_from_the_high_side(kind):
     assert finish > max(box.center_m[0] + box.half_size_m[0] for box in downhill)
 
 
+def test_maneuver_kinds_optionally_include_stairs() -> None:
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    assert TerrainCurriculumConfig().maneuver_kinds() == ("ramp", "rough", "rubble")
+    assert TerrainCurriculumConfig(maneuver_stairs=True).maneuver_kinds() == (
+        "ramp",
+        "rough",
+        "rubble",
+        "stairs",
+    )
+
+
 def test_descending_ramp_and_stair_resets_and_route_gates() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

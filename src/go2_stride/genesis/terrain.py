@@ -341,6 +341,15 @@ class TerrainCurriculum:
         crossed = (base_pos[:, 0] >= self._finish_x[self._physical_course, self.level]) & ~outside
         return self.crossing & crossed, self.crossing & outside
 
+    def finish_x_m(self) -> torch.Tensor:
+        """Return each environment's route finish in world X."""
+        return self._finish_x[self._physical_course, self.level]
+
+    def landing_mask(self) -> torch.Tensor:
+        """Select ascending stair crossings for the exit landing reward."""
+        stairs = KINDS.index("stairs")
+        return self.crossing & (self.kind == stairs) & ~self.downhill
+
     def advance(self, done: torch.Tensor, success: torch.Tensor, outside: torch.Tensor) -> None:
         failure = done & self.crossing & ~success
         if self.platform_indices.numel():

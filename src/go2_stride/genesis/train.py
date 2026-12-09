@@ -316,6 +316,8 @@ def main(argv: list[str] | None = None) -> int:
                     metrics["height_command_curriculum"] = curriculum
                 if (speed_curriculum := env.forward_speed_curriculum_metrics()) is not None:
                     metrics["forward_speed_curriculum"] = speed_curriculum
+                if (flight := env.flight_phase_metrics()) is not None:
+                    metrics["flight_phase"] = flight
                 if (stall := env.stall_termination_metrics()) is not None:
                     metrics["stall_termination"] = stall
                 if environment.forward_probe_dropout_probability:

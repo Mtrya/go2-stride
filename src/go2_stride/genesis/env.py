@@ -11,6 +11,7 @@ import numpy as np
 import torch
 
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
+from go2_stride.genesis.flight_phase import FlightPhaseTracker
 from go2_stride.genesis.height_curriculum import (
     HeightCommandCurriculum,
     HeightCommandCurriculumConfig,
@@ -90,6 +91,8 @@ class VelocityTrackingConfig:
     dof_acc: float = 0.0
     feet_stumble: float = 0.0
     foot_air_time: float = 0.4
+    flight_phase: float = 0.0
+    flight_min_s: float = 0.06
     diagonal_contact: float = 0.0
     fall: float = 2.0
     stall_termination_s: float | None = None
@@ -157,9 +160,12 @@ class VelocityTrackingConfig:
         for name, weight in (
             ("mechanical power", self.mechanical_power),
             ("joint acceleration", self.dof_acc),
+            ("flight phase", self.flight_phase),
         ):
             if not isfinite(weight) or weight < 0:
                 raise ValueError(f"{name} penalty weight must be finite and nonnegative")
+        if not isfinite(self.flight_min_s) or self.flight_min_s <= 0:
+            raise ValueError("Minimum flight duration must be finite and positive")
         stall_s = self.stall_termination_s
         if stall_s is not None and (not isfinite(stall_s) or stall_s <= 0):
             raise ValueError("Stall termination window must be finite and positive")
@@ -228,6 +234,7 @@ class Go2VelocityTracking:
     _terrain_maneuvers: TerrainManeuvers | None = None
     _height_curriculum: HeightCommandCurriculum | None = None
     _speed_curriculum: ForwardSpeedCurriculum | None = None
+    _flight_tracker: FlightPhaseTracker | None = None
     _stall_steps: torch.Tensor | None = None
     _stall_step_limit: int = 0
     _stall_terminated_count: int = 0
@@ -288,6 +295,14 @@ class Go2VelocityTracking:
                 ceiling_m_s=min(control.forward_speed_limit_m_s, config.command_ranges[0][1]),
                 num_envs=num_envs,
                 period_s=control.period_s,
+                device=self.device,
+            )
+        if config.flight_phase:
+            self._flight_tracker = FlightPhaseTracker(
+                weight=config.flight_phase,
+                min_flight_s=config.flight_min_s,
+                period_s=control.period_s,
+                num_envs=num_envs,
                 device=self.device,
             )
         self.max_episode_steps = round(config.episode_s / control.period_s)
@@ -573,6 +588,8 @@ class Go2VelocityTracking:
         if self._stall_steps is not None:
             self._stall_steps.masked_fill_(done, 0)
         self.air_time_s.masked_fill_(done[:, None], 0)
+        if self._flight_tracker is not None:
+            self._flight_tracker.reset(done)
         self.episode_steps.masked_fill_(done, 0)
         if self._probe_dropout_start is not None:
             # Keep the dropout draws independent from command sampling and PPO sampling.
@@ -719,6 +736,11 @@ class Go2VelocityTracking:
         if self._speed_curriculum is None:
             return None
         return self._speed_curriculum.metrics()
+
+    def flight_phase_metrics(self) -> dict | None:
+        if self._flight_tracker is None:
+            return None
+        return self._flight_tracker.metrics()
 
     def stall_termination_metrics(self) -> dict | None:
         if self._stall_steps is None:
@@ -943,10 +965,16 @@ class Go2VelocityTracking:
             )
             tracking_linear_reward = tracking_linear_reward * gate
             tracking_yaw_reward = tracking_yaw_reward * gate
+        flight_reward = (
+            self._flight_tracker.reward(contact.sum(dim=-1), moving)
+            if self._flight_tracker is not None
+            else 0.0
+        )
         reward = (
             tracking_linear_reward
             + tracking_yaw_reward
             + config.foot_air_time * touchdown.sum(dim=-1) * moving
+            + flight_reward
             + self._contact_gait_reward(contact)
             - config.upright * upright_scale * gravity[:, :2].square().sum(dim=-1)
             - config.base_height * base_height_scale * height_cost

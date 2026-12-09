@@ -35,13 +35,17 @@ def crossing_progress_gate(
     linear_velocity: torch.Tensor,
     crossing: torch.Tensor,
     min_command_m_s: float,
+    min_progress: float,
 ) -> torch.Tensor:
-    """Scale tracking reward by achieved forward speed while crossing terrain.
+    """Zero tracking reward for parked terrain crossings.
 
     Environments that are not crossing, or that have no forward command above
-    ``min_command_m_s``, keep full weight. A parked crossing environment drops
-    to zero, removing the reward for standing in front of a step.
+    ``min_command_m_s``, keep full weight. A crossing environment below
+    ``min_progress`` of its forward command loses the tracking reward, removing
+    the payoff for standing in front of a step while keeping slow climbing at
+    full weight.
     """
     forward = commands[:, 0] >= min_command_m_s
     progress = (linear_velocity[:, 0] / commands[:, 0].clamp_min(1e-6)).clamp(0, 1)
-    return torch.where(crossing & forward, progress, torch.ones_like(progress))
+    gate = (progress >= min_progress).to(progress.dtype)
+    return torch.where(crossing & forward, gate, torch.ones_like(gate))

@@ -60,6 +60,7 @@ class VelocityTrackingConfig:
     tracking_linear_error_scale: float = 0.25
     tracking_yaw: float = 0.8
     crossing_progress_gate: bool = False
+    crossing_progress_floor: float = 0.25
     upright: float = 0.7
     base_height: float = 3.0
     base_height_loss: str = "square"
@@ -107,6 +108,8 @@ class VelocityTrackingConfig:
             )
         if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
             raise ValueError("Linear tracking squared-error scale must be finite and positive")
+        if not 0 <= self.crossing_progress_floor <= 1:
+            raise ValueError("Crossing progress floor must be within [0, 1]")
         if not isfinite(self.stand_still) or self.stand_still < 0:
             raise ValueError("Stand-still weight must be finite and nonnegative")
         if not isfinite(self.hip_pos) or self.hip_pos < 0:
@@ -871,7 +874,11 @@ class Go2VelocityTracking:
         )
         if config.crossing_progress_gate and self.terrain is not None:
             gate = crossing_progress_gate(
-                self.commands, velocity, self.terrain.crossing, config.stall_min_command_m_s
+                self.commands,
+                velocity,
+                self.terrain.crossing,
+                config.stall_min_command_m_s,
+                config.crossing_progress_floor,
             )
             tracking_linear_reward = tracking_linear_reward * gate
             tracking_yaw_reward = tracking_yaw_reward * gate

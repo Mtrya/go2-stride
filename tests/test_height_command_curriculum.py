@@ -197,6 +197,7 @@ rollout_steps = 8
 
 [environment]
 command_mode_weights = [0, 0, 0, 1, 0]
+height_command_fraction = 1.0
 height_command_curriculum = { window_updates = 1, promotion_error_m = 1.0, step_m = 0.01 }
 
 [control]
@@ -223,3 +224,18 @@ standing_spawn_height_m = 0.34
     assert logged[2]["promoted"] is True
     assert (logged[2]["low_m"], logged[2]["high_m"]) == (0.285, 0.32)
     assert 0.0 <= logged[2]["window_error_m"] < 1.0
+
+
+def test_record_only_counts_active_crouch_samples_when_masked() -> None:
+    masked = _curriculum(promotion_error_m=0.03, window_updates=1, settle_s=0.02)
+    active = torch.tensor([True, False])
+    for _ in range(5):
+        masked.record(torch.tensor([0.10, 0.0]), active)
+    masked.set_update(1)
+    assert masked.metrics()["window_error_m"] == pytest.approx(0.10)
+
+    diluted = _curriculum(promotion_error_m=0.03, window_updates=1, settle_s=0.02)
+    for _ in range(5):
+        diluted.record(torch.tensor([0.10, 0.0]))
+    diluted.set_update(1)
+    assert diluted.metrics()["window_error_m"] == pytest.approx(0.05)

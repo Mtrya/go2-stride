@@ -91,10 +91,12 @@ class HeightCommandCurriculum:
         """Restart the settle window of the environments that got a new command."""
         self.since_command.masked_fill_(mask, 0)
 
-    def record(self, error_m: torch.Tensor) -> None:
-        """Accumulate one control step of absolute height errors from the settled environments."""
+    def record(self, error_m: torch.Tensor, active: torch.Tensor | None = None) -> None:
+        """Accumulate settled errors, optionally only from the active crouch commands."""
         self.since_command += 1
         settled = self.since_command >= self.settle_steps
+        if active is not None:
+            settled = settled & active
         self._error_sum += error_m[settled].sum()
         self._samples += settled.sum()
 

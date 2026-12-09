@@ -52,6 +52,7 @@ def _batch_task(
         [[-0.5, 0.2, 0.3], [0.4, -0.2, 0.3], [-0.4, 0.1, -0.3], [0.7, -0.4, 1.2]]
     )
     task.previous_action = torch.zeros(4, 12)
+    task._height_command_crouch = torch.zeros(4, dtype=torch.bool)
     task._previous_joint_vel = torch.zeros(4, 12)
     task._velocity_reference = 1.0 / task.control.observation_scales.dof_vel
     task.air_time_s = torch.zeros(4, 4)
@@ -234,6 +235,67 @@ def test_delayed_crossing_starts_between_regular_command_updates():
     task.episode_steps.fill_(3)
     task._sample_commands(torch.zeros_like(eligible))
     torch.testing.assert_close(task.commands[1], task.terrain.crossing_commands[1])
+
+
+def test_height_targets_stay_nominal_on_terrain_and_fast_commands():
+    task = _batch_task(terrain=True)
+    task.control = replace(
+        task.control,
+        base_height_range_m=(0.16, 0.32),
+        standing_height_target_m=0.315,
+    )
+    task.config = replace(task.config, height_command_fraction=1.0)
+    task._height_commands_m = torch.full((4,), 0.315)
+    task._height_curriculum = None
+    task.terrain.crossing[:2] = True
+    task.commands.copy_(torch.tensor([[2.0, 0, 0], [0.2, 0, 0], [2.0, 0, 0], [0.2, 0, 0]]))
+    task._sample_height_targets(torch.ones(4, dtype=torch.bool))
+    torch.testing.assert_close(task.target_base_height_m[:3], torch.full((3,), 0.315))
+    assert 0.16 <= task.target_base_height_m[3] <= 0.32
+    assert task.target_base_height_m[3] != 0.315
+
+
+def test_height_targets_mix_nominal_and_crouch_on_flat_slow_commands():
+    task = _batch_task(terrain=False)
+    task.control = replace(
+        task.control,
+        base_height_range_m=(0.16, 0.32),
+        standing_height_target_m=0.315,
+    )
+    task.config = replace(task.config, height_command_fraction=0.5)
+    task._height_commands_m = torch.full((4,), 0.315)
+    task._height_curriculum = None
+    task.commands.fill_(0.2)
+    samples = []
+    for _ in range(40):
+        task._height_commands_m.fill_(0.315)
+        task._sample_height_targets(torch.ones(4, dtype=torch.bool))
+        samples.append(task._height_commands_m.clone())
+    values = torch.cat(samples)
+    assert (values == 0.315).any()
+    assert (values < 0.315).any()
+    assert ((values >= 0.16) & (values <= 0.32)).all()
+
+
+def test_stand_still_cost_skips_joint_speed_during_height_transition():
+    task = _batch_task(terrain=False)
+    contact = torch.ones(4, 4, dtype=torch.bool)
+    joint_vel = torch.ones(4, 12)
+    base_height = torch.tensor([0.20, 0.20, 0.30, 0.31])
+    target_height = torch.full((4,), 0.315)
+    cost = task._stand_still_cost(contact, joint_vel, base_height, target_height)
+    torch.testing.assert_close(cost[:2], torch.zeros(2))
+    torch.testing.assert_close(cost[2:], torch.full((2,), 1 / 16))
+    contact[0, 0] = False
+    cost = task._stand_still_cost(contact, joint_vel, base_height, target_height)
+    torch.testing.assert_close(cost[0], torch.tensor(0.25))
+
+
+def test_invalid_height_command_selection_is_rejected():
+    with pytest.raises(ValueError, match="Height command fraction"):
+        VelocityTrackingConfig(height_command_fraction=1.1)
+    with pytest.raises(ValueError, match="Height command speed limit"):
+        VelocityTrackingConfig(height_command_max_speed_m_s=0.0)
 
 
 def test_climb_reward_only_changes_fast_forward_motion_at_nominal_height():

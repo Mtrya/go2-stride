@@ -75,6 +75,8 @@ class VelocityTrackingConfig:
     upright: float = 0.7
     base_height: float = 3.0
     base_height_loss: str = "square"
+    height_command_fraction: float = 0.35
+    height_command_max_speed_m_s: float = 0.6
     vertical_velocity: float = 0.4
     sprint_min_forward_m_s: float | None = None
     sprint_base_height_scale: float = 1.0
@@ -176,6 +178,16 @@ class VelocityTrackingConfig:
             raise ValueError("Sprint upward-only height relaxation must be a boolean")
         if self.base_height_loss not in ("square", "absolute"):
             raise ValueError("Base height loss must be 'square' or 'absolute'")
+        if (
+            not isfinite(self.height_command_fraction)
+            or not 0 <= self.height_command_fraction <= 1
+        ):
+            raise ValueError("Height command fraction must be within [0, 1]")
+        if (
+            not isfinite(self.height_command_max_speed_m_s)
+            or self.height_command_max_speed_m_s <= 0
+        ):
+            raise ValueError("Height command speed limit must be finite and positive")
         for name, weight in (
             ("mechanical power", self.mechanical_power),
             ("joint acceleration", self.dof_acc),
@@ -469,6 +481,9 @@ class Go2VelocityTracking:
         self.commands = torch.zeros(num_envs, 3, device=self.device)
         if control.base_height_range_m is not None:
             self._height_commands_m = self.commands.new_zeros(num_envs)
+            self._height_command_crouch = torch.zeros(
+                num_envs, dtype=torch.bool, device=self.device
+            )
         self.previous_action = torch.zeros(num_envs, ACTION_SIZE, device=self.device)
         self.air_time_s = torch.zeros(num_envs, len(self.feet), device=self.device)
         self._lateral_stance_time_s = None
@@ -777,19 +792,48 @@ class Go2VelocityTracking:
                 command_mask = command_mask | self._terrain_maneuvers.selected
             commands = torch.where(self.terrain.crossing[:, None], crossing_command, commands)
         self.commands.copy_(torch.where(command_mask[:, None], commands, self.commands))
-        if self.control.base_height_range_m is not None:
-            low, high = self.control.base_height_range_m
-            if self._height_curriculum is not None:
-                low, high = self._height_curriculum.bounds_m
-            target = torch.empty_like(self._height_commands_m).uniform_(low, high)
-            if self.config.stand_still:
-                changed_height = mask & (target != self._height_commands_m)
-                self._zero_motion_steps.masked_fill_(changed_height, 0)
-            self._height_commands_m.copy_(torch.where(mask, target, self._height_commands_m))
-            if self._height_curriculum is not None:
-                self._height_curriculum.command_changed(mask)
+        self._sample_height_targets(mask)
         if self.config.turn_entry_flat_envs:
             self.turn_entry.apply(self.commands, self.episode_steps)
+
+    def _sample_height_targets(self, mask: torch.Tensor) -> None:
+        """Sample crouch targets only on flat, slow environments.
+
+        Terrain crossing and fast commands keep the standing height so the climb
+        and sprint posture relaxations stay active for the steps that need them.
+        """
+        if self.control.base_height_range_m is None:
+            return
+        low, high = self.control.base_height_range_m
+        if self._height_curriculum is not None:
+            low, high = self._height_curriculum.bounds_m
+        nominal_height = self.control.standing_height_target_m
+        crouch_target = torch.empty_like(self._height_commands_m).uniform_(low, high)
+        flat = ~self.terrain.crossing if self.terrain is not None else torch.ones_like(mask)
+        slow = (
+            torch.linalg.norm(self.commands[:, :2], dim=-1)
+            <= self.config.height_command_max_speed_m_s
+        )
+        crouch = (
+            mask
+            & flat
+            & slow
+            & (torch.rand_like(self._height_commands_m) < self.config.height_command_fraction)
+        )
+        target = torch.where(
+            crouch,
+            crouch_target,
+            torch.full_like(self._height_commands_m, nominal_height),
+        )
+        changed_height = mask & (target != self._height_commands_m)
+        if self.config.stand_still:
+            self._zero_motion_steps.masked_fill_(changed_height, 0)
+        self._height_commands_m.copy_(torch.where(mask, target, self._height_commands_m))
+        self._height_command_crouch.copy_(
+            torch.where(mask, crouch, self._height_command_crouch)
+        )
+        if self._height_curriculum is not None:
+            self._height_curriculum.command_changed(changed_height)
 
     @property
     def target_base_height_m(self) -> torch.Tensor | float:
@@ -1014,6 +1058,24 @@ class Go2VelocityTracking:
         """Return environments where a foot hits a mostly vertical surface."""
         return feet_stumble_mask(force[:, self.feet])
 
+    def _stand_still_cost(
+        self,
+        contact: torch.Tensor,
+        joint_vel: torch.Tensor,
+        base_height: torch.Tensor,
+        target_height: torch.Tensor | float,
+    ) -> torch.Tensor:
+        """Penalize support loss and residual joint speed while standing.
+
+        A height transition needs moving joints to crouch or rise, so the speed
+        term is skipped until the base is within 3 cm of the commanded height.
+        """
+        unsupported = (~contact).to(joint_vel.dtype).mean(dim=-1)
+        speed = (joint_vel / 4.0).square().mean(dim=-1)
+        transitioning = (target_height - base_height).abs() > 0.03
+        speed = torch.where(transitioning, torch.zeros_like(speed), speed)
+        return unsupported + speed
+
     def step(self, action: torch.Tensor) -> Transition:
         config = self.config
         measure_hind_clearance = self._stair_indices is not None and self._stair_indices.numel() > 0
@@ -1087,7 +1149,12 @@ class Go2VelocityTracking:
         truncated = truncated & ~terminated
         target_height = self.target_base_height_m
         if self._height_curriculum is not None:
-            self._height_curriculum.record((base_height - target_height).abs())
+            crouch_active = self._height_command_crouch
+            if self.terrain is not None:
+                crouch_active = crouch_active & ~self.terrain.crossing
+            self._height_curriculum.record(
+                (base_height - target_height).abs(), crouch_active
+            )
         nominal_height = abs(target_height - self.control.standing_height_target_m) <= 0.025
         climb_command = None
         if self._climb_terrain_mask is not None and config.climb_min_forward_m_s is not None:
@@ -1164,9 +1231,9 @@ class Go2VelocityTracking:
             stopping = (self.commands == 0).all(dim=-1)
             self._zero_motion_steps.copy_(torch.where(stopping, self._zero_motion_steps + 1, 0))
             settled = self._zero_motion_steps >= self._stand_delay_steps
-            unsupported = (~contact).to(action.dtype).mean(dim=-1)
-            speed = (state.joint_vel / 4.0).square().mean(dim=-1)
-            reward -= config.stand_still * settled * (unsupported + speed)
+            reward -= config.stand_still * settled * self._stand_still_cost(
+                contact, state.joint_vel, base_height, target_height
+            )
         if previous_feet is not None:
             hind_support = contact[self._stair_indices, 2:]
             reward[self._stair_indices] -= config.stair_hind_clearance * self._hind_clearance_cost(

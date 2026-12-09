@@ -2,6 +2,8 @@
 
 对应 Issue：[#534](https://github.com/Mtrya/go2-stride/issues/534)（观察来源 [#532](https://github.com/Mtrya/go2-stride/issues/532)）
 
+> 2026-12-09 更新：团队已批准把 `stairs` 验收场景的顶平台直接修正为 4.0 m（[#537](https://github.com/Mtrya/go2-stride/issues/537)）。原 `stairs-platform` 补充用例已并入主用例，下文的 2.0/4.0 m 对照保留为修复依据。
+
 ## 问题
 
 开发集 `stairs` 用例的 `finish` 段要求以 0.5 m/s 前进 6 s，但台阶顶平台只有 2.0 m。用 [#530](https://github.com/Mtrya/go2-stride/issues/530) 的巩固臂复跑时，基座在 `x=2.21 m` 开始 `finish` 段，走满 6 s 需要约 3 m，而平台在 `x≈3.61 m` 结束；策略在第 517 步（10.34 s）于 `x=3.765 m` 摔下。
@@ -10,7 +12,7 @@
 
 ## 做法
 
-- 新增 `TerrainParameters.stair_platform_m`（默认 2.0 m，现有场景行为不变），并增加补充用例 `stairs-platform`：除顶平台长度改为 4.0 m 外，地形、命令序列、路线门限与 `stairs` 完全一致，不计入 17 项开发集通过数（与 `ramp-platform` 同一机制）。
+- 新增 `TerrainParameters.stair_platform_m`（默认 2.0 m，训练场景行为不变），并增加补充用例 `stairs-platform`：除顶平台长度改为 4.0 m 外，地形、命令序列、路线门限与 `stairs` 完全一致，不计入 17 项开发集通过数（与 `ramp-platform` 同一机制）。该临时用例已按 #537 合并进 `stairs` 主用例。
 - 权重：#530 巩固臂 `policy-0200.pt`，SHA-256 `dfbbd0b5c025e54dbd2eccfb0dcbc015df3a12171c666690f8edfc01e7ce59db`。
 - 本地 MuJoCo，`tools/eval_acceptance.py --split dev --no-video --case stairs --case stairs-platform`，两场使用同一权重和调度。
 
@@ -48,5 +50,5 @@
 ## 产物
 
 - `src/go2_stride/mujoco/terrain.py`：`stair_platform_m` 参数；
-- `tools/eval_acceptance.py`：`stairs-platform` 补充用例；
+- `tools/eval_acceptance.py`：`stairs` 验收场景使用 4.0 m 顶平台（#537），不再保留单独的 `stairs-platform` 用例；
 - 本记录；两场的 `summary.json`、`velocity.csv`、`feet.csv`、`body.csv` 见 Release `go2-534-stairs-platform`。

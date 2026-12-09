@@ -102,7 +102,11 @@ def test_new_height_target_restarts_the_standing_settle_window() -> None:
         env = Go2VelocityTracking(
             4,
             ControlConfig(base_height_range_m=(0.16, 0.30)),
-            VelocityTrackingConfig(stand_still=0.9, command_mode_weights=(0, 0, 0, 1, 0)),
+            VelocityTrackingConfig(
+                stand_still=0.9,
+                command_mode_weights=(0, 0, 0, 1, 0),
+                height_command_fraction=1.0,
+            ),
         )
         previous_height = env.target_base_height_m.clone()
         env._zero_motion_steps.fill_(50)

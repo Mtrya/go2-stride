@@ -85,3 +85,14 @@ uv run --locked python tools/eval_acceptance.py policy-1000.pt pure-v2 --split d
 - [触前指标汇总](assets/independent-acceptance-v2/pre-contact-summary.csv)
 - [障碍清障差异](assets/independent-acceptance-v2/obstacles-clearance-comparison.csv)
 - [三视角关键帧](assets/independent-acceptance-v2/)
+
+## 2026-12-09 追加复核：#543 policy-1600
+
+按 #492 的最新指示，对 #543 的 `policy-1600.pt` 做独立复核（Colab T4，当前 main，未修改验收套件）。
+
+- 权重 SHA-256 `55b53f23a5baa563ed9b1737c57d298613beb411aa1a262802b3c4aef3a19f76`，与 Release `go2-543-long-budget` 一致。
+- **开发集 14/17**：站立 3/3、速度/方向 4/4、高度 0/1、地形 3/5、扰动 4/4、操作 1/1；失败 `height`、`stairs`（仅 `right-oblique/vx_rmse`）、`obstacles`（`terrain-stop`）。相比 #543 报告的 13/17 多过 `low-friction`，其余一致。
+- **预留集 12/17**：失败 `height`、`stairs`、`obstacles`、`rubble`、`push-forward`。
+- **诊断项**：`stairs-down` 与 `sprint-stop` 均通过。
+- **视觉复核**：`stairs` 失败段三视角录像显示连续的 2–2.5 Hz 对角小跑，平地入台阶、连续登顶、平台继续行走；抬脚充分，无踢台阶、拖脚、滑移或摔倒，机身在登梯时有自然俯仰、平台恢复水平。失败更像斜向速度跟踪未达阈值，而非步态/接触异常（推测）。录像未覆盖 terrain-stop 窗口，停步结论来自逐帧指标（四足着地 100%、抬脚 0、速度 RMS 0.0035）。
+- **结论**：未发现退化；开发集比报告多 1 项，预留集与诊断项一致。已将 `go2-demo.json` 标记加到 `go2-543-long-budget`（并把该 Release 从 prerelease 改为正式 release，否则 `resolve_latest` 会跳过）；无参数 `uv run --locked go2-demo` 解析到该权重，`preset_checkpoint` 下载与 SHA 校验通过。剩余 `stairs/right-oblique` 由 #552 跟进，`height`/`obstacles` 等仍开放。

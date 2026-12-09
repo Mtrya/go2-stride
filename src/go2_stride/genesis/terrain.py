@@ -34,6 +34,7 @@ class TerrainCurriculumConfig:
     maneuver_fraction: float = 0.0
     maneuver_stop_s: float = 1.2
     maneuver_stairs: bool = False
+    maneuver_obstacles: bool = False
     flat_envs_per_group: int = 1
     stair_exit_clearance_m: float = 0.0
     stair_crossing_speed_m_s: float | None = None
@@ -90,6 +91,8 @@ class TerrainCurriculumConfig:
             raise ValueError("The maneuver stop must be finite and positive")
         if type(self.maneuver_stairs) is not bool:
             raise ValueError("The maneuver stairs flag must be a boolean")
+        if type(self.maneuver_obstacles) is not bool:
+            raise ValueError("The maneuver obstacles flag must be a boolean")
         if not 0 <= self.downhill_fraction <= 1:
             raise ValueError("The downhill fraction must be between zero and one")
         if type(self.obstacle_layouts_per_level) is not int or self.obstacle_layouts_per_level < 1:
@@ -114,7 +117,11 @@ class TerrainCurriculumConfig:
     def maneuver_kinds(self) -> tuple[str, ...]:
         """Return the terrain kinds that receive stop/turn command sequences."""
         kinds = ("ramp", *ROUGH_KINDS)
-        return (*kinds, "stairs") if self.maneuver_stairs else kinds
+        if self.maneuver_stairs:
+            kinds += ("stairs",)
+        if self.maneuver_obstacles:
+            kinds += ("obstacles",)
+        return kinds
 
 
 class TerrainCurriculum:

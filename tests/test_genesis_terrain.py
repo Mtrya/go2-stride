@@ -47,6 +47,49 @@ def test_maneuver_kinds_optionally_include_stairs() -> None:
     )
 
 
+@pytest.mark.parametrize("enable", (False, True))
+def test_obstacle_maneuver_stops_and_resumes_when_enabled(enable):
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+    from go2_stride.genesis.terrain_commands import maneuver_step_counts
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            len(KINDS),
+            ControlConfig(),
+            VelocityTrackingConfig(),
+            TerrainCurriculumConfig(maneuver_fraction=1.0, maneuver_obstacles=enable),
+        )
+        obstacle = env.terrain.kind == KINDS.index("obstacles")
+        forward = env.terrain.crossing_commands[obstacle]
+        torch.testing.assert_close(env.commands[obstacle], forward)
+        x, _, z = env.robot.get_link("base").joints[0].qs_idx_local[:3]
+        qpos = env.robot.get_qpos().clone()
+        qpos[obstacle, x] = env.terrain.start_x_m + 0.2
+        qpos[obstacle, z] += 0.15
+        env.robot.set_qpos(qpos, zero_velocity=True)
+
+        action = torch.zeros(env.num_envs, ACTION_SIZE, device=env.device)
+        result = env.step(action)
+        assert not result.terminated[obstacle].any()
+        counts = maneuver_step_counts(env.terrain_maneuver_phase, env.terrain.kind, KINDS)
+        assert counts["obstacles"]["stop"] == int(enable)
+        torch.testing.assert_close(
+            env.commands[obstacle], torch.zeros_like(forward) if enable else forward
+        )
+
+        elapsed = env._terrain_maneuvers.stop_steps + 2 * env._terrain_maneuvers.turn_steps
+        env.episode_steps[obstacle] += elapsed
+        env.step(action)
+        counts = maneuver_step_counts(env.terrain_maneuver_phase, env.terrain.kind, KINDS)
+        assert counts["obstacles"]["resumed"] == int(enable)
+        torch.testing.assert_close(env.commands[obstacle], forward)
+    finally:
+        gs.destroy()
+
+
 def test_descending_ramp_and_stair_resets_and_route_gates() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

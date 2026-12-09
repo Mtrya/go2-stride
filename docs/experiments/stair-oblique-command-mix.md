@@ -41,6 +41,6 @@
 
 ## 产物
 
-- 权重与训练日志：Release 资产 `go2-552-stair-oblique`。
+- 权重与训练日志：[Release go2-552-stair-oblique](https://github.com/Mtrya/go2-stride/releases/tag/go2-552-stair-oblique)，含证据包与 0100 权重。
 - 配置、环境、5 个开发集汇总、两个候选的预留集/诊断汇总、起点对照：`assets/stair-oblique-command-mix/`。
 - 本地验证：`ruff check .` 与目标 pytest 通过；训练前后 `check_init_policy` 报告配置兼容。

@@ -34,12 +34,18 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Allow a different critic input width, as --init-actor-only",
     )
+    parser.add_argument(
+        "--allow-action-scale-change",
+        action="store_true",
+        help="Allow a different action scale (deliberate warm-start experiment)",
+    )
     args = parser.parse_args(argv)
     report = continuation_report(
         args.config,
         args.checkpoint,
         forward_grid=args.init_forward_grid,
         actor_only=args.init_actor_only,
+        allow_action_scale=args.allow_action_scale_change,
     )
     print(json.dumps(report, indent=2, ensure_ascii=False))
     if not report["compatible"]:

@@ -125,17 +125,25 @@ def _contains_height_range(
     return requested[0] <= initial[0] and initial[1] <= requested[1]
 
 
-def compatible_control(initial: ControlConfig, requested: ControlConfig) -> bool:
-    """Allow wider forward-speed and height-command ranges with unchanged behavior."""
+def compatible_control(
+    initial: ControlConfig, requested: ControlConfig, *, allow_action_scale: bool = False
+) -> bool:
+    """Allow wider forward-speed and height-command ranges with unchanged behavior.
+
+    ``allow_action_scale`` accepts a different action scale for deliberate warm-start
+    experiments; this changes the meaning of every action and is not behavior-preserving.
+    """
+    expected = replace(
+        initial,
+        forward_speed_limit_m_s=requested.forward_speed_limit_m_s,
+        base_height_range_m=requested.base_height_range_m,
+    )
+    if allow_action_scale:
+        expected = replace(expected, action_scale_rad=requested.action_scale_rad)
     return (
         initial.forward_speed_limit_m_s <= requested.forward_speed_limit_m_s
         and _contains_height_range(initial.base_height_range_m, requested.base_height_range_m)
-        and replace(
-            initial,
-            forward_speed_limit_m_s=requested.forward_speed_limit_m_s,
-            base_height_range_m=requested.base_height_range_m,
-        )
-        == requested
+        and expected == requested
     )
 
 
@@ -145,6 +153,7 @@ def continuation_report(
     *,
     forward_grid: bool = False,
     actor_only: bool = False,
+    allow_action_scale: bool = False,
 ) -> dict:
     """Report whether ``--init-policy`` would accept a checkpoint for a config.
 
@@ -158,6 +167,9 @@ def continuation_report(
     With ``actor_only``, the checkpoint may carry a different critic input
     width, as accepted by ``--init-actor-only``; the actor state is copied and
     the critic is initialized fresh.
+    With ``allow_action_scale``, the checkpoint may carry a different action
+    scale; this is a deliberate warm-start experiment and changes the meaning
+    of every action.
     """
     settings = read_settings(config_path)
     if unknown := settings.keys() - CONFIG_SECTIONS:
@@ -169,9 +181,17 @@ def continuation_report(
     initial_policy, initial_control = load_policy(checkpoint_path)
     mismatches = (
         []
-        if compatible_control(initial_control, model.control)
+        if compatible_control(
+            initial_control, model.control, allow_action_scale=allow_action_scale
+        )
         else _differences("control", initial_control, model.control)
     )
+    if allow_action_scale:
+        mismatches = [
+            entry
+            for entry in mismatches
+            if entry["field"] != "control.action_scale_rad"
+        ]
     configs = (model.policy_config, model.flat_policy_config)
     if forward_grid:
         if model.policy_config.actor_history != "none":
@@ -199,6 +219,7 @@ def continuation_report(
         "checkpoint": str(checkpoint_path),
         "has_terrain": has_terrain,
         "actor_only": actor_only,
+        "allow_action_scale": allow_action_scale,
         "compatible": not mismatches,
         "mismatches": mismatches,
         "control": asdict(model.control),

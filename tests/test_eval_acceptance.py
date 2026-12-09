@@ -11,7 +11,7 @@ import torch
 
 from go2_stride.interface import ControlConfig
 from go2_stride.mujoco.eval import EvalSummary, TrajectorySample
-from go2_stride.rl.policy import ActorCritic, save_policy
+from go2_stride.rl.policy import ActorCritic, PolicyConfig, save_policy
 
 
 def test_standing_and_missing_capabilities_are_independently_scored(tmp_path):
@@ -52,6 +52,38 @@ def test_standing_and_missing_capabilities_are_independently_scored(tmp_path):
     assert results["height"]["reasons"] == ["base_height_command_unavailable"]
     assert results["running-stop"]["rollout"] is None
     assert results["height"]["rollout"] is None
+
+
+def test_height_case_targets_fit_the_crouch_capable_training_range(tmp_path):
+    control = ControlConfig(base_height_range_m=(0.20, 0.32))
+    policy = ActorCritic(
+        PolicyConfig(
+            actor_obs_size=control.proprioceptive_size,
+            critic_obs_size=control.proprioceptive_size,
+        )
+    )
+    with torch.no_grad():
+        for parameter in policy.actor.parameters():
+            parameter.zero_()
+    checkpoint = tmp_path / "standing.pt"
+    save_policy(checkpoint, policy, control)
+    output = tmp_path / "acceptance"
+    script = Path(__file__).resolve().parents[1] / "tools" / "eval_acceptance.py"
+    subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            str(checkpoint),
+            str(output),
+            "--no-video",
+            "--case",
+            "height",
+        ],
+        check=True,
+    )
+    result = json.loads((output / "summary.json").read_text())["results"]["height"]
+    assert "base_height_command_unavailable" not in result["reasons"]
+    assert result["rollout"] is not None
 
 
 def test_ramp_platform_case_extends_the_landing_and_stays_supplementary(tmp_path):

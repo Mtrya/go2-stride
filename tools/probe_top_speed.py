@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from dataclasses import replace
 from hashlib import file_digest
 from pathlib import Path
 
@@ -29,6 +30,7 @@ def _foot_metrics(feet: list[FootSample], start_s: float) -> dict:
         return {
             "steps": 0,
             "airborne_fraction": None,
+            "longest_airborne_run_s": None,
             "four_feet_contact_fraction": None,
             "diagonal_support_fraction": None,
         }
@@ -39,9 +41,16 @@ def _foot_metrics(feet: list[FootSample], start_s: float) -> dict:
         or (step.get("FR", False) and step.get("RL", False))
         for step in contacts
     ]
+    times = sorted(by_time)
+    period_s = float(np.median(np.diff(times))) if len(times) > 1 else 0.0
+    longest_run = current = 0
+    for flag in airborne:
+        current = current + 1 if flag else 0
+        longest_run = max(longest_run, current)
     return {
         "steps": len(contacts),
         "airborne_fraction": float(np.mean(airborne)),
+        "longest_airborne_run_s": longest_run * period_s,
         "four_feet_contact_fraction": float(np.mean(four_feet)),
         "diagonal_support_fraction": float(np.mean(diagonal)),
     }
@@ -55,8 +64,13 @@ def probe(
     settle_s: float = 1.0,
     hold_s: float = 3.0,
     late_s: float = 1.5,
+    allow_above_limit: bool = False,
 ) -> dict:
     policy, control = load_policy(checkpoint)
+    if allow_above_limit:
+        control = replace(
+            control, forward_speed_limit_m_s=max(speeds, default=control.forward_speed_limit_m_s)
+        )
     with checkpoint.open("rb") as stream:
         digest = file_digest(stream, "sha256").hexdigest()
     cases = {}
@@ -120,6 +134,11 @@ def main() -> None:
     parser.add_argument("--settle-s", type=float, default=1.0)
     parser.add_argument("--hold-s", type=float, default=3.0)
     parser.add_argument("--late-s", type=float, default=1.5)
+    parser.add_argument(
+        "--allow-above-limit",
+        action="store_true",
+        help="Raise the control forward limit to the largest requested speed (diagnostic only).",
+    )
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     report = probe(
@@ -129,11 +148,13 @@ def main() -> None:
         settle_s=args.settle_s,
         hold_s=args.hold_s,
         late_s=args.late_s,
+        allow_above_limit=args.allow_above_limit,
     )
     for name, case in report["cases"].items():
         print(
             f"{name} m/s: vx={case['measured_vx_mean_m_s']} "
-            f"airborne={case['airborne_fraction']} fell={case['fell']}"
+            f"airborne={case['airborne_fraction']} "
+            f"longest_air_s={case['longest_airborne_run_s']} fell={case['fell']}"
         )
 
 

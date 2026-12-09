@@ -17,6 +17,10 @@ from go2_stride.genesis.height_curriculum import (
 )
 from go2_stride.genesis.hip_reward import moving_hip_position_cost
 from go2_stride.genesis.perception_noise import HeightScanNoise, HeightScanNoiseConfig
+from go2_stride.genesis.speed_curriculum import (
+    ForwardSpeedCurriculum,
+    ForwardSpeedCurriculumConfig,
+)
 from go2_stride.genesis.terrain_commands import TerrainManeuvers
 from go2_stride.genesis.terrain_rewards import (
     climb_posture_scales,
@@ -95,6 +99,7 @@ class VelocityTrackingConfig:
     forward_probe_dropout_probability: float = 0.0
     height_scan_noise: HeightScanNoiseConfig = HeightScanNoiseConfig()
     height_command_curriculum: HeightCommandCurriculumConfig | None = None
+    forward_speed_curriculum: ForwardSpeedCurriculumConfig | None = None
 
     def __post_init__(self) -> None:
         if not 0 <= self.forward_probe_dropout_probability <= 1:
@@ -108,6 +113,12 @@ class VelocityTrackingConfig:
                 self,
                 "height_command_curriculum",
                 HeightCommandCurriculumConfig(**self.height_command_curriculum),
+            )
+        if isinstance(self.forward_speed_curriculum, dict):
+            object.__setattr__(
+                self,
+                "forward_speed_curriculum",
+                ForwardSpeedCurriculumConfig(**self.forward_speed_curriculum),
             )
         if not isfinite(self.tracking_linear_error_scale) or self.tracking_linear_error_scale <= 0:
             raise ValueError("Linear tracking squared-error scale must be finite and positive")
@@ -216,6 +227,7 @@ class Go2VelocityTracking:
     _climb_terrain_mask: torch.Tensor | None = None
     _terrain_maneuvers: TerrainManeuvers | None = None
     _height_curriculum: HeightCommandCurriculum | None = None
+    _speed_curriculum: ForwardSpeedCurriculum | None = None
     _stall_steps: torch.Tensor | None = None
     _stall_step_limit: int = 0
     _stall_terminated_count: int = 0
@@ -264,6 +276,16 @@ class Go2VelocityTracking:
                 config.height_command_curriculum,
                 standing_target_m=control.standing_height_target_m,
                 range_m=control.base_height_range_m,
+                num_envs=num_envs,
+                period_s=control.period_s,
+                device=self.device,
+            )
+        if config.forward_speed_curriculum is not None:
+            if config.command_ranges is None:
+                raise ValueError("The forward speed curriculum needs a command range")
+            self._speed_curriculum = ForwardSpeedCurriculum(
+                config.forward_speed_curriculum,
+                ceiling_m_s=min(control.forward_speed_limit_m_s, config.command_ranges[0][1]),
                 num_envs=num_envs,
                 period_s=control.period_s,
                 device=self.device,
@@ -579,6 +601,12 @@ class Go2VelocityTracking:
                 commands[:, 0] = torch.lerp(self.command_min[0], self.command_limits[0], unit[:, 0])
         else:
             commands = torch.lerp(self.command_low, self.command_high, unit)
+            if self._speed_curriculum is not None:
+                commands[:, 0] = torch.lerp(
+                    self.command_low[0],
+                    self._tensor(self._speed_curriculum.high_m_s),
+                    unit[:, 0],
+                )
         if self.config.command_ranges is None or self.config.mix_command_axes:
             # Modes are forward-only, lateral-only, yaw-only, stop, and combined.
             draw = torch.randint(self._command_mode_total, (self.num_envs, 1), device=self.device)
@@ -612,6 +640,8 @@ class Go2VelocityTracking:
                 command_mask = command_mask | self._terrain_maneuvers.selected
             commands = torch.where(self.terrain.crossing[:, None], crossing_command, commands)
         self.commands.copy_(torch.where(command_mask[:, None], commands, self.commands))
+        if self._speed_curriculum is not None:
+            self._speed_curriculum.command_changed(mask)
         self._sample_height_targets(mask)
 
     def _sample_height_targets(self, mask: torch.Tensor) -> None:
@@ -677,11 +707,18 @@ class Go2VelocityTracking:
             self._height_scan_noise.set_update(completed_updates)
         if self._height_curriculum is not None:
             self._height_curriculum.set_update(completed_updates)
+        if self._speed_curriculum is not None:
+            self._speed_curriculum.set_update(completed_updates)
 
     def height_command_curriculum_metrics(self) -> dict | None:
         if self._height_curriculum is None:
             return None
         return self._height_curriculum.metrics()
+
+    def forward_speed_curriculum_metrics(self) -> dict | None:
+        if self._speed_curriculum is None:
+            return None
+        return self._speed_curriculum.metrics()
 
     def stall_termination_metrics(self) -> dict | None:
         if self._stall_steps is None:
@@ -845,6 +882,18 @@ class Go2VelocityTracking:
                 (base_height - target_height).abs(), crouch_active
             )
         nominal_height = abs(target_height - self.control.standing_height_target_m) <= 0.025
+        if self._speed_curriculum is not None:
+            flat = (
+                ~self.terrain.crossing if self.terrain is not None else torch.ones_like(terminated)
+            )
+            nominal = (
+                nominal_height
+                if isinstance(nominal_height, torch.Tensor)
+                else torch.full_like(terminated, bool(nominal_height))
+            )
+            self._speed_curriculum.record(
+                self.commands[:, 0], velocity[:, 0], flat & nominal & ~terminated
+            )
         climb_command = None
         if self._climb_terrain_mask is not None and config.climb_min_forward_m_s is not None:
             climb_command = (self.commands[:, 0] > config.climb_min_forward_m_s) & nominal_height

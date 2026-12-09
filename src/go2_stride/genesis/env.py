@@ -481,6 +481,9 @@ class Go2VelocityTracking:
         self.commands = torch.zeros(num_envs, 3, device=self.device)
         if control.base_height_range_m is not None:
             self._height_commands_m = self.commands.new_zeros(num_envs)
+            self._height_command_crouch = torch.zeros(
+                num_envs, dtype=torch.bool, device=self.device
+            )
         self.previous_action = torch.zeros(num_envs, ACTION_SIZE, device=self.device)
         self.air_time_s = torch.zeros(num_envs, len(self.feet), device=self.device)
         self._lateral_stance_time_s = None
@@ -826,6 +829,9 @@ class Go2VelocityTracking:
         if self.config.stand_still:
             self._zero_motion_steps.masked_fill_(changed_height, 0)
         self._height_commands_m.copy_(torch.where(mask, target, self._height_commands_m))
+        self._height_command_crouch.copy_(
+            torch.where(mask, crouch, self._height_command_crouch)
+        )
         if self._height_curriculum is not None:
             self._height_curriculum.command_changed(changed_height)
 
@@ -1143,7 +1149,12 @@ class Go2VelocityTracking:
         truncated = truncated & ~terminated
         target_height = self.target_base_height_m
         if self._height_curriculum is not None:
-            self._height_curriculum.record((base_height - target_height).abs())
+            crouch_active = self._height_command_crouch
+            if self.terrain is not None:
+                crouch_active = crouch_active & ~self.terrain.crossing
+            self._height_curriculum.record(
+                (base_height - target_height).abs(), crouch_active
+            )
         nominal_height = abs(target_height - self.control.standing_height_target_m) <= 0.025
         climb_command = None
         if self._climb_terrain_mask is not None and config.climb_min_forward_m_s is not None:

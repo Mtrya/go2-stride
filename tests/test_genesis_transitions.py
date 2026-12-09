@@ -52,6 +52,7 @@ def _batch_task(
         [[-0.5, 0.2, 0.3], [0.4, -0.2, 0.3], [-0.4, 0.1, -0.3], [0.7, -0.4, 1.2]]
     )
     task.previous_action = torch.zeros(4, 12)
+    task._height_command_crouch = torch.zeros(4, dtype=torch.bool)
     task._previous_joint_vel = torch.zeros(4, 12)
     task._velocity_reference = 1.0 / task.control.observation_scales.dof_vel
     task.air_time_s = torch.zeros(4, 4)

@@ -36,6 +36,8 @@ def test_standing_and_missing_capabilities_are_independently_scored(tmp_path):
             "running-stop",
             "--case",
             "height",
+            "--case",
+            "high-speed-whip",
         ],
         check=True,
     )
@@ -50,6 +52,7 @@ def test_standing_and_missing_capabilities_are_independently_scored(tmp_path):
 
     assert results["running-stop"]["reasons"] == ["forward_command_limit"]
     assert results["height"]["reasons"] == ["base_height_command_unavailable"]
+    assert results["high-speed-whip"]["reasons"] == ["forward_command_limit"]
     assert results["running-stop"]["rollout"] is None
     assert results["height"]["rollout"] is None
 
@@ -223,6 +226,91 @@ def test_sprint_stop_is_an_opt_in_development_case(tmp_path, monkeypatch):
     assert "sprint-stop" not in acceptance.cases("held-out")
     with pytest.raises(SystemExit):
         acceptance.main([*args, "--split", "held-out"])
+
+
+@pytest.mark.parametrize("split", ("dev", "held-out"))
+def test_stress_cases_apply_standing_and_traversal_gates(tmp_path, monkeypatch, split):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
+    acceptance = importlib.import_module("eval_acceptance")
+    policy = ActorCritic()
+    with torch.no_grad():
+        for parameter in policy.actor.parameters():
+            parameter.zero_()
+    checkpoint = tmp_path / "standing.pt"
+    save_policy(checkpoint, policy, ControlConfig(forward_speed_limit_m_s=2.8))
+    output = tmp_path / "stress"
+    selected = (
+        "high-speed-whip",
+        "high-speed-slalom",
+        "ramp-sprint-through",
+        "terrain-straight-through",
+    )
+    assert (
+        acceptance.main(
+            [
+                str(checkpoint),
+                str(output),
+                "--split",
+                split,
+                "--no-video",
+                *(value for name in selected for value in ("--case", name)),
+            ]
+        )
+        == 0
+    )
+    report = json.loads((output / "summary.json").read_text())
+    assert report["acceptance"] == {"passed": 2, "total": 4}
+    assert report["groups"]["speed_and_direction"] == {"passed": 2, "total": 2}
+    assert report["groups"]["terrain"] == {"passed": 0, "total": 2}
+
+    results = report["results"]
+    for name in selected[:2]:
+        assert (
+            results[name]["rollout"]["completed_steps"] == results[name]["rollout"]["total_steps"]
+        )
+        assert results[name]["phases"][-1]["metrics"]["four_feet_contact_fraction"] == 1.0
+    whip = [segment for _, segment in results["high-speed-whip"]["protocol"]["segments"]]
+    assert [(row["vx_m_s"], row["wz_rad_s"]) for row in whip[1:-1]] == [
+        (2.5, 0),
+        (2, 1.5),
+        (2, -1.5),
+        (-1, 0),
+    ]
+    slalom = [segment for _, segment in results["high-speed-slalom"]["protocol"]["segments"]]
+    assert [(row["vx_m_s"], row["vy_m_s"], row["wz_rad_s"]) for row in slalom[1:-1]] == [
+        (2.2, 0.5, 1.2),
+        (2.2, -0.5, -1.2),
+        (2.2, 0.5, 1.2),
+        (2.2, -0.5, -1.2),
+    ]
+
+    ramp = results["ramp-sprint-through"]
+    parameters = ramp["scenario"]["parameters"]
+    platform_end = (
+        parameters["start_x_m"] + parameters["ramp_run_m"] + parameters["ramp_platform_m"]
+    )
+    assert ramp["reasons"] == ["route"]
+    assert ramp["scenario"]["route_goal_x_m"] > platform_end
+    assert not ramp["rollout"]["fell"]
+
+    terrains = results["terrain-straight-through"]["subcases"]
+    assert set(terrains) == {"stairs", "obstacles", "rough", "rubble"}
+    for result in terrains.values():
+        assert not result["rollout"]["fell"]
+        assert not result["route_completed"]
+        assert "route" in result["reasons"]
+        assert result["scenario"]["split"] == acceptance.SPLITS[split]
+
+    stair_scene = output / "terrain-straight-through" / "scenes" / "stairs" / "scene.xml"
+    geoms = ET.parse(stair_scene).getroot().iter("geom")
+    steps = [geom for geom in geoms if geom.get("name", "").startswith("stride_descent_")]
+    parameters = terrains["stairs"]["scenario"]["parameters"]
+    assert len(steps) == parameters["stair_count"] - 1
+    assert [2 * float(step.get("size").split()[2]) for step in steps] == pytest.approx(
+        [parameters["stair_rise_m"] * level for level in range(len(steps), 0, -1)]
+    )
+    last_edge = float(steps[-1].get("pos").split()[0]) + float(steps[-1].get("size").split()[0])
+    assert terrains["stairs"]["scenario"]["route_goal_x_m"] > last_edge
 
 
 def test_extreme_evaluates_flat_response_after_terrain_fall_before_full_stick(

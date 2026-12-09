@@ -55,6 +55,9 @@ class Case:
     scene: str | None = None
     scene_overrides: dict | None = None
     descending: bool = False
+    stair_descent: bool = False
+    gate_motion_tracking: bool = True
+    route_goal_x_m: float | None = None
 
 
 STAIRS_DOWN = Case(
@@ -67,7 +70,7 @@ STAIRS_DOWN = Case(
 )
 
 
-def cases(split: str) -> dict[str, Case]:
+def cases(split: str) -> dict[str, Case | dict[str, Case]]:
     parameters, _ = TERRAIN_SETS[SPLITS[split]]
     flat = {
         "stand": Case("flat", (("stand", STOP),)),
@@ -159,6 +162,8 @@ def cases(split: str) -> dict[str, Case]:
         ("recover", CommandSegment(5, 0.52, 0, 0)),
         ("stand", STOP),
     )
+    wait = ("wait", CommandSegment(0.6, 0, 0, 0))
+    straight_through = (wait, ("cross", CommandSegment(8, 0.9, 0, 0)))
     return {
         **flat,
         **terrain,
@@ -185,6 +190,50 @@ def cases(split: str) -> dict[str, Case]:
             scene="ramp-platform",
             scene_overrides={"ramp_platform_m": 4.0},
         ),
+        "high-speed-whip": Case(
+            "flat",
+            (
+                wait,
+                ("sprint", CommandSegment(2, 2.5, 0, 0)),
+                ("left-turn", CommandSegment(2, 2, 0, 1.5)),
+                ("right-turn", CommandSegment(2, 2, 0, -1.5)),
+                ("reverse", CommandSegment(2, -1, 0, 0)),
+                ("stand", STOP),
+            ),
+            gate_motion_tracking=False,
+        ),
+        "high-speed-slalom": Case(
+            "flat",
+            (
+                wait,
+                *(
+                    (f"slalom-{index}", CommandSegment(1, 2.2, sign * 0.5, sign * 1.2))
+                    for index, sign in enumerate((1, -1, 1, -1), start=1)
+                ),
+                ("stand", replace(STOP, duration_s=1.5)),
+            ),
+            gate_motion_tracking=False,
+        ),
+        "ramp-sprint-through": Case(
+            "ramp",
+            (wait, ("cross", CommandSegment(3, 2.8, 0, 0)), ("stand", STOP)),
+            route=True,
+            gate_motion_tracking=False,
+            route_goal_x_m=parameters.start_x_m
+            + parameters.ramp_run_m
+            + parameters.ramp_platform_m
+            + 0.35,
+        ),
+        "terrain-straight-through": {
+            kind: Case(
+                kind,
+                straight_through,
+                route=True,
+                stair_descent=kind == "stairs",
+                gate_motion_tracking=False,
+            )
+            for kind in ("stairs", "obstacles", "rough", "rubble")
+        },
     }
 
 
@@ -368,9 +417,12 @@ def evaluate_case(
             SPLITS[split],
             parameter_overrides=case.scene_overrides or {},
             descending=case.descending,
+            stair_descent=case.stair_descent,
         )
     )
     scenario = json.loads((scene.parent / "terrain.json").read_text())
+    if case.route_goal_x_m is not None:
+        scenario["route_goal_x_m"] = case.route_goal_x_m
     schedule = tuple(
         replace(segment, target_base_height_m=STANDING_HEIGHT_TARGET_M)
         if phase == "rise" and segment.target_base_height_m is None
@@ -438,6 +490,8 @@ def evaluate_case(
                     verdict["reasons"].append("stop_outside_terrain")
         else:
             verdict = score_motion(window, supported, state, control.period_s, segment, phase)
+            if not case.gate_motion_tracking:
+                verdict["reasons"] = []
         worst_tick = round(verdict["worst_time_s"] / control.period_s)
         phases.append({"phase": phase, "worst_video_frame": worst_tick - 1, **verdict})
         if not case.extreme:
@@ -548,11 +602,19 @@ def evaluate_case(
         )
     payload = asdict(rollout)
     payload["scene_path"] = str(scene.relative_to(output.parent))
+    protocol = asdict(case)
+    for field, default in (
+        ("descending", False),
+        ("stair_descent", False),
+        ("gate_motion_tracking", True),
+        ("route_goal_x_m", None),
+    ):
+        if protocol[field] == default:
+            protocol.pop(field)
     return {
         "passed": not reasons,
         "reasons": reasons,
-        "protocol": {key: value for key, value in asdict(case).items() if key != "descending"}
-        | ({"descending": True} if case.descending else {}),
+        "protocol": protocol,
         "scenario": scenario,
         "rollout": payload,
         "clearance": asdict(clearance[0]) if clearance else None,
@@ -560,6 +622,44 @@ def evaluate_case(
         "first_obstacle_contact": asdict(contacts[0]) if contacts else None,
         "phases": phases,
     }
+
+
+def evaluate_entry(
+    entry: Case | dict[str, Case],
+    policy,
+    control: ControlConfig,
+    output: Path,
+    split: str,
+    *,
+    video: bool,
+    flat_forward_height: bool,
+) -> dict:
+    if isinstance(entry, Case):
+        return evaluate_case(
+            entry,
+            policy,
+            control,
+            output,
+            split,
+            video=video,
+            flat_forward_height=flat_forward_height,
+        )
+    subcases = {
+        name: evaluate_case(
+            case,
+            policy,
+            control,
+            output / name,
+            split,
+            video=video,
+            flat_forward_height=flat_forward_height,
+        )
+        for name, case in entry.items()
+    }
+    reasons = [
+        f"{name}/{reason}" for name, result in subcases.items() for reason in result["reasons"]
+    ]
+    return {"passed": not reasons, "reasons": reasons, "subcases": subcases}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -608,7 +708,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     results = {}
     for name in dict.fromkeys(selected):
-        results[name] = evaluate_case(
+        results[name] = evaluate_entry(
             available[name],
             policy,
             control,
@@ -622,13 +722,29 @@ def main(argv: list[str] | None = None) -> int:
     acceptance = [
         result
         for name, result in results.items()
-        if not available[name].extreme and not available[name].supplementary
+        if isinstance(available[name], dict)
+        or not (available[name].extreme or available[name].supplementary)
     ]
     groups = {
         "standing": ("stand", "stop-after-lateral", "stop-after-yaw"),
-        "speed_and_direction": ("walk-and-trot", "running-stop", "speed-change", "six-directions"),
+        "speed_and_direction": (
+            "walk-and-trot",
+            "running-stop",
+            "speed-change",
+            "six-directions",
+            "high-speed-whip",
+            "high-speed-slalom",
+        ),
         "height": ("height",),
-        "terrain": ("ramp", "stairs", "obstacles", "rough", "rubble"),
+        "terrain": (
+            "ramp",
+            "stairs",
+            "obstacles",
+            "rough",
+            "rubble",
+            "ramp-sprint-through",
+            "terrain-straight-through",
+        ),
         "perturbation": ("push-left", "push-forward", "low-friction", "high-friction"),
         "operator": ("extreme",),
         "supplementary": ("ramp-platform", *optional_development),

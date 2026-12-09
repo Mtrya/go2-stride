@@ -282,6 +282,22 @@ def descending_course(
     return descending, pivot - params.start_x_m + 0.35, platform_z + platform.half_size_m[2]
 
 
+def _add_stair_descent(
+    boxes: list[TerrainBox], params: TerrainParameters
+) -> tuple[list[TerrainBox], float]:
+    platform = boxes[-1]
+    platform_end = platform.center_m[0] + platform.half_size_m[0]
+    descent = [
+        replace(
+            step,
+            name=f"stride_descent_{index}",
+            center_m=(platform_end + (index + 0.5) * params.stair_tread_m, *step.center_m[1:]),
+        )
+        for index, step in enumerate(reversed(boxes[:-2]))
+    ]
+    return [*boxes, *descent], platform_end + len(descent) * params.stair_tread_m + 0.35
+
+
 def route_half_width_m(kind: str, params: TerrainParameters) -> float:
     """Return the lateral limit of the course around its centerline."""
     half_width = params.width_m / 2
@@ -311,12 +327,15 @@ def generate_terrain(
     seed: int | None = None,
     parameter_overrides: dict | None = None,
     descending: bool = False,
+    stair_descent: bool = False,
 ) -> Path:
     """Make a portable scene directory with the pinned model, scenario data, and schedules."""
     if kind not in KINDS:
         raise ValueError(f"Unknown terrain {kind!r}")
     if split not in TERRAIN_SETS:
         raise ValueError(f"Unknown terrain set {split!r}")
+    if stair_descent and (kind != "stairs" or descending):
+        raise ValueError("A descent after climbing requires an ascending stair course")
     params, default_seed = TERRAIN_SETS[split]
     params = replace(params, **(parameter_overrides or {}))
     seed = default_seed if seed is None else seed
@@ -328,6 +347,8 @@ def generate_terrain(
         boxes, route_goal, spawn_surface = descending_course(kind, params, seed)
     else:
         boxes, route_goal = terrain_course(kind, params, seed)
+        if stair_descent:
+            boxes, route_goal = _add_stair_descent(boxes, params)
     world = scene.getroot().find("worldbody")
     for box in boxes:
         _add_box(world, box)

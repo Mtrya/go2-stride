@@ -145,10 +145,10 @@ def test_crossing_progress_gate_tracks_forward_speed_share():
     commands = torch.tensor([[0.34, 0.0, 0.0]] * 4)
     velocity = torch.tensor([[0.0, 0.0, 0.0], [0.17, 0.0, 0.0], [0.34, 0.0, 0.0], [0.5, 0.0, 0.0]])
     crossing = torch.tensor([True, True, True, False])
-    gate = crossing_progress_gate(commands, velocity, crossing, 0.30)
-    torch.testing.assert_close(gate, torch.tensor([0.0, 0.5, 1.0, 1.0]))
+    gate = crossing_progress_gate(commands, velocity, crossing, 0.30, 0.25)
+    torch.testing.assert_close(gate, torch.tensor([0.0, 1.0, 1.0, 1.0]))
     slow = crossing_progress_gate(
-        torch.full((1, 3), 0.2), torch.zeros(1, 3), torch.ones(1, dtype=torch.bool), 0.30
+        torch.full((1, 3), 0.2), torch.zeros(1, 3), torch.ones(1, dtype=torch.bool), 0.30, 0.25
     )
     torch.testing.assert_close(slow, torch.ones(1))
 

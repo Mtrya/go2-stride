@@ -147,7 +147,9 @@ def test_hip_position_cost_changes_only_the_moving_reward_rows():
     treatment._hip_indices = (0, 3, 6, 9)
     treatment._nominal_hip_pos = torch.zeros(4)
     errors = treatment.state.joint_pos[:, treatment._hip_indices]
-    expected_cost = errors.square().sum(dim=-1) * torch.tensor([0.3, 0.3, 0.15, 0.0])
+    expected_cost = errors.square().sum(dim=-1) * torch.tensor(
+        [0.3, 0.3, 0.3 * (1 - 0.5 * 0.2 / 0.55), 0.0]
+    )
     action = torch.zeros(4, 12)
     expected = baseline.step(action).reward
     actual = treatment.step(action).reward
@@ -441,6 +443,27 @@ def test_maneuver_waits_until_the_existing_crossing_pause_finishes():
     task.episode_steps[0] = 4
     task._sample_commands(torch.zeros_like(eligible))
     assert task._terrain_maneuvers.start_step[0] == 4
+
+
+def test_maneuver_uses_the_training_forward_limit():
+    eligible = torch.tensor([True])
+    course = torch.tensor([[2.5, 0.0, 0.0]])
+    maneuvers = TerrainManeuvers(
+        eligible, 1.0, 0.0, 0.02, 1, forward_speed_limit_m_s=2.8
+    )
+    maneuvers.reset(eligible)
+    start = 5
+    maneuvers.commands(course, torch.tensor([start]), torch.ones(1))
+    first = maneuvers.commands(
+        course, torch.tensor([start + maneuvers.stop_steps]), torch.ones(1)
+    )
+    second = maneuvers.commands(
+        course,
+        torch.tensor([start + maneuvers.stop_steps + maneuvers.turn_steps]),
+        torch.ones(1),
+    )
+    torch.testing.assert_close(first[0, 0], torch.tensor(2.0))
+    torch.testing.assert_close(second[0, 0], torch.tensor(2.8))
 
 
 def test_maneuver_stop_sets_the_configured_hold_steps():

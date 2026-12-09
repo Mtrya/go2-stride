@@ -310,6 +310,7 @@ class Go2VelocityTracking:
                 control.period_s,
                 terrain_seed,
                 stop_s=terrain_config.maneuver_stop_s,
+                forward_speed_limit_m_s=control.forward_speed_limit_m_s,
             )
         self.robot = self.scene.add_entity(
             gs.morphs.MJCF(

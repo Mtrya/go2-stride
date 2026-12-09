@@ -38,8 +38,10 @@ class TerrainManeuvers:
         period_s: float,
         seed: int,
         stop_s: float = 1.2,
+        forward_speed_limit_m_s: float = COMMAND_LIMITS[0],
     ) -> None:
         self.eligible = eligible
+        self.forward_speed_limit_m_s = forward_speed_limit_m_s
         self.fraction = fraction
         self.start_x_m = start_x_m
         self.stop_steps = max(1, round(stop_s / period_s))
@@ -82,7 +84,7 @@ class TerrainManeuvers:
         self.phase.masked_fill_(turning & ~first, ManeuverPhase.SECOND_TURN)
         sign = torch.where(first, self.first_turn, -self.first_turn)
         vx = crossing_commands[:, 0] * torch.where(first, 0.8, 1.2)
-        vx = vx.clamp(max=COMMAND_LIMITS[0])
+        vx = vx.clamp(max=self.forward_speed_limit_m_s)
         turn_commands = torch.stack((vx, 0.10 * sign, 0.30 * sign), dim=-1)
         commands = torch.where(turning[:, None], turn_commands, crossing_commands)
         return torch.where(stop[:, None], 0.0, commands)

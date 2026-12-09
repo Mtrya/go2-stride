@@ -305,6 +305,9 @@ class Go2VelocityTracking:
             else None
         )
         self._downhill_courses = bool(terrain_config and terrain_config.downhill_fraction)
+        self._gate_terrain = None
+        if self.terrain is not None:
+            self._gate_terrain = self.terrain.kind == KINDS.index("stairs")
         if self.terrain is not None and terrain_config.maneuver_fraction:
             kind = self.terrain.kind
             maneuvers = kind.new_tensor([KINDS.index(name) for name in ("ramp", *ROUGH_KINDS)])
@@ -876,7 +879,7 @@ class Go2VelocityTracking:
             gate = crossing_progress_gate(
                 self.commands,
                 velocity,
-                self.terrain.crossing,
+                self.terrain.crossing & self._gate_terrain,
                 config.stall_min_command_m_s,
                 config.crossing_progress_floor,
             )

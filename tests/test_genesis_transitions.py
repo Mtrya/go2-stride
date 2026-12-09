@@ -61,6 +61,7 @@ def _batch_task(
     task.base_idx = 0
     task.dofs = tuple(range(12))
     task.torque_limit = torch.ones(12)
+    task._gate_terrain = torch.zeros(4, dtype=torch.bool)
     task._forward_probes = torch.tensor([[0.25, 0.0]]) if terrain else None
     task._forward_height_contrast_scale = 1.0
     task._height_scan_noise = None
@@ -159,6 +160,7 @@ def test_crossing_progress_gate_removes_parked_tracking_reward():
     gated.config = replace(gated.config, crossing_progress_gate=True)
     for task in (baseline, gated):
         task.terrain.crossing[:] = True
+        task._gate_terrain[:] = True
         task.commands[:] = torch.tensor([0.34, 0.0, 0.0])
         state = task.state
         base_velocity = torch.tensor(

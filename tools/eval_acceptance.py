@@ -26,9 +26,9 @@ from go2_stride.mujoco.eval import (
     save_motion_trajectory_csv,
     save_trajectory_csv,
 )
-from go2_stride.mujoco.policy import load_mujoco_policy
 from go2_stride.mujoco.sim import ObstacleContact
 from go2_stride.mujoco.terrain import TERRAIN_SETS, generate_terrain
+from go2_stride.rl.policy import load_policy
 
 SPLITS = {"dev": "rough-development", "held-out": "rough-held-out"}
 STOP = CommandSegment(2.0, 0, 0, 0)
@@ -590,7 +590,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in args.case or ():
         if args.split != "dev" and name in optional_development:
             parser.error(f"{name} is available only on the development split")
-    policy, control = load_mujoco_policy(args.checkpoint)
+    policy, control = load_policy(args.checkpoint)
     if args.flat_forward_height and not policy.config.forward_height_probes_m:
         parser.error("--flat-forward-height requires a checkpoint with forward height probes")
     args.output.mkdir(parents=True, exist_ok=False)

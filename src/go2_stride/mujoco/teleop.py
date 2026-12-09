@@ -14,8 +14,8 @@ import numpy as np
 
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig
 from go2_stride.mujoco.control import MuJoCoPolicy, body_velocity, gravity_z
-from go2_stride.mujoco.policy import load_mujoco_policy
 from go2_stride.mujoco.sim import Go2MuJoCoSim
+from go2_stride.rl.policy import load_policy
 
 PRECISION_SCALE = 0.35
 FORWARD_GEARS = (0.35, 0.60, COMMAND_LIMITS[0])
@@ -270,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
         help="Write sampled controls, commands, and measured state as JSON Lines",
     )
     args = parser.parse_args(argv)
-    policy, control = load_mujoco_policy(args.checkpoint)
+    policy, control = load_policy(args.checkpoint)
     heights = control.base_height_range_m
     if heights is not None:
         print(

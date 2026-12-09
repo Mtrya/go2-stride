@@ -2,7 +2,6 @@ import pytest
 import torch
 
 from go2_stride.genesis.continuation import build_model_settings
-from go2_stride.mujoco.policy import load_mujoco_policy
 from go2_stride.perception import height_grid_probes
 from go2_stride.rl.policy import (
     ActorCritic,
@@ -143,12 +142,11 @@ def test_dense_height_encoder_gradient_and_checkpoint(tmp_path, history, width):
     )
     checkpoint = tmp_path / "policy.pt"
     save_policy(checkpoint, policy, model.control)
-    for loader in (load_policy, load_mujoco_policy):
-        loaded, control = loader(checkpoint)
-        assert control == model.control
-        assert loaded.config == policy.config
-        torch.testing.assert_close(loaded(observations), actions)
-        torch.testing.assert_close(loaded(observations[1]), actions[1])
+    loaded, control = load_policy(checkpoint)
+    assert control == model.control
+    assert loaded.config == policy.config
+    torch.testing.assert_close(loaded(observations), actions)
+    torch.testing.assert_close(loaded(observations[1]), actions[1])
 
 
 @pytest.mark.parametrize(("rows", "columns", "sizes"), ((4, 3, []), (7, 5, [8, 4])))
@@ -166,6 +164,6 @@ def test_legacy_probe_checkpoint_loads_without_encoder_type(tmp_path, rows, colu
     del payload["policy_config"]["forward_height_encoder"]
     checkpoint = tmp_path / "legacy.pt"
     write_checkpoint(checkpoint, payload)
-    loaded, _ = load_mujoco_policy(checkpoint)
+    loaded, _ = load_policy(checkpoint)
     observations = torch.linspace(-1, 1, policy.config.actor_obs_size)
     torch.testing.assert_close(loaded(observations), policy(observations))

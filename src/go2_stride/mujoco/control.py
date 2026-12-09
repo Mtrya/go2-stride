@@ -14,7 +14,6 @@ from go2_stride.interface import (
     world_to_base_numpy,
 )
 from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
-from go2_stride.mujoco.policy import ActionBlendPolicy
 from go2_stride.mujoco.sim import Go2MuJoCoSim, StepTelemetry
 from go2_stride.perception import scale_height_contrast
 from go2_stride.rl.policy import ActorCritic
@@ -43,7 +42,7 @@ class MuJoCoPolicy:
     def __init__(
         self,
         sim: Go2MuJoCoSim,
-        policy: ActorCritic | ActionBlendPolicy,
+        policy: ActorCritic,
         control: ControlConfig,
         *,
         flat_forward_height: bool = False,

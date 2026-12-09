@@ -95,6 +95,14 @@ def test_wider_height_command_range_stays_compatible():
     assert compatible_control(ControlConfig(), ControlConfig())
 
 
+def test_action_scale_change_requires_explicit_opt_in():
+    initial = ControlConfig(action_scale_rad=0.5)
+    scaled = ControlConfig(action_scale_rad=0.7)
+
+    assert not compatible_control(initial, scaled)
+    assert compatible_control(initial, scaled, allow_action_scale=True)
+
+
 def test_custom_stance_compares_angle_values_from_toml_and_checkpoint(tmp_path):
     angles = (0.0, 0.69, -1.38) * 4
     configured = tmp_path / "stance.toml"

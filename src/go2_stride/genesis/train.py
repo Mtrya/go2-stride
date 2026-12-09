@@ -91,6 +91,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Copy the actor and initialize a fresh critic when the critic input width differs",
     )
+    parser.add_argument(
+        "--allow-action-scale-change",
+        action="store_true",
+        help="Accept a different action scale when continuing from --init-policy",
+    )
     args = parser.parse_args(argv)
     if args.device == "cuda" and not torch.cuda.is_available():
         parser.error("CUDA is unavailable. Use --device cpu for a small local smoke run.")
@@ -174,10 +179,14 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             policy_compatible = initial_policy.config in compatible
-        if not policy_compatible or not compatible_control(initial_control, control):
+        if not policy_compatible or not compatible_control(
+            initial_control, control, allow_action_scale=args.allow_action_scale_change
+        ):
             parser.error(
                 "The initial checkpoint must match the training policy and control settings"
             )
+    elif args.allow_action_scale_change:
+        parser.error("--allow-action-scale-change requires --init-policy")
 
     if args.device == "cpu":
         torch.set_num_threads(min(4, torch.get_num_threads()))

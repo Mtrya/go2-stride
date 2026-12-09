@@ -180,6 +180,14 @@ def cases(split: str) -> dict[str, Case]:
             scene="ramp-platform",
             scene_overrides={"ramp_platform_m": 4.0},
         ),
+        # Same stair course and gates with the top platform extended, so the
+        # finish segment is not forced over the platform edge.
+        "stairs-platform": replace(
+            terrain["stairs"],
+            supplementary=True,
+            scene="stairs-platform",
+            scene_overrides={"stair_platform_m": 4.0},
+        ),
     }
 
 
@@ -626,7 +634,7 @@ def main(argv: list[str] | None = None) -> int:
         "terrain": ("ramp", "stairs", "obstacles", "rough", "rubble"),
         "perturbation": ("push-left", "push-forward", "low-friction", "high-friction"),
         "operator": ("extreme",),
-        "supplementary": ("ramp-platform", *optional_development),
+        "supplementary": ("ramp-platform", "stairs-platform", *optional_development),
     }
     grouped = {
         name: {

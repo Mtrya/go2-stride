@@ -104,6 +104,53 @@ def test_ramp_platform_case_extends_the_landing_and_stays_supplementary(tmp_path
     )
 
 
+def test_stairs_platform_case_extends_the_top_platform_and_stays_supplementary(tmp_path):
+    policy = ActorCritic()
+    with torch.no_grad():
+        for parameter in policy.actor.parameters():
+            parameter.zero_()
+    checkpoint = tmp_path / "standing.pt"
+    save_policy(checkpoint, policy, ControlConfig())
+    output = tmp_path / "acceptance"
+    script = Path(__file__).resolve().parents[1] / "tools" / "eval_acceptance.py"
+    subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            str(checkpoint),
+            str(output),
+            "--no-video",
+            "--case",
+            "stairs",
+            "--case",
+            "stairs-platform",
+        ],
+        check=True,
+    )
+    report = json.loads((output / "summary.json").read_text())
+    assert report["acceptance"] == {"passed": 0, "total": 1}  # The extended case stays outside.
+    assert report["groups"]["terrain"] == {"passed": 0, "total": 1}
+    assert report["groups"]["supplementary"] == {"passed": 0, "total": 1}
+
+    def platform_half_length(scene):
+        geoms = ET.parse(scene / "scene.xml").getroot().iter("geom")
+        platform = next(geom for geom in geoms if geom.get("name") == "stride_stair_platform")
+        return float(platform.get("size").split()[0])
+
+    assert platform_half_length(output / "scenes" / "stairs") == 1.0
+    assert platform_half_length(output / "scenes" / "stairs-platform") == 2.0
+    assert report["results"]["stairs"]["scenario"]["parameters"]["stair_platform_m"] == 2.0
+    extended = report["results"]["stairs-platform"]
+    assert extended["scenario"]["parameters"]["stair_platform_m"] == 4.0
+    assert extended["protocol"]["scene_overrides"] == {"stair_platform_m": 4.0}
+    assert extended["protocol"]["supplementary"] is True
+    # Same route gate: only the top platform moves.
+    assert (
+        extended["scenario"]["route_goal_x_m"]
+        == report["results"]["stairs"]["scenario"]["route_goal_x_m"]
+    )
+
+
 def test_stairs_down_is_development_only_and_outside_the_acceptance_total(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
     acceptance = importlib.import_module("eval_acceptance")

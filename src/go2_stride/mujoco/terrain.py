@@ -25,6 +25,7 @@ class TerrainParameters:
     stair_count: int = 4
     stair_rise_m: float = 0.045
     stair_tread_m: float = 0.24
+    stair_platform_m: float = 2.0
     obstacle_count: int = 4
     obstacle_height_m: float = 0.055
     obstacle_spacing_m: float = 0.45
@@ -231,7 +232,7 @@ def terrain_course(
             _platform(
                 "stride_stair_platform",
                 end,
-                2.0,
+                params.stair_platform_m,
                 params.stair_count * params.stair_rise_m,
                 params.width_m,
             )

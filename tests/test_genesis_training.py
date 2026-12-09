@@ -492,3 +492,45 @@ def test_genesis_step_with_hip_position_reward_remains_finite() -> None:
         assert torch.isfinite(transition.reward).all()
     finally:
         gs.destroy()
+
+
+def test_absolute_height_loss_penalizes_large_height_errors_more_than_square() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.interface import ACTION_SIZE, ControlConfig
+
+    def first_step(loss: str):
+        gs.init(backend=gs.cpu, seed=1, logging_level="error")
+        try:
+            env = Go2VelocityTracking(
+                1,
+                ControlConfig(
+                    base_height_range_m=(0.16, 0.32),
+                    standing_height_target_m=0.315,
+                    standing_spawn_height_m=0.34,
+                ),
+                VelocityTrackingConfig(base_height=6.0, base_height_loss=loss),
+            )
+            env.commands.zero_()
+            env._height_commands_m.fill_(0.18)
+            transition = env.step(torch.zeros(env.num_envs, ACTION_SIZE))
+            measured_height = env.state.base_pos[:, 2].clone()
+        finally:
+            gs.destroy()
+        return measured_height, transition
+
+    square_height, square = first_step("square")
+    absolute_height, absolute = first_step("absolute")
+    torch.testing.assert_close(square_height, absolute_height)
+    error = square_height - 0.18
+    torch.testing.assert_close(
+        square.reward - absolute.reward,
+        6.0 * (error.abs() - error.square()),
+    )
+
+
+def test_invalid_base_height_loss_is_rejected() -> None:
+    from go2_stride.genesis.env import VelocityTrackingConfig
+
+    with pytest.raises(ValueError, match="Base height loss"):
+        VelocityTrackingConfig(base_height_loss="huber")

@@ -74,6 +74,7 @@ class VelocityTrackingConfig:
     directional_progress: float = 0.0
     upright: float = 0.7
     base_height: float = 3.0
+    base_height_loss: str = "square"
     vertical_velocity: float = 0.4
     sprint_min_forward_m_s: float | None = None
     sprint_base_height_scale: float = 1.0
@@ -173,6 +174,8 @@ class VelocityTrackingConfig:
                 raise ValueError("Sprint posture scales must be between zero and one")
         if type(self.sprint_base_height_upward_only) is not bool:
             raise ValueError("Sprint upward-only height relaxation must be a boolean")
+        if self.base_height_loss not in ("square", "absolute"):
+            raise ValueError("Base height loss must be 'square' or 'absolute'")
         for name, weight in (
             ("mechanical power", self.mechanical_power),
             ("joint acceleration", self.dof_acc),
@@ -1115,6 +1118,10 @@ class Go2VelocityTracking:
             vertical_velocity_scale = vertical_velocity_scale * torch.where(
                 sprint, config.sprint_vertical_velocity_scale, 1.0
             )
+        height_error = base_height - target_height
+        height_cost = (
+            height_error.abs() if config.base_height_loss == "absolute" else height_error.square()
+        )
         reward = (
             config.tracking_linear
             * torch.exp(-tracking_error_sq[:, :2].sum(dim=-1) / linear_error_scale)
@@ -1123,7 +1130,7 @@ class Go2VelocityTracking:
             + config.foot_air_time * touchdown.sum(dim=-1) * moving
             + self._contact_gait_reward(contact)
             - config.upright * upright_scale * gravity[:, :2].square().sum(dim=-1)
-            - config.base_height * base_height_scale * (base_height - target_height).square()
+            - config.base_height * base_height_scale * height_cost
             - config.vertical_velocity
             * vertical_velocity_scale
             * state.base_velocity[:, 2].square()

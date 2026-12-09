@@ -19,6 +19,16 @@
 - 0.4 m/s 保持对角小跑，不退化回四拍爬行（接触统计 + 视觉判读）；
 - 开发集通过数相对 `policy-1800` 的 7/17 不显著下降。
 
-## 结果
+## H6（`base_height = 6.0`）
+
+`policy-0400` 开发集 **11/17**，是目前开发集最好成绩（阶段 G 为 10/17）：
+
+- 通过 `stand`、`stop-after-lateral`、`stop-after-yaw`、`walk-and-trot`、`running-stop`、`speed-change`、`six-directions`、`ramp`、`push-left`、`low-friction`、`high-friction`；补充项 `ramp-platform` 通过。
+- 失败：`height`（四段全失败）、`stairs`、`obstacles`、`rough`（right-oblique）、`rubble`、`push-forward`、`extreme`。补充诊断 `sprint-stop` 通过，`stairs-down` 只差 `descent/vx_rmse`。
+- 高度并未改善：0.18/0.24/0.27/0.31 m 指令实测 0.316/0.330/0.338/0.348 m，比初始化 `policy-1800`（0.286–0.297）更高；`base_height = 6.0` 没有换来蹲起。
+- 0.4 m/s 步态变差：对角支撑 16.0/15.0%、四足着地 57.5%、摆动离地 20.8 mm（初始化 20.5/21.0%、49.5%、24.9 mm）。0.9/1.2 m/s 仍是对角交替。独立视觉判读：0.4 m/s 是贴地拖步，1.2 m/s 干净对称，2.0 m/s 是低腾空高频碎步。
+- 训练末次 reward 2.471、falls 1、vx RMSE 0.274（初始化 0.314）。
+
+## H12（`base_height = 12.0`）
 
 （待补）

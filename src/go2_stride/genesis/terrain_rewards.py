@@ -29,3 +29,19 @@ def climb_posture_scales(
 def feet_stumble_mask(foot_force: torch.Tensor) -> torch.Tensor:
     horizontal = torch.linalg.vector_norm(foot_force[..., :2], dim=-1)
     return (horizontal > 4.0 * foot_force[..., 2].abs()).any(dim=-1)
+
+def crossing_progress_gate(
+    commands: torch.Tensor,
+    linear_velocity: torch.Tensor,
+    crossing: torch.Tensor,
+    min_command_m_s: float,
+) -> torch.Tensor:
+    """Scale tracking reward by achieved forward speed while crossing terrain.
+
+    Environments that are not crossing, or that have no forward command above
+    ``min_command_m_s``, keep full weight. A parked crossing environment drops
+    to zero, removing the reward for standing in front of a step.
+    """
+    forward = commands[:, 0] >= min_command_m_s
+    progress = (linear_velocity[:, 0] / commands[:, 0].clamp_min(1e-6)).clamp(0, 1)
+    return torch.where(crossing & forward, progress, torch.ones_like(progress))

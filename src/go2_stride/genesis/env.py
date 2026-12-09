@@ -21,6 +21,7 @@ from go2_stride.genesis.terrain_commands import TerrainManeuvers
 from go2_stride.genesis.terrain_rewards import (
     climb_posture_scales,
     climb_terrain_mask,
+    crossing_progress_gate,
     feet_stumble_mask,
 )
 from go2_stride.interface import (
@@ -58,6 +59,7 @@ class VelocityTrackingConfig:
     tracking_linear: float = 1.5
     tracking_linear_error_scale: float = 0.25
     tracking_yaw: float = 0.8
+    crossing_progress_gate: bool = False
     upright: float = 0.7
     base_height: float = 3.0
     base_height_loss: str = "square"
@@ -861,10 +863,21 @@ class Go2VelocityTracking:
         height_cost = (
             height_error.abs() if config.base_height_loss == "absolute" else height_error.square()
         )
+        tracking_linear_reward = config.tracking_linear * torch.exp(
+            -tracking_error_sq[:, :2].sum(dim=-1) / linear_error_scale
+        )
+        tracking_yaw_reward = config.tracking_yaw * torch.exp(
+            -tracking_error_sq[:, 2] / yaw_error_scale
+        )
+        if config.crossing_progress_gate and self.terrain is not None:
+            gate = crossing_progress_gate(
+                self.commands, velocity, self.terrain.crossing, config.stall_min_command_m_s
+            )
+            tracking_linear_reward = tracking_linear_reward * gate
+            tracking_yaw_reward = tracking_yaw_reward * gate
         reward = (
-            config.tracking_linear
-            * torch.exp(-tracking_error_sq[:, :2].sum(dim=-1) / linear_error_scale)
-            + config.tracking_yaw * torch.exp(-tracking_error_sq[:, 2] / yaw_error_scale)
+            tracking_linear_reward
+            + tracking_yaw_reward
             + config.foot_air_time * touchdown.sum(dim=-1) * moving
             + self._contact_gait_reward(contact)
             - config.upright * upright_scale * gravity[:, :2].square().sum(dim=-1)

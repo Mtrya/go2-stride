@@ -9,7 +9,11 @@ import torch
 from go2_stride.genesis.env import Go2VelocityTracking, State, VelocityTrackingConfig
 from go2_stride.genesis.perception_noise import HeightScanNoise, HeightScanNoiseConfig
 from go2_stride.genesis.terrain_commands import TerrainManeuvers, maneuver_step_counts
-from go2_stride.genesis.terrain_rewards import climb_posture_scales, climb_terrain_mask
+from go2_stride.genesis.terrain_rewards import (
+    climb_posture_scales,
+    climb_terrain_mask,
+    crossing_progress_gate,
+)
 from go2_stride.interface import COMMAND_LIMITS, ControlConfig, ObservationScales
 
 
@@ -135,6 +139,44 @@ def _batch_task(
             advance=advance,
         )
     return task
+
+
+def test_crossing_progress_gate_tracks_forward_speed_share():
+    commands = torch.tensor([[0.34, 0.0, 0.0]] * 4)
+    velocity = torch.tensor([[0.0, 0.0, 0.0], [0.17, 0.0, 0.0], [0.34, 0.0, 0.0], [0.5, 0.0, 0.0]])
+    crossing = torch.tensor([True, True, True, False])
+    gate = crossing_progress_gate(commands, velocity, crossing, 0.30)
+    torch.testing.assert_close(gate, torch.tensor([0.0, 0.5, 1.0, 1.0]))
+    slow = crossing_progress_gate(
+        torch.full((1, 3), 0.2), torch.zeros(1, 3), torch.ones(1, dtype=torch.bool), 0.30
+    )
+    torch.testing.assert_close(slow, torch.ones(1))
+
+
+def test_crossing_progress_gate_removes_parked_tracking_reward():
+    baseline = _batch_task(terrain=True)
+    gated = _batch_task(terrain=True)
+    gated.config = replace(gated.config, crossing_progress_gate=True)
+    for task in (baseline, gated):
+        task.terrain.crossing[:] = True
+        task.commands[:] = torch.tensor([0.34, 0.0, 0.0])
+        state = task.state
+        base_velocity = torch.tensor(
+            [[0.0, 0.0, 0.0], [0.34, 0.0, 0.0], [0.34, 0.0, 0.0], [0.34, 0.0, 0.0]]
+        )
+        task._read_state = lambda state=state, base_velocity=base_velocity: State(
+            base_pos=state.base_pos.clone(),
+            base_quat=state.base_quat.clone(),
+            base_velocity=base_velocity.clone(),
+            base_omega=torch.zeros(4, 3),
+            joint_pos=state.joint_pos.clone(),
+            joint_vel=state.joint_vel.clone(),
+        )
+    action = torch.zeros(4, 12)
+    reference = baseline.step(action).reward
+    gated_reward = gated.step(action).reward
+    assert gated_reward[0] < reference[0]
+    torch.testing.assert_close(gated_reward[1:], reference[1:])
 
 
 def test_hip_position_cost_changes_only_the_moving_reward_rows():

@@ -68,6 +68,7 @@ class MuJoCoPolicy:
         self._parameter = next(policy.parameters())
         self.command_max = np.asarray(control.command_max)
         self._previous_action = np.zeros(ACTION_SIZE, dtype=np.float32)
+        self.last_action = np.zeros(ACTION_SIZE, dtype=np.float32)
         self._nominal_targets = dict(
             zip(control.joint_names, control.nominal_joint_pos_rad, strict=True)
         )
@@ -75,6 +76,7 @@ class MuJoCoPolicy:
 
     def reset(self, base_pos_m: tuple[float, float, float] | None = None) -> StepTelemetry:
         self._previous_action.fill(0)
+        self.last_action.fill(0)
         self._actor_state = self.policy.initial_actor_state()
         self.command = np.zeros(3)
         self.target_base_height_m = self._control.standing_height_target_m
@@ -137,6 +139,7 @@ class MuJoCoPolicy:
         action = mean.tanh().cpu().numpy()
         if not np.isfinite(action).all():
             raise FloatingPointError("Policy produced a non-finite action")
+        self.last_action = action
         self.telemetry = self.sim.step_joint_targets(
             dict(zip(control.joint_names, joint_targets_numpy(action, control), strict=True)),
             n_substeps=self._substeps,

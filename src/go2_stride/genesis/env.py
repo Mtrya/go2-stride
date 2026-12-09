@@ -22,6 +22,7 @@ from go2_stride.genesis.terrain_rewards import (
     climb_posture_scales,
     climb_terrain_mask,
     crossing_progress_gate,
+    exit_landing_reward,
     feet_stumble_mask,
 )
 from go2_stride.interface import (
@@ -61,6 +62,8 @@ class VelocityTrackingConfig:
     tracking_yaw: float = 0.8
     crossing_progress_gate: bool = False
     crossing_progress_floor: float = 0.25
+    exit_landing_weight: float = 0.0
+    exit_landing_window_m: float = 0.6
     upright: float = 0.7
     base_height: float = 3.0
     base_height_loss: str = "square"
@@ -110,6 +113,10 @@ class VelocityTrackingConfig:
             raise ValueError("Linear tracking squared-error scale must be finite and positive")
         if not 0 <= self.crossing_progress_floor <= 1:
             raise ValueError("Crossing progress floor must be within [0, 1]")
+        if not isfinite(self.exit_landing_weight) or self.exit_landing_weight < 0:
+            raise ValueError("Exit landing weight must be finite and nonnegative")
+        if not isfinite(self.exit_landing_window_m) or self.exit_landing_window_m <= 0:
+            raise ValueError("Exit landing window must be finite and positive")
         if not isfinite(self.stand_still) or self.stand_still < 0:
             raise ValueError("Stand-still weight must be finite and nonnegative")
         if not isfinite(self.hip_pos) or self.hip_pos < 0:
@@ -902,6 +909,16 @@ class Go2VelocityTracking:
             - config.dof_acc * acceleration_cost
             - config.fall * terminated
         )
+        if config.exit_landing_weight and self.terrain is not None:
+            reward = reward + config.exit_landing_weight * exit_landing_reward(
+                state.base_pos[:, 0],
+                self.terrain.finish_x_m(),
+                self.terrain.landing_mask(),
+                contact,
+                -gravity[:, 2],
+                state.base_velocity[:, 2],
+                config.exit_landing_window_m,
+            )
         if config.feet_stumble:
             reward -= config.feet_stumble * self._feet_stumble_mask(force)
         if config.hip_pos:

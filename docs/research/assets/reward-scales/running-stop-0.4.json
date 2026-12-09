@@ -1,0 +1,69 @@
+{
+  "tracking_linear": {
+    "mean": 1.9752375954565518,
+    "p95_abs": 1.9993282430164994,
+    "min": 1.7137967222327763,
+    "max": 1.9999182404669134
+  },
+  "tracking_yaw": {
+    "mean": 0.9943749059489603,
+    "p95_abs": 0.999974182335615,
+    "min": 0.9379314116311694,
+    "max": 0.9999998662372893
+  },
+  "upright": {
+    "mean": -0.0002876264446809492,
+    "p95_abs": 0.001020812374751767,
+    "min": -0.0013684416412267364,
+    "max": -4.433881511389792e-07
+  },
+  "base_height": {
+    "mean": -0.05211189311022077,
+    "p95_abs": 0.06816298276252279,
+    "min": -0.06930563749592711,
+    "max": -0.001356309554410462
+  },
+  "vertical_velocity": {
+    "mean": -0.0009255040206807692,
+    "p95_abs": 0.0025873925040777648,
+    "min": -0.0034690794864887598,
+    "max": -0.0
+  },
+  "roll_pitch_rate": {
+    "mean": -0.006832644785835986,
+    "p95_abs": 0.020162435022777994,
+    "min": -0.05185090766375874,
+    "max": -2.9573597803340316e-07
+  },
+  "torque": {
+    "mean": -0.003711322070735205,
+    "p95_abs": 0.00672544422406331,
+    "min": -0.011238914304936206,
+    "max": -0.0007839751723910162
+  },
+  "mechanical_power": {
+    "mean": -0.0012555091639054501,
+    "p95_abs": 0.002757537618142914,
+    "min": -0.0038942689215227602,
+    "max": -0.0003046911726438114
+  },
+  "dof_acc": {
+    "mean": -0.2735332522629814,
+    "p95_abs": 0.9315393568198341,
+    "min": -3.2920635357857564,
+    "max": -0.0
+  },
+  "window": {
+    "start_s": 0.2,
+    "end_s": 1.9,
+    "steps": 85,
+    "mean_tracking_reward": 2.969612501405512,
+    "mean_penalty_reward": -0.33865775185904057
+  },
+  "approximations": {
+    "mechanical_power": "approximated by the 12 * torque_rms * speed_rms upper bound",
+    "dof_acc": "approximated from the change in joint-speed RMS",
+    "vertical_velocity": "finite difference of the logged base height",
+    "action_rate": "not logged (requires policy actions); omitted"
+  }
+}

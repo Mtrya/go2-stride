@@ -37,6 +37,7 @@ class TerrainCurriculumConfig:
     maneuver_obstacles: bool = False
     flat_envs_per_group: int = 1
     stair_exit_clearance_m: float = 0.0
+    ramp_exit_clearance_m: float = 0.0
     stair_crossing_speed_m_s: float | None = None
     stair_platform_start_fraction: float = 0.0
     stair_fixed_max_fraction: float = 0.0
@@ -101,6 +102,8 @@ class TerrainCurriculumConfig:
             raise ValueError("Use at least one flat environment per group of terrain types")
         if not isfinite(self.stair_exit_clearance_m) or self.stair_exit_clearance_m < 0:
             raise ValueError("The stair exit clearance must be finite and nonnegative")
+        if not isfinite(self.ramp_exit_clearance_m) or self.ramp_exit_clearance_m < 0:
+            raise ValueError("The ramp exit clearance must be finite and nonnegative")
         if not 0 <= self.stair_platform_start_fraction < 1:
             raise ValueError("The stair platform start fraction must be in [0, 1)")
         if self.stair_platform_start_fraction and not self.stair_exit_clearance_m:
@@ -242,6 +245,12 @@ class TerrainCurriculum:
                     self._spawn_surface_m[terrain_index, level] = spawn_surface
                 else:
                     boxes, finish = terrain_course(kind, parameters, course_seed)
+                if kind == "ramp" and not downhill and config.ramp_exit_clearance_m:
+                    platform = boxes[-1]
+                    finish = (
+                        platform.center_m[0] + platform.half_size_m[0]
+                        + config.ramp_exit_clearance_m
+                    )
                 if kind == "stairs" and not downhill and config.stair_exit_clearance_m:
                     platform = boxes[-1]
                     platform_end_x = platform.center_m[0] + platform.half_size_m[0]

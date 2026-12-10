@@ -134,6 +134,76 @@ def test_descending_ramp_and_stair_resets_and_route_gates() -> None:
         gs.destroy()
 
 
+@pytest.mark.parametrize("clearance", (0.0, 1.0))
+def test_ramp_exit_retains_drop_and_delays_training_reset(clearance):
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            2 * len(KINDS), ControlConfig(), VelocityTrackingConfig(),
+            TerrainCurriculumConfig(
+                ramp_angles_deg=(8.0,), stair_rises_m=(0.045,),
+                obstacle_heights_m=(0.055,), downhill_fraction=0.5,
+                ramp_exit_clearance_m=clearance,
+            ),
+        )
+        terrain = env.terrain
+        ramp = terrain.kind == KINDS.index("ramp")
+        up = (ramp & ~terrain.downhill).nonzero(as_tuple=True)[0].item()
+        down = (ramp & terrain.downhill).nonzero(as_tuple=True)[0].item()
+        course = next(c for c in terrain.courses if c["terrain"] == "ramp"
+                      and c.get("direction") != "downhill")
+        boxes, old_finish = terrain_course(
+            "ramp", TerrainParameters(**course["parameters"]), course["seed"]
+        )
+        edge = boxes[-1].center_m[0] + boxes[-1].half_size_m[0]
+        assert edge == pytest.approx(3.85)
+        expected = edge + clearance if clearance else old_finish
+        assert terrain.finish_x_m()[up].item() == pytest.approx(expected)
+        down_course = next(c for c in terrain.courses if c["terrain"] == "ramp"
+                           and c.get("direction") == "downhill")
+        _, down_finish, _ = descending_course(
+            "ramp", TerrainParameters(**down_course["parameters"]), down_course["seed"]
+        )
+        assert terrain.finish_x_m()[down].item() == pytest.approx(down_finish)
+        origin = terrain.origin_y()[up].item()
+        query = torch.tensor([[[edge - 0.01, origin], [edge + 0.01, origin]]])
+        heights = terrain.height_at(query, env_indices=torch.tensor([up]))[0]
+        assert heights[0].item() == pytest.approx(1.2 * np.tan(np.deg2rad(8)), abs=1e-5)
+        assert heights[1].item() == 0
+        qpos = env.robot.get_qpos().clone()
+        x, y, z = env.robot.get_link("base").joints[0].qs_idx_local[:3]
+        qpos[up, x] = old_finish + 0.05
+        qpos[up, y] = origin
+        qpos[up, z] = heights[0] + env.control.standing_spawn_height_m
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        outcome = env.step(torch.zeros(env.num_envs, ACTION_SIZE))
+        assert not outcome.terminated[up]
+        assert outcome.truncated[up].item() == (clearance == 0)
+        if clearance:
+            qpos = env.robot.get_qpos().clone()
+            qpos[up, x] = expected + 0.05
+            qpos[up, y] = origin
+            qpos[up, z] = env.control.standing_spawn_height_m
+            env.robot.set_qpos(qpos, zero_velocity=True)
+            outcome = env.step(torch.zeros(env.num_envs, ACTION_SIZE))
+            assert outcome.truncated[up] and not outcome.terminated[up]
+    finally:
+        gs.destroy()
+
+
+@pytest.mark.parametrize("clearance", (-0.1, float("nan"), float("inf")))
+def test_invalid_ramp_exit_clearance(clearance):
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    with pytest.raises(ValueError, match="ramp exit clearance"):
+        TerrainCurriculumConfig(ramp_exit_clearance_m=clearance)
+
+
 def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tmp_path) -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

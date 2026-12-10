@@ -113,6 +113,15 @@ The sprint scales apply on flat ground at normal commanded height.
 `downhill_fraction` assigns the stated share of eligible ramp and stair
 environments to courses that start on top and finish past the bottom edge.
 
+To train the stair subcase of a straight-through route, set
+`terrain.stair_round_trip_fraction` to the share of eligible ascending stair
+environments that should climb, cross the top platform, then descend the
+same steps in one episode. The default `0.0` keeps the old uphill-only
+courses; round-trip and downhill selections do not overlap. If
+`stair_exit_clearance_m` is also set, the finish moves past the descent.
+`training.jsonl` records `terrain.stair_round_trip` crossings, failures and
+route exits. This is a training setting; fixed MuJoCo scenes are unchanged.
+
 To learn deep postures one step at a time, add a height command curriculum.
 Off by default: the height command is sampled uniformly over `base_height_range_m`
 from the first update, as before. When on, it starts in a narrow band around the

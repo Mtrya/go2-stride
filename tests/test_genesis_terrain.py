@@ -12,6 +12,7 @@ from go2_stride.mujoco.terrain import (
     TerrainParameters,
     descending_course,
     generate_terrain,
+    stair_round_trip_course,
     terrain_course,
 )
 
@@ -663,5 +664,77 @@ def test_obstacle_layouts_match_seeded_collision_geometry_and_balance_speeds(tmp
         terrain.advance(success, success, outside)
         assert terrain.metrics()["obstacle_layouts"]["crossings"] == [[2, 0, 0], [2, 0, 0]]
         assert terrain.level[obstacles].tolist() == [1] * 4
+    finally:
+        gs.destroy()
+
+
+def test_stair_round_trip_fraction_is_validated() -> None:
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    for value in (-0.1, 1.1, float("nan")):
+        with pytest.raises(ValueError, match="round-trip fraction"):
+            TerrainCurriculumConfig(stair_round_trip_fraction=value)
+    assert TerrainCurriculumConfig().stair_round_trip_fraction == 0.0
+
+
+def test_stair_round_trip_course_covers_up_and_down_before_finish() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        count = len(KINDS) * 4
+        env = Go2VelocityTracking(
+            count,
+            ControlConfig(),
+            VelocityTrackingConfig(),
+            TerrainCurriculumConfig(
+                stair_round_trip_fraction=0.5,
+                downhill_fraction=0.5,
+                stair_exit_clearance_m=0.4,
+            ),
+        )
+        terrain = env.terrain
+        stairs = KINDS.index("stairs")
+        indices = (terrain.kind == stairs).nonzero(as_tuple=True)[0]
+        round_trip = indices[terrain.round_trip[indices]]
+        downhill = indices[terrain.downhill[indices]]
+        assert round_trip.numel() == 2
+        assert downhill.numel() == 1
+        assert not terrain.round_trip[downhill].any()
+
+        index = round_trip[0].item()
+        course = next(
+            course
+            for course in terrain.courses
+            if course.get("round_trip") and course["level"] == terrain.level[index]
+        )
+        parameters = TerrainParameters(**course["parameters"])
+        boxes, finish = stair_round_trip_course(parameters, course["seed"])
+        assert course["finish_x_m"] == pytest.approx(finish + 0.4)
+        assert boxes[-1].name.startswith("stride_descent_")
+        assert boxes[-1].center_m[2] < parameters.stair_rise_m
+
+        position = env.robot.get_pos().clone()
+        position[index, 0] = finish - 0.05
+        position[index, 1] = terrain.origin_y()[index]
+        env_indices = torch.tensor([index], device=env.device)
+        heights = terrain.height_at(position[index : index + 1], env_indices=env_indices)
+        assert heights[0, 0].item() == pytest.approx(0.0, abs=1e-3)
+
+        position[index, 0] = course["finish_x_m"] + 0.02
+        crossed, outside = terrain.route_status(position)
+        assert crossed[index].item()
+        assert not outside[index].item()
+
+        done = torch.zeros(count, dtype=torch.bool, device=env.device)
+        success = torch.zeros(count, dtype=torch.bool, device=env.device)
+        success[round_trip] = True
+        terrain.advance(done, success, torch.zeros_like(done))
+        metrics = terrain.metrics()["stair_round_trip"]
+        assert metrics["environments"] == 2
+        assert metrics["crossings"] == [2, 0, 0]
     finally:
         gs.destroy()

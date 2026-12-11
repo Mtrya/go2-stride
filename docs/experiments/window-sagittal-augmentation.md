@@ -35,11 +35,31 @@
 
 判据：同一验收器（21 项开发 + `walk-and-trot` / `speed-change` 子项）。若 window+aug 在 `diagonal_trot` 与多轴变速上相对 window-cont 有可复现改善且核心 17 项不退化，记正结果；若仍在 #592 的低能力地板区、差异小于相邻检查点抖动，记不确定/负结果，不声称滚动状态有收益。不跑 held-out 筛选、不拼接不同权重、不移动 demo 标记。
 
-<!-- RESULTS_PLACEHOLDER -->
+## 结果
+
+训练在 RTX 5060 Ti 上完成：阶段1 from-scratch 600 次（14m25s），阶段2 从自身 `policy-0600.pt` 续训 1800 次（42m33s），累计 2400 次；全程 `mirrored_samples_per_epoch=24576`（1024×24），末段 `mean_reward=2.19`。三个续训检查点（累计 1200/1800/2400）用同一 `eval_acceptance.py --split dev --no-video` 打分。`acceptance` 口径排除 `extreme`（operator）与 `ramp-platform`（supplementary），故与逐 case 计数差 1。
+
+| 臂 | 增广 | acceptance | `walk-and-trot` trot | `speed-change` 失败相位 |
+| --- | --- | --- | --- | --- |
+| diag-none-aug（none，#592 归档） | ✓ | 2/21 | vy_rmse（**已过 diagonal_trot**） | run / reverse / lateral |
+| window-cont（window，#592 归档） | ✗ | 6/21 | diagonal_trot | turn-running / reverse / lateral |
+| window+aug cum-1200 | ✓ | 4/21 | diagonal_trot | reverse / lateral |
+| window+aug cum-1800 | ✓ | 3/21 | diagonal_trot | reverse / lateral |
+| window+aug cum-2400 | ✓ | **7/21** | diagonal_trot | reverse / lateral（stand 退化为 joint_speed_rms） |
+
+window+aug 通过的 7 项：`stand`、`stop-after-lateral`、`stop-after-yaw`、`height`、`high-speed-slalom`、`high-speed-whip`、`ramp-sprint-through`。
 
 ## 结论
 
-<!-- CONCLUSION_PLACEHOLDER -->
+**能力交付成立，科学性判据为不确定/负结果。**
+
+- 工程目标达成：window actor 现可在 `sagittal_augmentation=true` 下从正常入口完整训练，增广在全规模生效，checkpoint 可被验收器加载打分；无增广路径逐项不变。这解除了 #592 记录的配方混杂。
+- 但按读结果前登记的判据，**不声称滚动状态带来可复现收益**：
+  1. window+aug 终态 7/21 相对 window-cont 6/21 净 +1，而 window+aug 相邻检查点从 cum-1800 的 3/21 跳到 cum-2400 的 7/21，抖动幅度 4 远大于 +1，差异小于噪声。
+  2. 关键判据 `diagonal_trot` **未修复**：window-cont 与全部 window+aug 检查点的 trot 都卡在 `diagonal_trot`。值得注意的是 none+aug（diag-none-aug）的 trot 反而过了 `diagonal_trot`（仅卡 vy_rmse）——增广在 none 架构上建立了左右对称，却没能在 window 架构上复制这一效果。
+  3. `speed-change` 多轴变速只有 `turn-running` 从 window-cont 的失败转为通过，`reverse`/`lateral` 仍失败，且终态 `stand` 相位退化为 `joint_speed_rms`。
+- 与 diag-none-aug 2/21 的对比不能解读为窗口优于无状态：window-cont 本身（无增广）就有 6/21，高于 none+aug，差异来自架构与配方而非增广。
+- 综合：本实验排除了"给窗口臂开镜像增广即可修复 `diagonal_trot` / 带来稳定增益"这一假设。这与 #592 的三臂负结果一致，进一步支持"奔跑步态与对角小跑的瓶颈不在左右对称增广"。不移动 demo 标记，不据此宣称探索方向 1 有正收益。两种结果均如实归档，供后续从奖励/课程侧而非增广侧继续排查。
 
 ## 复跑
 

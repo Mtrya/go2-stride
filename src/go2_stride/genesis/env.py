@@ -259,6 +259,11 @@ class Go2VelocityTracking:
             and config.command_ranges[0][1] > control.forward_speed_limit_m_s
         ):
             raise ValueError("Training commands exceed the configured forward speed limit")
+        if terrain_config is not None:
+            for kind in ("ramp", "rough", "rubble"):
+                speeds = getattr(terrain_config, f"{kind}_crossing_speeds_m_s")
+                if speeds and speeds[-1] > control.forward_speed_limit_m_s:
+                    raise ValueError(f"{kind} crossing speeds exceed the control forward limit")
         self.config = config
         self.control = control
         self.num_envs = num_envs

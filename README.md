@@ -120,6 +120,24 @@ development ramp). The default `0.0` keeps the previous uphill finish;
 independent downhill routes are unaffected. This is a training setting;
 fixed MuJoCo acceptance scenes retain their existing geometry and scoring.
 
+Training crossing speeds can be distributed separately for uphill ramps,
+continuous rough ground and rubble. Empty lists (the default) retain the
+existing `crossing_speed_m_s`. Nonempty lists assign increasing positive
+speeds across environments of that kind and keep the assignment on reset;
+independent downhill routes keep their existing speed. For example:
+
+```toml
+[terrain]
+ramp_crossing_speeds_m_s = [0.5, 1.5, 2.0, 2.8]
+rough_crossing_speeds_m_s = [0.5, 0.8, 1.2]
+rubble_crossing_speeds_m_s = [0.5, 0.8, 1.2]
+```
+
+The checkpoint's forward command limit must include every configured speed.
+`training.jsonl` records actual straight-command step counts by terrain and
+speed under `terrain.crossing_speed`; stop and turning frames are excluded.
+These counts establish command exposure, not successful traversal.
+
 To train the stair subcase of a straight-through route, set
 `terrain.stair_round_trip_fraction` to the share of eligible ascending stair
 environments that should climb, cross the top platform, then descend the

@@ -44,6 +44,9 @@ class TerrainCurriculumConfig:
     stair_fixed_max_fraction: float = 0.0
     stair_round_trip_fraction: float = 0.0
     obstacle_crossing_speeds_m_s: tuple[float, ...] = ()
+    ramp_crossing_speeds_m_s: tuple[float, ...] = ()
+    rough_crossing_speeds_m_s: tuple[float, ...] = ()
+    rubble_crossing_speeds_m_s: tuple[float, ...] = ()
     obstacle_fixed_max_fraction: float = 0.0
     course_split: str = "development"
     obstacle_layouts_per_level: int = 1
@@ -86,6 +89,13 @@ class TerrainCurriculumConfig:
             and speeds[-1] <= COMMAND_LIMITS[0]
         ):
             raise ValueError("Obstacle crossing speeds must increase within the forward limit")
+        for kind in ("ramp", "rough", "rubble"):
+            speeds = getattr(self, f"{kind}_crossing_speeds_m_s")
+            if speeds and not (
+                all(isfinite(speed) for speed in speeds)
+                and all(low < high for low, high in zip((0.0, *speeds), speeds))
+            ):
+                raise ValueError(f"{kind} crossing speeds must be finite, positive and increasing")
         if not isfinite(self.crossing_pause_s) or self.crossing_pause_s < 0:
             raise ValueError("The crossing pause must be finite and nonnegative")
         if not 0 <= self.maneuver_fraction <= 1:
@@ -233,6 +243,19 @@ class TerrainCurriculum:
                     self.downhill[selected] = True
                     self._physical_course[selected] = len(physical_courses) + 1
                     physical_courses.append((kind, 0, True, False))
+        self._crossing_speed_groups = {}
+        for kind in ("ramp", "rough", "rubble"):
+            speeds = tuple(getattr(config, f"{kind}_crossing_speeds_m_s"))
+            if not speeds:
+                continue
+            indices = ((self.kind == KINDS.index(kind)) & ~self.downhill).nonzero(
+                as_tuple=True
+            )[0]
+            assignments = torch.arange(indices.numel(), device=gs.device) % len(speeds)
+            self.crossing_commands[indices, 0] = self.crossing_commands.new_tensor(speeds)[
+                assignments
+            ]
+            self._crossing_speed_groups[kind] = (indices, speeds)
         self._probes = torch.tensor(HEIGHT_PROBES_M, device=gs.device)
         self._origin_y = torch.zeros((len(physical_courses) + 1, self.num_levels), device=gs.device)
         self._finish_x = torch.zeros_like(self._origin_y)
@@ -467,6 +490,18 @@ class TerrainCurriculum:
             "crossings": self._wins.tolist(),
             "failures": self._failures.tolist(),
         }
+        if self._crossing_speed_groups:
+            metrics["crossing_speed"] = {}
+            for kind, (indices, speeds) in self._crossing_speed_groups.items():
+                group = {"speeds_m_s": speeds, "environments": indices.numel()}
+                if sampled_commands is not None:
+                    commands = sampled_commands[:, indices]
+                    straight = (commands[..., 1:] == 0).all(dim=-1)
+                    matches = commands[..., 0, None] == commands.new_tensor(speeds)
+                    group["command_steps"] = (
+                        (matches & straight[..., None]).sum(dim=(0, 1)).tolist()
+                    )
+                metrics["crossing_speed"][kind] = group
         if self._obstacle_layout_events is not None:
             wins, failures, exits = self._obstacle_layout_events.tolist()
             metrics["obstacle_layouts"] = {

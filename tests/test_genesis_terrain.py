@@ -205,6 +205,78 @@ def test_invalid_ramp_exit_clearance(clearance):
         TerrainCurriculumConfig(ramp_exit_clearance_m=clearance)
 
 
+@pytest.mark.parametrize("speeds", ((0.0,), (-0.1,), (0.8, 0.5), (float("nan"),),
+                                   (float("inf"),)))
+def test_invalid_crossing_speed_bins(speeds):
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    for kind in ("ramp", "rough", "rubble"):
+        with pytest.raises(ValueError, match="crossing speeds must be finite"):
+            TerrainCurriculumConfig(**{f"{kind}_crossing_speeds_m_s": speeds})
+
+
+def test_crossing_speed_bins_respect_checkpoint_command_limit():
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    with pytest.raises(ValueError, match="ramp crossing speeds exceed"):
+        Go2VelocityTracking(
+            1, ControlConfig(), VelocityTrackingConfig(),
+            TerrainCurriculumConfig(ramp_crossing_speeds_m_s=(0.5, 2.8)),
+        )
+
+
+@pytest.mark.parametrize("enabled", (False, True))
+def test_crossing_speed_bins_reach_actor_and_rollout_metrics(enabled):
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+    from go2_stride.mujoco.terrain import KINDS
+
+    speeds = (0.5, 0.8, 1.2)
+    config = {
+        f"{kind}_crossing_speeds_m_s": (0.5, 1.5, 2.8) if kind == "ramp" else speeds
+        for kind in ("ramp", "rough", "rubble")
+    } if enabled else {}
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            8 * len(KINDS), ControlConfig(forward_speed_limit_m_s=2.8),
+            VelocityTrackingConfig(), TerrainCurriculumConfig(
+                course_split="rough-development", ramp_angles_deg=(2.0,),
+                stair_rises_m=(0.02,), obstacle_heights_m=(0.02,),
+                rough_heights_m=(0.02,), downhill_fraction=0.25, **config,
+            ),
+        )
+        original = env.commands.clone()
+        for kind in ("ramp", "rough", "rubble"):
+            mask = (env.terrain.kind == KINDS.index(kind)) & ~env.terrain.downhill
+            expected = config[f"{kind}_crossing_speeds_m_s"] if enabled else (0.5,)
+            assert sorted(set(env.commands[mask, 0].tolist())) == pytest.approx(sorted(expected))
+            actor, _ = env.observations()
+            torch.testing.assert_close(actor[mask, 0], env.commands[mask, 0])
+        assert (env.commands[env.terrain.downhill, 0] == 0.5).all()
+        env._reset(torch.ones(env.num_envs, dtype=torch.bool))
+        torch.testing.assert_close(
+            env.commands[env.terrain.crossing], original[env.terrain.crossing]
+        )
+        # One genuine straight-command step and one stop/turn frame. Only the
+        # first should count as exposure to the configured straight speeds.
+        sampled = torch.stack((env.commands.clone(), env.commands.clone()))
+        sampled[1, :, 2] = 0.3
+        metrics = env.terrain.metrics(sampled)
+        if enabled:
+            for kind, group in metrics["crossing_speed"].items():
+                assert all(count > 0 for count in group["command_steps"])
+                assert sum(group["command_steps"]) == group["environments"]
+        else:
+            assert "crossing_speed" not in metrics
+    finally:
+        gs.destroy()
+
+
 def test_course_heights_match_mujoco_and_crossing_relocates_to_the_next_level(tmp_path) -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

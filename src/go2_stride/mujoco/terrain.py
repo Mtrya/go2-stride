@@ -298,6 +298,14 @@ def _add_stair_descent(
     return [*boxes, *descent], platform_end + len(descent) * params.stair_tread_m + 0.35
 
 
+def stair_round_trip_course(
+    params: TerrainParameters, seed: int
+) -> tuple[list[TerrainBox], float]:
+    """Return an ascending stair course followed by a stepped descent in the same lane."""
+    boxes, _ = terrain_course("stairs", params, seed)
+    return _add_stair_descent(boxes, params)
+
+
 def route_half_width_m(kind: str, params: TerrainParameters) -> float:
     """Return the lateral limit of the course around its centerline."""
     half_width = params.width_m / 2

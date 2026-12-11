@@ -34,7 +34,7 @@ Drive with `W/S` (forward), `A/D` (lateral), `Q/E` (turn), `1`–`4` (forward ge
 
 Both policies use a fixed 21-case MuJoCo acceptance suite covering four-foot standing, speed and height tracking, terrain traversal, and high-speed command changes ([suite entry](tools/README.md#run-the-mujoco-acceptance-suite), [original 17-case baseline](docs/experiments/acceptance-baseline.md)).
 
-- **Proprioceptive core** (commands, IMU, joint state, previous action; the critic may use privileged state): true four-foot standing on command, walk to diagonal trot, running with stop (top-gear forward RMSE 0.269 m/s), six-direction combined commands, stops after lateral and yaw motion, and the continuous rough-terrain route — 7/17 development cases. It falls at the standard ramp dismount after completing the route (passes with an extended landing platform); crouch tracking, high stairs and obstacles, push and friction perturbations, and extreme inputs remain open. [Rough-route crossing video](https://github.com/Mtrya/go2-stride/releases/download/go2-proprioceptive-kinematic-height/proprio-full-run-rough-accepted.mp4)
+- **Proprioceptive core** (commands, IMU, joint state, previous action; the critic may use privileged state): `--policy proprioceptive` loads the frozen v3 baseline from `go2-556-proprio-v3/policy-1600.pt`. It passes true four-foot standing, walk to diagonal trot, running with stop, stops after lateral and yaw motion, ramp and continuous rough-terrain routes, and the two high-speed turning cases — 11/21 development cases (9/17 in the original subset). Its height command range is 0.20–0.32 m; crouching reaches a 6.2 mm height RMSE, while the complete height case still fails low-posture walking speed. Reverse and combined-command tracking, high stairs, obstacles, rubble, forward pushes and low friction remain limited. The forward command limit is 2.8 m/s. [Entry verification and raw results](docs/experiments/proprioceptive-demo-v3.md)
 - **Perceptive line** (35 forward height probes plus an independent elevation encoder fused into the same actor): with live probes it clears 120 mm stairs in 3 of 4 fixed tread-and-speed conditions, while the same weights with occluded probes clear 0 of 4 and fall; before first contact it repositions the front feet by 71–104 mm forward and 34–48 mm vertically, and swapping only the forward-probe tensor moves the joint targets by up to 0.226 rad. 8/17 development cases. [120 mm stair ascent video](https://github.com/Mtrya/go2-stride/releases/download/go2-perceptive-120mm-stairs/perception-fixed-high-120-overview.mp4)
 
 The remaining gaps toward the [GOAL.md](GOAL.md) deliverables — full-height crouch tracking, the ramp dismount, high-obstacle clearance beyond 120 mm stairs, stops in the middle of rough terrain, and perturbation robustness — are under active training; the pointers above move as stronger weights land.
@@ -119,6 +119,15 @@ but moves the training finish to 1 m beyond its far edge (4.85 m on the
 development ramp). The default `0.0` keeps the previous uphill finish;
 independent downhill routes are unaffected. This is a training setting;
 fixed MuJoCo acceptance scenes retain their existing geometry and scoring.
+
+To train the stair subcase of a straight-through route, set
+`terrain.stair_round_trip_fraction` to the share of eligible ascending stair
+environments that should climb, cross the top platform, then descend the
+same steps in one episode. The default `0.0` keeps the old uphill-only
+courses; round-trip and downhill selections do not overlap. If
+`stair_exit_clearance_m` is also set, the finish moves past the descent.
+`training.jsonl` records `terrain.stair_round_trip` crossings, failures and
+route exits. This is a training setting; fixed MuJoCo scenes are unchanged.
 
 To learn deep postures one step at a time, add a height command curriculum.
 Off by default: the height command is sampled uniformly over `base_height_range_m`

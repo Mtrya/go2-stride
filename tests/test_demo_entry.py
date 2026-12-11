@@ -38,7 +38,7 @@ def test_default_and_alias_terrain_dispatch(monkeypatch, tmp_path, capsys):
         demo.main(["--policy", "proprioceptive", "--terrain", "slope", "--smoke-steps", "3"]) == 0
     )
     assert selected[0].release_tag == "go2-perceptive-terrain-commands"
-    assert selected[1].release_tag == "go2-proprioceptive-kinematic-height"
+    assert selected[1].release_tag == "go2-556-proprio-v3"
     weight, scenes, steps = verified[0]
     assert weight == checkpoint and steps == 3
     assert [scene.name for scene in scenes] == [

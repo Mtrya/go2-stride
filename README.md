@@ -113,6 +113,13 @@ The sprint scales apply on flat ground at normal commanded height.
 `downhill_fraction` assigns the stated share of eligible ramp and stair
 environments to courses that start on top and finish past the bottom edge.
 
+To train the landing after an uphill ramp platform, set
+`terrain.ramp_exit_clearance_m = 1.0`. This keeps the platform and its drop,
+but moves the training finish to 1 m beyond its far edge (4.85 m on the
+development ramp). The default `0.0` keeps the previous uphill finish;
+independent downhill routes are unaffected. This is a training setting;
+fixed MuJoCo acceptance scenes retain their existing geometry and scoring.
+
 To train the stair subcase of a straight-through route, set
 `terrain.stair_round_trip_fraction` to the share of eligible ascending stair
 environments that should climb, cross the top platform, then descend the

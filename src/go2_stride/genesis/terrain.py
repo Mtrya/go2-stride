@@ -19,6 +19,7 @@ from go2_stride.mujoco.terrain import (
     descending_course,
     rough_heightfield,
     route_half_width_m,
+    stair_round_trip_course,
     terrain_course,
 )
 from go2_stride.perception import HEIGHT_PROBES_M, heading_probe_positions_xy
@@ -40,6 +41,7 @@ class TerrainCurriculumConfig:
     stair_crossing_speed_m_s: float | None = None
     stair_platform_start_fraction: float = 0.0
     stair_fixed_max_fraction: float = 0.0
+    stair_round_trip_fraction: float = 0.0
     obstacle_crossing_speeds_m_s: tuple[float, ...] = ()
     obstacle_fixed_max_fraction: float = 0.0
     course_split: str = "development"
@@ -113,6 +115,8 @@ class TerrainCurriculumConfig:
                 raise ValueError(f"The fixed maximum {kind} fraction must be in [0, 1]")
         if self.stair_platform_start_fraction + self.stair_fixed_max_fraction > 1:
             raise ValueError("Fixed maximum stair and platform starts must not overlap")
+        if not 0 <= self.stair_round_trip_fraction <= 1:
+            raise ValueError("The stair round-trip fraction must be between zero and one")
 
     def maneuver_kinds(self) -> tuple[str, ...]:
         """Return the terrain kinds that receive stop/turn command sequences."""
@@ -147,8 +151,25 @@ class TerrainCurriculum:
             self._fixed_max_indices = stair_indices[:fixed_count]
             self.level[self.platform_indices] = self.num_levels - 1
         self.platform_start_xz = None
+        self.round_trip = torch.zeros_like(self.crossing)
+        self._round_trip_indices = torch.empty(0, dtype=torch.long, device=gs.device)
+        if config.stair_round_trip_fraction:
+            eligible = self.kind == stairs
+            eligible[self.platform_indices] = False
+            eligible[self._fixed_max_indices] = False
+            indices = eligible.nonzero(as_tuple=True)[0]
+            count = int(indices.numel() * config.stair_round_trip_fraction)
+            if count:
+                selected = indices[:count]
+                self.round_trip[selected] = True
+                self._round_trip_indices = selected
         self.downhill = torch.zeros_like(self.crossing)
         self._platform_results = torch.zeros(2, dtype=torch.long, device=gs.device)
+        self._round_trip_results = (
+            torch.zeros((3, self.num_levels), dtype=torch.long, device=gs.device)
+            if self._round_trip_indices.numel()
+            else None
+        )
         self.crossing_commands = torch.zeros((num_envs, 3), device=gs.device)
         self.crossing_commands[:, 0] = config.crossing_speed_m_s
         if config.stair_crossing_speed_m_s is not None:
@@ -185,23 +206,30 @@ class TerrainCurriculum:
             self._obstacle_layout_events = torch.zeros(
                 (3, layout_count, self.num_levels), dtype=torch.long, device=gs.device
             )
-        physical_courses = [(kind, 0, False) for kind in STANDARD_KINDS[1:]]
-        physical_courses.extend(("obstacles", layout, False) for layout in range(1, layout_count))
+        physical_courses = [(kind, 0, False, False) for kind in STANDARD_KINDS[1:]]
+        physical_courses.extend(
+            ("obstacles", layout, False, False) for layout in range(1, layout_count)
+        )
         if config.rough_heights_m:
-            physical_courses.extend((kind, 0, False) for kind in ROUGH_KINDS)
+            physical_courses.extend((kind, 0, False, False) for kind in ROUGH_KINDS)
+        if self._round_trip_indices.numel():
+            self._physical_course = self._physical_course.clone()
+            self._physical_course[self._round_trip_indices] = len(physical_courses) + 1
+            physical_courses.append(("stairs", 0, False, True))
         if config.downhill_fraction:
             self._physical_course = self._physical_course.clone()
             for kind in ("ramp", "stairs"):
                 eligible = self.kind == KINDS.index(kind)
                 eligible[self.platform_indices] = False
                 eligible[self._fixed_max_indices] = False
+                eligible[self._round_trip_indices] = False
                 indices = eligible.nonzero(as_tuple=True)[0]
                 count = int(indices.numel() * config.downhill_fraction)
                 if count:
                     selected = indices[:count]
                     self.downhill[selected] = True
                     self._physical_course[selected] = len(physical_courses) + 1
-                    physical_courses.append((kind, 0, True))
+                    physical_courses.append((kind, 0, True, False))
         self._probes = torch.tensor(HEIGHT_PROBES_M, device=gs.device)
         self._origin_y = torch.zeros((len(physical_courses) + 1, self.num_levels), device=gs.device)
         self._finish_x = torch.zeros_like(self._origin_y)
@@ -214,13 +242,20 @@ class TerrainCurriculum:
             (len(self.kinds), self.num_levels), dtype=torch.long, device=gs.device
         )
         self._failures = torch.zeros_like(self._wins)
-        box_count = max(template.stair_count + 1, template.obstacle_count, 2)
+        stair_boxes = (
+            2 * template.stair_count
+            if config.stair_round_trip_fraction
+            else template.stair_count + 1
+        )
+        box_count = max(stair_boxes, template.obstacle_count, 2)
         # Local top-center x/y/z, projected half-width in x, half-width in y, and slope.
         self._surfaces = torch.zeros((*self._origin_y.shape, box_count, 6), device=gs.device)
         self.courses = []
         ground = gs.materials.Rigid(friction=1.0)
         rough_lanes = []
-        for terrain_index, (kind, layout, downhill) in enumerate(physical_courses, start=1):
+        for terrain_index, (kind, layout, downhill, round_trip) in enumerate(
+            physical_courses, start=1
+        ):
             for level in range(self.num_levels):
                 parameters = replace(
                     template,
@@ -237,15 +272,23 @@ class TerrainCurriculum:
                 course_seed = (
                     ((seed + 1) << 32) + (layout << 16) + kind_index * self.num_levels + level
                 )
+                platform = None
                 if downhill:
                     boxes, finish, spawn_surface = descending_course(kind, parameters, course_seed)
                     self._spawn_surface_m[terrain_index, level] = spawn_surface
+                elif kind == "stairs" and round_trip:
+                    boxes, finish = stair_round_trip_course(parameters, course_seed)
+                    platform = next(box for box in boxes if box.name == "stride_stair_platform")
                 else:
                     boxes, finish = terrain_course(kind, parameters, course_seed)
+                    if kind == "stairs":
+                        platform = boxes[-1]
                 if kind == "stairs" and not downhill and config.stair_exit_clearance_m:
-                    platform = boxes[-1]
                     platform_end_x = platform.center_m[0] + platform.half_size_m[0]
-                    finish = platform_end_x + config.stair_exit_clearance_m
+                    if round_trip:
+                        finish += config.stair_exit_clearance_m
+                    else:
+                        finish = platform_end_x + config.stair_exit_clearance_m
                     if self.platform_indices.numel() and level == self.num_levels - 1:
                         self.platform_start_xz = torch.tensor(
                             (platform_end_x - 0.75, platform.center_m[2] + platform.half_size_m[2]),
@@ -262,6 +305,7 @@ class TerrainCurriculum:
                         "seed": course_seed,
                         "finish_x_m": finish,
                         **({"direction": "downhill"} if downhill else {}),
+                        **({"round_trip": True} if round_trip else {}),
                         **({"layout": layout} if kind == "obstacles" and layout_count > 1 else {}),
                     }
                 )
@@ -373,6 +417,13 @@ class TerrainCurriculum:
             self._platform_results[1] += failure[self.platform_indices].sum()
             success[self.platform_indices] = False
             failure[self.platform_indices] = False
+        if self._round_trip_results is not None:
+            indices = self._round_trip_indices
+            events = torch.stack(
+                (success[indices], failure[indices], outside[indices])
+            ).long()
+            level = self.level[indices]
+            self._round_trip_results.scatter_add_(1, level[None].expand_as(events), events)
         index = self.kind * self.num_levels + self.level
         self._wins.view(-1).scatter_add_(0, index, success.long())
         self._failures.view(-1).scatter_add_(0, index, failure.long())
@@ -420,6 +471,14 @@ class TerrainCurriculum:
                 "environments": platform_count,
                 "crossings": wins,
                 "failures": failures,
+            }
+        if self._round_trip_results is not None:
+            wins, failures, exits = self._round_trip_results.tolist()
+            metrics["stair_round_trip"] = {
+                "environments": self._round_trip_indices.numel(),
+                "crossings": wins,
+                "failures": failures,
+                "route_exits": exits,
             }
         if self._obstacle_speeds_m_s:
             wins, failures, exits = self._obstacle_events.tolist()

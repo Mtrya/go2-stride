@@ -139,8 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     control = model_settings.control
     flat_policy_config = model_settings.flat_policy_config
     policy_config = model_settings.policy_config
-    if sagittal_augmentation and policy_config.actor_history not in ("none", "gru"):
-        parser.error("Sagittal augmentation requires an MLP or GRU")
+    if sagittal_augmentation and policy_config.actor_history not in ("none", "window", "gru"):
+        parser.error("Sagittal augmentation requires an MLP, window or GRU actor")
     initial_policy = None
     initial_checkpoint_sha256 = None
     if args.init_forward_grid and (
@@ -262,7 +262,18 @@ def main(argv: list[str] | None = None) -> int:
         (args.output / "config.json").write_text(json.dumps(config, indent=2) + "\n")
         start = monotonic()
         actor_state = policy.initial_actor_state((env.num_envs,))
-        mirrored_actor_state = policy.initial_actor_state((env.num_envs,)) if reflection else None
+        if reflection is None:
+            mirrored_actor_state = None
+        elif policy_config.actor_history == "window":
+            # A window state holds past observations, so mirror every frame. It is
+            # all zeros at initialization, but reflecting explicitly keeps the two
+            # rollouts consistent if that ever changes.
+            mirrored_actor_state = reflection.actor(
+                policy.initial_actor_state((env.num_envs,))
+            )
+        else:
+            # A learned GRU state has no fixed left/right coordinate transform.
+            mirrored_actor_state = policy.initial_actor_state((env.num_envs,))
         with (args.output / "training.jsonl").open("w", buffering=1) as log:
             for iteration in range(1, training.iterations + 1):
                 env.set_training_update(iteration - 1)

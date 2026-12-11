@@ -180,12 +180,14 @@ class PPO:
         self.actor_replays = actor_replays
         self.reflection = reflection
         if reflection is not None and (
-            policy.config.actor_history not in ("none", "gru")
+            policy.config.actor_history not in ("none", "window", "gru")
             or policy.config.actor_obs_size != reflection.actor_size
             or policy.config.critic_obs_size != reflection.critic_size
             or policy.config.action_size != ACTION_SIZE
         ):
-            raise ValueError("Sagittal augmentation requires a matching Go2 MLP or GRU layout")
+            raise ValueError(
+                "Sagittal augmentation requires a matching Go2 MLP, window or GRU layout"
+            )
         groups = [{"params": policy.parameters()}]
         if config.actor_learning_rate_multiplier != 1.0:
             groups = [
@@ -279,7 +281,9 @@ class PPO:
             if state is not None:
                 mirrored_state = rollout.initial_mirrored_actor_state
                 if mirrored_state is None or mirrored_state.shape != state.shape:
-                    raise ValueError("A reflected rollout requires a matching mirrored GRU state")
+                    raise ValueError(
+                        "A reflected rollout requires a matching mirrored actor state"
+                    )
                 state = torch.cat((state, mirrored_state))
                 done = torch.cat((done, done), dim=sample_dim)
 

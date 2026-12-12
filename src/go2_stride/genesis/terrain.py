@@ -36,6 +36,7 @@ class TerrainCurriculumConfig:
     maneuver_stop_s: float = 1.2
     maneuver_stairs: bool = False
     maneuver_obstacles: bool = False
+    obstacle_maneuver_offsets_m: tuple[float, ...] = ()
     flat_envs_per_group: int = 1
     stair_exit_clearance_m: float = 0.0
     ramp_exit_clearance_m: float = 0.0
@@ -106,6 +107,18 @@ class TerrainCurriculumConfig:
             raise ValueError("The maneuver stairs flag must be a boolean")
         if type(self.maneuver_obstacles) is not bool:
             raise ValueError("The maneuver obstacles flag must be a boolean")
+        offsets = self.obstacle_maneuver_offsets_m
+        if offsets:
+            last_obstacle_offset = (parameters.obstacle_count - 1) * parameters.obstacle_spacing_m
+            if not self.maneuver_obstacles:
+                raise ValueError("Obstacle maneuver offsets require obstacle maneuvers")
+            if not (
+                all(low < high for low, high in zip((0.0, *offsets), offsets))
+                and offsets[-1] <= last_obstacle_offset
+            ):
+                raise ValueError(
+                    "Obstacle maneuver offsets must increase within the obstacle course"
+                )
         if not 0 <= self.downhill_fraction <= 1:
             raise ValueError("The downhill fraction must be between zero and one")
         if type(self.obstacle_layouts_per_level) is not int or self.obstacle_layouts_per_level < 1:

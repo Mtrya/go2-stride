@@ -213,6 +213,7 @@ class Transition:
     truncated: torch.Tensor
     tracking_error_sq: torch.Tensor
     fell: torch.Tensor
+    obstacle_stop_onsets: torch.Tensor | None = None
 
 
 @dataclass(frozen=True)
@@ -360,6 +361,15 @@ class Go2VelocityTracking:
                 terrain_seed,
                 stop_s=terrain_config.maneuver_stop_s,
                 forward_speed_limit_m_s=control.forward_speed_limit_m_s,
+                obstacle_start_positions_m=tuple(
+                    self.terrain.start_x_m + offset
+                    for offset in terrain_config.obstacle_maneuver_offsets_m
+                ),
+                obstacle_mask=(
+                    kind == KINDS.index("obstacles")
+                    if terrain_config.maneuver_obstacles
+                    else None
+                ),
             )
         self.robot = self.scene.add_entity(
             gs.morphs.MJCF(
@@ -1024,6 +1034,13 @@ class Go2VelocityTracking:
             next_critic_obs[:, OBSERVATION_SIZE] = torch.where(
                 done, next_critic_obs[:, OBSERVATION_SIZE], self._height_commands_m
             )
+        obstacle_stop_onsets = None
+        maneuvers = self._terrain_maneuvers
+        if maneuvers is not None and maneuvers.obstacle_mask is not None:
+            # Continuing environments retain the pose and contacts at the command switch.
+            onset = maneuvers.started & maneuvers.obstacle_mask
+            pose_and_support = torch.stack((self.state.base_pos[:, 0], contact.sum(dim=1)), dim=1)
+            obstacle_stop_onsets = pose_and_support.masked_fill(~onset[:, None], torch.nan)
         return Transition(
             torch.where(numerical_error, -config.fall, reward),
             next_critic_obs,
@@ -1031,4 +1048,5 @@ class Go2VelocityTracking:
             truncated,
             tracking_error_sq.masked_fill(numerical_error[:, None], 0),
             fell | numerical_error,
+            obstacle_stop_onsets,
         )

@@ -236,6 +236,12 @@ def main(argv: list[str] | None = None) -> int:
             else None
         )
 
+        sampled_obstacle_onsets = (
+            env.commands.new_empty((training.rollout_steps, env.num_envs, 2))
+            if sampled_phases is not None and terrain.maneuver_obstacles
+            else None
+        )
+
         args.output.mkdir(parents=True, exist_ok=False)
         config = {
             "training": asdict(training),
@@ -297,6 +303,8 @@ def main(argv: list[str] | None = None) -> int:
                                 reflection.actor(actor_obs), mirrored_actor_state
                             )
                         outcome = env.step(sample.action)
+                        if sampled_obstacle_onsets is not None:
+                            sampled_obstacle_onsets[step].copy_(outcome.obstacle_stop_onsets)
                         next_values = policy.value(outcome.next_critic_obs)
                         rollout.add(
                             actor_obs,
@@ -330,6 +338,12 @@ def main(argv: list[str] | None = None) -> int:
                         metrics["terrain"]["maneuver_command_steps"] = maneuver_step_counts(
                             sampled_phases, env.terrain.kind, env.terrain.kinds
                         )
+                    if sampled_obstacle_onsets is not None:
+                        starts = sampled_obstacle_onsets.reshape(-1, 2)
+                        observed = starts[torch.isfinite(starts[:, 0])].tolist()
+                        metrics["terrain"]["obstacle_stop_onsets"] = [
+                            {"base_x_m": x, "support_feet": int(support)} for x, support in observed
+                        ]
                 if (noise_metrics := env.perception_noise_metrics()) is not None:
                     metrics["height_scan_noise"] = noise_metrics
                 if (curriculum := env.height_command_curriculum_metrics()) is not None:

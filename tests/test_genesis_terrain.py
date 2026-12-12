@@ -91,6 +91,46 @@ def test_obstacle_maneuver_stops_and_resumes_when_enabled(enable):
         gs.destroy()
 
 
+def test_obstacle_maneuver_waits_for_its_offset_and_reports_onset_support():
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            len(KINDS),
+            ControlConfig(),
+            VelocityTrackingConfig(),
+            TerrainCurriculumConfig(
+                maneuver_fraction=1.0, maneuver_obstacles=True, obstacle_maneuver_offsets_m=(0.55,)
+            ),
+        )
+        obstacle = env.terrain.kind == KINDS.index("obstacles")
+        forward = env.terrain.crossing_commands[obstacle]
+        x, _, z = env.robot.get_link("base").joints[0].qs_idx_local[:3]
+        qpos = env.robot.get_qpos().clone()
+        qpos[obstacle, z] += 0.20
+        qpos[obstacle, x] = env.terrain.start_x_m + 0.20
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        action = torch.zeros(env.num_envs, ACTION_SIZE, device=env.device)
+        before = env.step(action)
+        torch.testing.assert_close(env.commands[obstacle], forward)
+        assert before.obstacle_stop_onsets.isnan().all()
+
+        qpos[obstacle, x] = env.terrain.start_x_m + 0.60
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        onset = env.step(action)
+        torch.testing.assert_close(env.commands[obstacle], torch.zeros_like(forward))
+        x_at_stop, support = onset.obstacle_stop_onsets[obstacle][0].tolist()
+        assert x_at_stop == pytest.approx(env.terrain.start_x_m + 0.60, abs=0.03)
+        assert support == 0
+        assert onset.obstacle_stop_onsets[~obstacle].isnan().all()
+        assert env.step(action).obstacle_stop_onsets.isnan().all()
+    finally:
+        gs.destroy()
+
+
 def test_descending_ramp_and_stair_resets_and_route_gates() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

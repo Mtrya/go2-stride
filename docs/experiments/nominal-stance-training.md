@@ -29,7 +29,7 @@ done
 
 ## 结果
 
-训练环境为 Python 3.13.18、Genesis 1.5.0、PyTorch 2.15.0+cu132。两臂实际运行配置仅姿态权重一项不同，各完成 1,228,800 个环境步。正式处理组 114,277 个环境步满足门控。本机 MuJoCo 4.1.0 采集关节角，站立、蹲下、起立三个窗口内，三份权重均四足接触 100%，全部通过固定开发的平地站立与高度项。 [权重、真实配置、日志、轨迹与三视角图](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-nominal-stance-paired-training.tar.gz)
+训练环境为 Python 3.13.18、Genesis 1.5.0、PyTorch 2.15.0+cu132。两臂实际运行配置仅姿态权重一项不同，各完成 1,228,800 个环境步。正式处理组 114,277 个环境步满足门控。 两臂沿用自适应学习率。第 50 次的 Actor 学习率分别为对照 0.0000675、处理 0.000045。本机 MuJoCo 4.1.0 采集关节角，站立、蹲下、起立三个窗口内，三份权重均四足接触 100%，全部通过固定开发的平地站立与高度项。 [权重、真实配置、日志、轨迹与三视角图](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-nominal-stance-paired-training.tar.gz)
 
 | 权重 | 站立前后小腿角差（rad） | 起立后角差（rad） | 站 / 蹲 / 起立后高度（m） | 正式开发 | 补充下台阶 / 冲刺停步 |
 | --- | ---: | ---: | --- | ---: | --- |

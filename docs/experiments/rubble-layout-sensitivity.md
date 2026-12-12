@@ -143,3 +143,16 @@ PYTHONPATH=src:. uv run --locked python "$fixture/rubble_contact_friction.py" \
 | 8590131229 | 2.28 | 2.16 | 2.11 |
 
 十二条回放均未摔倒。降低摩擦保住唯一通过路线，增加摩擦使这条路线也卡住。两个处理都没有恢复原失败路线。种子 8590065693 的未支撑足随摩擦从右前变为左前，另外三足仍持续接触。种子 8590131229 在三种倍率下均呈相同的三足持续支撑。8590000157 在基准末段仍前进约 0.26 m，两个处理均在更早位置停滞。这个幅度内统一调整线性摩擦未能恢复推进，接触求解、驱动或不同扰动的作用仍可独立验证。
+
+## 卡滞后的短时推力
+
+[#624](https://github.com/Mtrya/go2-stride/issues/624) 检验发布 0400 在仍接收前进指令时，短时推力能否让已经卡住的策略重新迈步。固定开发 seed 4919 的 1.00 m/s 与诊断 seed 4920 的 0.90 m/s，以同样的评估入口在 5.20 s 沿世界 +x 施加 0、8 或 16 N，共 0.16 s。时限和 x=3.20 m 终点不变。六条推力前的三个 CSV 前缀逐字节配对，零推力轨迹与既有回放一致。Linux CPU、MuJoCo 4.1.0，评估器提交 `b40e83beeaa79789b2eee079e943fd4ddbc2ca71`。 [轨迹及复跑脚本](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-rubble-stall-recovery.tar.gz)
+
+```bash
+git switch --detach b40e83beeaa79789b2eee079e943fd4ddbc2ca71
+fixture=/path/to/extracted-archive
+PYTHONPATH=src:. uv run --locked python "$fixture/rubble_stall_recovery.py" \
+    /path/to/full/policy-0400.pt /path/to/new-result
+```
+
+4919 在施力前位于 x=2.140 m。16 N 分支右前足在 5.68 s 再次着地，比零推力的 6.00 s 早 0.32 s，但在最后 100 个控制样本只前进 3 mm，最终停在 x=2.145 m。8 N 分支与零推力都停在 x≈2.144 m。4920 在施力前位于 x=1.513 m，施力后的最大 x 在三支均约为 1.515 m。三个分支第一次接触状态变化均发生在 5.24 s，右前足离地。六条均未完成路线且无摔倒。测试的两档短时推力能改变个别落脚时点，持续推进仍需不同的足端或动作条件。

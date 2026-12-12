@@ -110,7 +110,7 @@
 
 ## 复跑
 
-[训练、验收、脚本、录像和三视角图](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-terrain-hardening.tar.gz) 的 SHA-256 为 `undefined`。将它和发布归档分别解压到 `evidence`、`published`。训练目录内的 `hardening-source.tar.gz` 保留实际训练源码，`hardening-formal` 内含日志、所有快照和安装后参数。验收目录内保留 CSV、评分、选取表、视频和复核结果。场景由固定版本重新生成。
+[训练、验收、脚本、录像和三视角图](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-terrain-hardening.tar.gz) 的 SHA-256 为 `d408954279bf4ccc4163b9355d9719aab5b7b537d9b3156aba8185becbe7e504`。将它和发布归档分别解压到 `evidence`、`published`。训练目录内的 `hardening-source.tar.gz` 保留实际训练源码，`hardening-formal` 内含日志、所有快照和安装后参数。验收目录内保留 CSV、评分、选取表、视频和复核结果。场景由固定版本重新生成。
 
 从仓库根目录执行。训练命令仅用于 Colab GPU，在该环境放好上述归档和代码后运行。只有资格检查覆盖环境数和更新次数。
 

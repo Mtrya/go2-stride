@@ -270,6 +270,25 @@ def test_stair_exit_uses_distinct_scenes_and_preserves_recorded_drops(demo, tmp_
     )
 
 
+@pytest.mark.parametrize("descent", [False, True])
+def test_continuous_stair_top_is_selected_by_the_recorded_recipe(demo, tmp_path, descent):
+    def recipe(kind, continuous):
+        return demo.terrain_recipe(
+            kind, "rough-development", stair_descent=descent, continuous_stair_top=continuous
+        )
+
+    assert recipe("ramp", True) == recipe("ramp", False)
+    old = recipe("stairs", False)
+    assert "continuous_stair_top" not in old
+    original = demo.prepare_scene(tmp_path, old)
+    recorded = json.loads(json.dumps(recipe("stairs", True)))
+    joined = demo.prepare_scene(tmp_path, recorded)
+    assert joined != original
+    assert demo.prepare_scene(tmp_path, old) == original
+    assert demo.prepare_scene(tmp_path, recorded) == joined
+    assert json.loads((joined / "terrain.json").read_text())["continuous_stair_top"]
+
+
 @pytest.mark.parametrize("video", [False, True], ids=["headless", "video"])
 def test_demo_assembles_four_scenes_and_replays_local_commands(demo, monkeypatch, tmp_path, video):
     cache_root = tmp_path / "cache"

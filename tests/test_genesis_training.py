@@ -109,6 +109,79 @@ minibatch_size = 64
     assert control == settings.control
 
 
+def test_crossing_labels_follow_each_sampled_command_and_terrain():
+    from go2_stride.genesis.train import _crossing_reference_targets
+    from go2_stride.interface import ACTION_SIZE
+
+    commands = torch.tensor(
+        [
+            [[1.0, 0, 0], [0.9, 0, 0], [0.75, 0, 0], [1.0, 0.1, 0]],
+            [[2.8, 0, 0], [0, 0, 0], [1.2, 0, 0.3], [1.2, 0, 0]],
+        ]
+    )
+    terrain = torch.tensor([False, True, True, True])
+    initial = torch.linspace(0.01, 0.99, 8 * ACTION_SIZE).view(2, 4, ACTION_SIZE)
+    other = -initial
+    targets, count = _crossing_reference_targets(commands, terrain, 0.9, initial, other)
+    expected = initial.clone()
+    expected[0, 1] = other[0, 1]
+    expected[1, 3] = other[1, 3]
+    assert count == 2
+    torch.testing.assert_close(targets, expected)
+
+
+def test_crossing_teacher_replaces_labels_in_the_original_motion_loss(tmp_path):
+    pytest.importorskip("genesis")
+    from go2_stride.demo import digest
+    from go2_stride.genesis.continuation import build_model_settings, read_settings
+    from go2_stride.genesis.train import main as train
+    from go2_stride.perception import HEIGHT_PROBES_M
+    from go2_stride.rl.policy import ActorCritic, save_policy
+
+    config = tmp_path / "crossing.toml"
+    config.write_text(
+        """[training]
+num_envs = 16
+rollout_steps = 4
+iterations = 1
+
+[terrain]
+stair_crossing_speeds_m_s = [0.5, 1.0]
+
+[ppo]
+epochs = 1
+minibatch_size = 64
+"""
+    )
+    settings = build_model_settings(read_settings(config), terrain_probe_count=len(HEIGHT_PROBES_M))
+    start, other = tmp_path / "start.pt", tmp_path / "other.pt"
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(13)
+        for path in (start, other):
+            save_policy(path, ActorCritic(settings.policy_config), settings.control)
+    output = tmp_path / "trained"
+    args = ["--device", "cpu", "--config", str(config), "--output", str(output)]
+    args.extend(("--init-policy", str(start), "--crossing-reference-min-speed-m-s", "0.9"))
+    with pytest.raises(SystemExit):
+        train(args)
+    args.extend(("--moving-reference-weight", "8"))
+    with pytest.raises(SystemExit):
+        train(args)
+    args.extend(("--auxiliary-reference-policy", str(other)))
+    with pytest.raises(SystemExit):
+        train([*args, "--crossing-reference-min-speed-m-s", "1.2"])
+    assert train(args) == 0
+    provenance = json.loads((output / "config.json").read_text())
+    assert provenance["crossing_checkpoint_sha256"] == digest(other)
+    assert "standing_checkpoint" not in provenance
+    row = json.loads((output / "training.jsonl").read_text())
+    stairs = row["terrain"]["crossing_speed"]["stairs"]
+    assert row["crossing_reference_samples"] == stairs["command_steps"][1] == 8
+    assert row["actor_supervision_samples"] + row["command_step_counts"]["stop"] == 64
+    # Before the first update the initial teacher and student are identical.
+    assert row["actor_supervision_mse"] > 0
+
+
 def test_frozen_standing_teacher_waits_for_flat_nominal_stance(tmp_path):
     pytest.importorskip("genesis")
     from go2_stride.demo import digest

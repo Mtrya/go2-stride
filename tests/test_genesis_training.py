@@ -61,6 +61,54 @@ normalize_observations = true
     assert '"finite": true' in capsys.readouterr().out
 
 
+def test_moving_reference_uses_sampled_commands_and_stays_at_the_initial_policy(tmp_path):
+    pytest.importorskip("genesis")
+    from go2_stride.genesis.continuation import build_model_settings, read_settings
+    from go2_stride.genesis.train import main as train
+    from go2_stride.rl.policy import ActorCritic, load_policy, save_policy
+
+    config = tmp_path / "motion.toml"
+    config.write_text(
+        """[training]
+num_envs = 16
+rollout_steps = 4
+iterations = 2
+
+[environment]
+command_mode_weights = [1, 1, 1, 4, 1]
+
+[ppo]
+sagittal_augmentation = true
+epochs = 1
+minibatch_size = 64
+"""
+    )
+    settings = build_model_settings(
+        read_settings(config), terrain_probe_count=0, actor_history=None, history_size=None
+    )
+    start = tmp_path / "initial.pt"
+    save_policy(start, ActorCritic(settings.policy_config), settings.control)
+    output = tmp_path / "trained"
+    args = ["--device", "cpu", "--config", str(config), "--output", str(output)]
+    args.extend(("--moving-reference-weight", "8"))
+    with pytest.raises(SystemExit):
+        train(args)
+    assert train([*args, "--init-policy", str(start)]) == 0
+    first, second = [
+        json.loads(row) for row in (output / "training.jsonl").read_text().splitlines()
+    ]
+    for row in (first, second):
+        assert row["mirrored_samples_per_epoch"] == 64
+        assert 0 < row["actor_supervision_samples"] < 64
+        assert row["actor_supervision_samples"] + row["command_step_counts"]["stop"] == 64
+    # One full minibatch per rollout measures the distance before each update.
+    assert first["actor_supervision_mse"] < 1e-12
+    assert second["actor_supervision_mse"] > 0
+    trained, control = load_policy(output / "policy-0002.pt")
+    assert trained.config == settings.policy_config
+    assert control == settings.control
+
+
 def test_tall_nominal_stance_settles_at_normal_height_in_genesis() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig

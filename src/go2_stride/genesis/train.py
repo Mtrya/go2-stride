@@ -2,9 +2,11 @@
 
 import argparse
 import json
+from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from hashlib import file_digest
 from importlib.metadata import version
+from math import isfinite
 from pathlib import Path
 from time import monotonic
 
@@ -25,7 +27,7 @@ from go2_stride.rl.policy import (
     load_policy,
     save_policy,
 )
-from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer
+from go2_stride.rl.ppo import PPO, ActorSupervision, PPOConfig, RolloutBuffer
 from go2_stride.rl.symmetry import Go2SagittalReflection
 
 
@@ -52,6 +54,7 @@ class TrainingConfig:
     rollout_steps: int = 24
     checkpoint_every: int = 50
     seed: int = 1
+    moving_reference_weight: float = 0.0
 
     def __post_init__(self) -> None:
         if min(self.num_envs, self.iterations, self.rollout_steps, self.checkpoint_every) < 1:
@@ -60,6 +63,8 @@ class TrainingConfig:
             )
         if self.seed < 0:
             raise ValueError("The training seed must be nonnegative")
+        if not isfinite(self.moving_reference_weight) or self.moving_reference_weight < 0:
+            raise ValueError("Moving reference weight must be finite and nonnegative")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -75,6 +80,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--iterations", type=int, help="Override the number of PPO updates")
     parser.add_argument("--rollout-steps", type=int, help="Override the number of steps per update")
     parser.add_argument("--seed", type=int, help="Override the random seed")
+    parser.add_argument(
+        "--moving-reference-weight",
+        type=float,
+        help="Penalize bounded action changes from --init-policy during nonzero motion commands",
+    )
     parser.add_argument("--actor-history", choices=("none", "window", "gru", "ssm"))
     parser.add_argument("--history-size", type=int, help="Window length or recurrent state width")
     parser.add_argument(
@@ -116,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"Unknown config sections: {', '.join(sorted(unknown))}")
     overrides = {
         field: getattr(args, field)
-        for field in ("num_envs", "iterations", "rollout_steps", "seed")
+        for field in ("num_envs", "iterations", "rollout_steps", "seed", "moving_reference_weight")
         if getattr(args, field) is not None
     }
     training = TrainingConfig(**(settings.get("training", {}) | overrides))
@@ -188,6 +198,10 @@ def main(argv: list[str] | None = None) -> int:
     elif args.allow_action_scale_change:
         parser.error("--allow-action-scale-change requires --init-policy")
 
+    if training.moving_reference_weight and (
+        initial_policy is None or args.init_forward_grid or policy_config.actor_history != "none"
+    ):
+        parser.error("Motion supervision requires a stateless --init-policy with the same inputs")
     if ppo_config.freeze_actor_normalizer and (
         initial_policy is None
         or args.init_forward_grid
@@ -225,6 +239,11 @@ def main(argv: list[str] | None = None) -> int:
                 if not args.init_forward_grid:
                     with torch.no_grad():
                         policy.log_std.copy_(initial_policy.log_std)
+        reference = (
+            deepcopy(policy).requires_grad_(False).eval()
+            if training.moving_reference_weight
+            else None
+        )
         reflection = None
         if sagittal_augmentation:
             reflection = Go2SagittalReflection(
@@ -329,7 +348,14 @@ def main(argv: list[str] | None = None) -> int:
                         falls += outcome.fell.sum()
 
                 count = training.rollout_steps * env.num_envs
-                metrics = learner.update(rollout)
+                supervision = None
+                if reference is not None:
+                    supervision = ActorSupervision(
+                        actions=reference(rollout.actor_obs),
+                        selected=sampled_commands.ne(0).any(dim=-1),
+                        weight=training.moving_reference_weight,
+                    )
+                metrics = learner.update(rollout, supervision)
                 metrics.update(
                     iteration=iteration,
                     mean_reward=rollout.rewards.mean().item(),

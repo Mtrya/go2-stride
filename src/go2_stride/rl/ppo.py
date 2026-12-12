@@ -249,8 +249,6 @@ class PPO:
         critic_obs = samples(rollout.critic_obs)
         raw_actions = samples(rollout.raw_actions)
         if supervision is not None:
-            if self.reflection is not None:
-                raise ValueError("Sagittal augmentation does not support online actor supervision")
             if (
                 supervision.actions.shape != rollout.raw_actions.shape
                 or supervision.selected.shape != rollout.rewards.shape
@@ -303,9 +301,10 @@ class PPO:
         sample_count = 0
         for _ in range(config.epochs):
             permutation = torch.randperm(batch_size, device=advantages.device)
-            for indices in permutation.split(minibatch_size):
+            for original in permutation.split(minibatch_size):
+                indices = original
                 if self.reflection is not None:
-                    indices = torch.cat((indices, indices + batch_size))
+                    indices = torch.cat((original, original + batch_size))
                 batch = (slice(None), indices) if sequence_batch else indices
                 distribution = distribution_for(indices)
                 # The tanh Jacobian cancels in the ratio at a fixed sampled action.
@@ -319,10 +318,12 @@ class PPO:
                 entropy = squashed_entropy(distribution).mean()
                 loss = policy_loss + config.value_coef * value_loss - config.entropy_coef * entropy
                 if supervision is not None:
-                    selected = target_selection[batch]
-                    squared_error = (
-                        (distribution.loc.tanh() - target_actions[batch]).square().mean(dim=-1)
-                    )
+                    # Only the sampled states have teacher labels. The reflected half still
+                    # contributes to PPO without imposing extra symmetry on the teacher.
+                    labeled = (slice(None), original) if sequence_batch else original
+                    selected = target_selection[labeled]
+                    actions = distribution.loc[..., : original.numel(), :].tanh()
+                    squared_error = (actions - target_actions[labeled]).square().mean(dim=-1)
                     batch_error = squared_error.masked_fill(~selected, 0).sum()
                     loss = loss + supervision.weight * batch_error / selected.sum().clamp_min(1)
                     supervised_error += batch_error.detach()

@@ -7,6 +7,40 @@ from go2_stride.rl.policy import ActorCritic, PolicyConfig
 from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer, generalized_advantage_estimate
 
 
+@pytest.mark.parametrize("mirror", [False, True])
+def test_motion_supervision_learns_from_labeled_states_only(mirror):
+    from go2_stride.interface import ControlConfig
+    from go2_stride.rl.ppo import ActorSupervision
+    from go2_stride.rl.symmetry import Go2SagittalReflection
+
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(53)
+        control = ControlConfig()
+        shape = PolicyConfig(critic_obs_size=control.proprioceptive_size + 3, hidden_sizes=(32,))
+        policy = ActorCritic(shape)
+        teacher = ActorCritic(shape).eval()
+        reflection = Go2SagittalReflection(control, policy.log_std) if mirror else None
+        config = PPOConfig(epochs=1, minibatch_size=8, entropy_coef=0, value_coef=0)
+        learner = PPO(policy, config, reflection=reflection)
+        rollout = RolloutBuffer(1, 8, shape)
+        observations = torch.randn(8, shape.actor_obs_size)
+        observations[::2, :3] = 0
+        selected = observations[:, :3].ne(0).any(dim=-1)
+        critic = torch.cat((observations, torch.zeros(8, 3)), dim=-1)
+        sample = learner.sample(observations, critic)
+        # A terminal reward equal to the value estimate isolates the supervised gradient.
+        done = torch.ones(8, dtype=torch.bool)
+        rollout.add(observations, critic, sample, sample.value, sample.value, done, ~done)
+        targets = teacher(observations).detach()
+        before = torch.nn.functional.mse_loss(policy(observations)[selected], targets[selected])
+        labels = ActorSupervision(targets[None], selected[None], weight=8)
+        metrics = learner.update(rollout, labels)
+        assert metrics["actor_supervision_samples"] == 4
+        assert metrics["actor_supervision_mse"] == pytest.approx(before.item())
+        after = torch.nn.functional.mse_loss(policy(observations)[selected], targets[selected])
+        assert after.item() < before.item()
+
+
 def test_gae_bootstraps_timeouts_but_stops_at_episode_boundaries() -> None:
     rewards = torch.tensor([[1.0], [2.0], [4.0], [8.0]])
     values = torch.tensor([[0.5], [1.0], [2.0], [4.0]])

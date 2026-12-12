@@ -92,6 +92,7 @@ class VelocityTrackingConfig:
     dof_acc: float = 0.0
     feet_stumble: float = 0.0
     foot_air_time: float = 0.4
+    foot_landing_speed_weight: float = 0.0
     diagonal_contact: float = 0.0
     fall: float = 2.0
     stall_termination_s: float | None = None
@@ -168,6 +169,7 @@ class VelocityTrackingConfig:
         for name, weight in (
             ("mechanical power", self.mechanical_power),
             ("joint acceleration", self.dof_acc),
+            ("foot landing speed", self.foot_landing_speed_weight),
         ):
             if not isfinite(weight) or weight < 0:
                 raise ValueError(f"{name} penalty weight must be finite and nonnegative")
@@ -245,6 +247,7 @@ class Go2VelocityTracking:
     _stall_step_limit: int = 0
     _stall_terminated_count: int = 0
     _nominal_pose_steps: torch.Tensor | None = None
+    _landing_totals: torch.Tensor | None = None
 
     def __init__(
         self,
@@ -458,6 +461,11 @@ class Go2VelocityTracking:
             )
         self.previous_action = torch.zeros(num_envs, ACTION_SIZE, device=self.device)
         self.air_time_s = torch.zeros(num_envs, len(self.feet), device=self.device)
+        if config.foot_landing_speed_weight:
+            self._foot_geom_ids = torch.tensor(
+                [self._foot_sphere(link).idx for link in self.feet], device=self.device
+            )
+            self._landing_totals = torch.zeros(3, dtype=torch.float64, device=self.device)
         self.episode_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
         if config.forward_probe_dropout_probability:
             if self._forward_probes is None:
@@ -883,8 +891,28 @@ class Go2VelocityTracking:
         """Return the number of environment steps eligible for the nominal pose cost."""
         return None if self._nominal_pose_steps is None else int(self._nominal_pose_steps.item())
 
+    def foot_landing_metrics(self) -> dict | None:
+        """Cumulative counts and total reward deducted across all environments."""
+        if self._landing_totals is None:
+            return None
+        landings, fast, penalty = self._landing_totals.tolist()
+        return {"touchdowns": int(landings), "penalized": int(fast), "penalty_sum": penalty}
+
+    def _foot_center_z_m(self) -> torch.Tensor:
+        return self.robot.solver.get_geoms_pos(self._foot_geom_ids)[..., 2]
+
+    def _landing_penalty(self, start_z_m: torch.Tensor, contact: torch.Tensor) -> torch.Tensor:
+        # Compare sphere centers across just this control interval, before any reset.
+        landing = contact & (self.air_time_s > 0)
+        down_m_s = (start_z_m - self._foot_center_z_m()) / self.control.period_s
+        excess_m_s = (down_m_s - 1.0).clamp_min(0).masked_fill(~landing, 0)
+        cost = self.config.foot_landing_speed_weight * excess_m_s.square()
+        self._landing_totals.add_(torch.stack((landing.sum(), (excess_m_s > 0).sum(), cost.sum())))
+        return cost.sum(dim=-1)
+
     def step(self, action: torch.Tensor) -> Transition:
         config = self.config
+        start_z_m = self._foot_center_z_m() if config.foot_landing_speed_weight else None
         self.robot.control_dofs_position(joint_targets_torch(action, self.control), self.dofs)
         self.scene.step()
         self.state = self._read_state()
@@ -894,6 +922,7 @@ class Go2VelocityTracking:
         gravity = world_to_base_torch(state.base_quat, self.down)
         force = self.robot.get_links_net_contact_force()
         contact = force[:, self.feet, 2] > 1.0
+        landing_cost = self._landing_penalty(start_z_m, contact) if start_z_m is not None else None
         min_air_s = 0.08
         # The touchdown threshold tracks physical command magnitudes across speed limits.
         moving = (self.commands / self._touchdown_command_scale).square().sum(dim=-1) > 0.04
@@ -1020,6 +1049,8 @@ class Go2VelocityTracking:
             - config.dof_acc * acceleration_cost
             - config.fall * terminated
         )
+        if landing_cost is not None:
+            reward -= landing_cost
         if config.exit_landing_weight and self.terrain is not None:
             reward = reward + config.exit_landing_weight * exit_landing_reward(
                 state.base_pos[:, 0],

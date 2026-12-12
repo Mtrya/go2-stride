@@ -491,6 +491,8 @@ def main(argv: list[str] | None = None) -> int:
                     metrics["stall_termination"] = stall
                 if (nominal_pose_steps := env.nominal_pose_steps()) is not None:
                     metrics["nominal_pose_steps"] = nominal_pose_steps
+                if (landing := env.foot_landing_metrics()) is not None:
+                    metrics["foot_landing"] = landing
                 if environment.forward_probe_dropout_probability:
                     metrics["masked_forward_probe_frames"] = masked_frames.item()
                 line = json.dumps(metrics, allow_nan=False)

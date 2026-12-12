@@ -95,3 +95,29 @@ PYTHONPATH=src:. uv run --locked python "$fixture/rubble_training_speed.py" \
 | 诊断 4920 | 完成，7.68 s | 未完成，最大 x=1.55 m |
 
 12 条回放均无摔倒或越界。减速恢复了两个开发侧布局的通行，在训练布局上则出现两个方向的反转，两种速度各只完成 1/4。训练种子 8590065693 和 8590131229 在低速末 100 个样本中的净位移均不足 1 mm。训练种子 8590000157 低速组最后还在前进，但时限内未到终点。熟悉几何上的普遍低速失分达到了匹配两个模拟器的复核条件。Genesis 训练日志来自采样回合，现有结果可定位速度和卡滞，跨引擎原因需用同权重、同几何和同指令直接复跑。
+
+## 同布局的确定性 Genesis 与 MuJoCo 对照
+
+[#619](https://github.com/Mtrya/go2-stride/issues/619) 将上一节同一处理 0200、四个最高档训练布局与两条固定指令带回 Genesis。用策略的确定性动作，固定摩擦倍率为 1，关闭随机前视干预，统一出生姿态、0.315 m 高度目标、20 ms 控制步长和动作缩放。对四个种子核对局部几何与初始站姿，选取四个地表探针，Genesis 高程与 MuJoCo 射线高度相差不超过 0.08 mm。Genesis 到达终点即结束该条记录，MuJoCo 按原协议继续运行。两侧使用相同的侧向边界与终点坐标，并沿用各自的接触求解、驱动和摔倒检测。Genesis 独立复跑两次，八条轨迹逐字节一致。Linux CPU、Genesis 1.5.0、MuJoCo 4.1.0。 [Genesis 轨迹和复跑脚本](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-rubble-engine-replay.tar.gz) · [MuJoCo 原始复跑](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-rubble-training-speed-replay.tar.gz)
+
+先按上节复跑 MuJoCo 得到包含可载入场景的结果目录。从训练归档解压 `rubble-source.tar.gz` 到空目录，进入源码目录后执行以下命令。
+
+```bash
+fixture=/path/to/extracted-engine-archive
+training=/path/to/extracted-training-archive
+uv sync --locked --extra genesis
+PYTHONPATH=src:. uv run --locked --extra genesis python "$fixture/rubble_genesis_replay.py" \
+    "$training/rubble-formal-diverse/policy-0200.pt" \
+    "$training/rubble-formal-diverse/config.json" /path/to/mujoco-result /path/to/new-result
+```
+
+| 布局种子 | Genesis 0.50 / 0.90 m/s（到达时间） | MuJoCo 0.50 / 0.90 m/s |
+| --- | --- | --- |
+| 8589934621 | 7.84 s / 4.38 s | 7.88 s / 未完成 |
+| 8590000157 | 7.68 s / 4.46 s | 未完成 / 4.56 s |
+| 8590065693 | 7.70 s / 4.52 s | 未完成 / 未完成 |
+| 8590131229 | 7.66 s / 4.56 s | 未完成 / 未完成 |
+
+同布局同指令的八个配对里，Genesis 全部通过，MuJoCo 仅两条通过。三个低速差异达到预定复核阈值。训练种子 8590065693 与 8590131229 的低速 MuJoCo 末 100 个样本中，右前足一直离地，其他三足一直接触，纵向净位移不足 1 mm。对应 Genesis 轨迹最后 100 个样本仍轮换支撑并分别走过 0.87、0.88 m，到达终点。Genesis 的足端信号取竖向力大于 1 N，MuJoCo 取几何接触，二者用于各引擎内部判断支撑时序。
+
+当前固定权重在训练布局上已能在 Genesis 执行这两档指令，持续推进的差异出现在迁移后的执行链。优先用固定场景比较接触与关节驱动，再决定随机化需要覆盖哪些参数。现有回放没有将差异归因于某一个具体参数。 [硬化任务 #617](https://github.com/Mtrya/go2-stride/issues/617)

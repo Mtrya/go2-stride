@@ -523,10 +523,29 @@ normalize_observations = true
         )
 
 
+def _isolated_foot_rewards(*, foot_air_time=0.0, foot_landing_speed_weight=0.0):
+    from go2_stride.genesis.env import VelocityTrackingConfig
+
+    return VelocityTrackingConfig(
+        tracking_linear=0.0,
+        tracking_yaw=0.0,
+        upright=0.0,
+        base_height=0.0,
+        vertical_velocity=0.0,
+        roll_pitch_rate=0.0,
+        action_rate=0.0,
+        torque=0.0,
+        diagonal_contact=0.0,
+        foot_air_time=foot_air_time,
+        foot_landing_speed_weight=foot_landing_speed_weight,
+        friction_ratio=(1.0, 1.0),
+    )
+
+
 @pytest.mark.parametrize("forward_limit_m_s", (1.0, 2.0))
 def test_slow_forward_touchdown_reward_is_independent_of_forward_limit(forward_limit_m_s):
     gs = pytest.importorskip("genesis")
-    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.env import Go2VelocityTracking
     from go2_stride.interface import ACTION_SIZE, ControlConfig
 
     gs.init(backend=gs.cpu, seed=1, logging_level="error")
@@ -534,19 +553,7 @@ def test_slow_forward_touchdown_reward_is_independent_of_forward_limit(forward_l
         env = Go2VelocityTracking(
             4,
             ControlConfig(forward_speed_limit_m_s=forward_limit_m_s),
-            VelocityTrackingConfig(
-                tracking_linear=0.0,
-                tracking_yaw=0.0,
-                upright=0.0,
-                base_height=0.0,
-                vertical_velocity=0.0,
-                roll_pitch_rate=0.0,
-                action_rate=0.0,
-                torque=0.0,
-                diagonal_contact=0.0,
-                foot_air_time=1.0,
-                friction_ratio=(1.0, 1.0),
-            ),
+            _isolated_foot_rewards(foot_air_time=1.0),
         )
         qpos = env.robot.get_qpos().clone()
         z = env.robot.get_link("base").joints[0].qs_idx_local[2]
@@ -565,6 +572,49 @@ def test_slow_forward_touchdown_reward_is_independent_of_forward_limit(forward_l
         torch.testing.assert_close(reward[2], reward[3])
     finally:
         gs.destroy()
+
+
+def test_fast_landing_cost_applies_once_and_excludes_reset_motion():
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking
+    from go2_stride.interface import ACTION_SIZE, ControlConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            4, ControlConfig(), _isolated_foot_rewards(foot_landing_speed_weight=0.04)
+        )
+        # Drop one robot gently and two from the same greater height. Reset
+        # the last one in midair while the other continues falling.
+        qpos = env.robot.get_qpos().clone()
+        qpos[:, env.base_qpos_xyz[2]] += torch.tensor([0.0, 0.025, 0.18, 0.18])
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        action = torch.zeros(env.num_envs, ACTION_SIZE)
+        rewards = []
+        for step in range(25):
+            if step == 6:
+                assert (env.air_time_s[2:] > 0).all()
+                env._reset(torch.tensor([False, False, False, True]))
+            result = env.step(action)
+            assert not result.terminated.any()
+            rewards.append(result.reward)
+
+        batch = torch.stack(rewards)
+        assert torch.count_nonzero(batch[:, [0, 1, 3]]) == 0
+        assert torch.count_nonzero(batch[:, 2]) == 1
+        assert batch[:, 2].min() < 0
+        metrics = env.foot_landing_metrics()
+        assert metrics["touchdowns"] == 8
+        assert metrics["penalized"] == 4
+        assert metrics["penalty_sum"] == pytest.approx(-batch.sum().item())
+    finally:
+        gs.destroy()
+
+
+@pytest.mark.parametrize("weight", (-0.1, float("inf"), float("nan")))
+def test_invalid_foot_landing_weight_is_rejected(weight):
+    with pytest.raises(ValueError):
+        _isolated_foot_rewards(foot_landing_speed_weight=weight)
 
 
 def test_genesis_step_with_hip_position_reward_remains_finite() -> None:

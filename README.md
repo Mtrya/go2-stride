@@ -148,6 +148,8 @@ The checkpoint's forward command limit must include every configured speed.
 speed under `terrain.crossing_speed`; stop and turning frames are excluded.
 These counts establish command exposure, not successful traversal.
 
+`training.jsonl` separates one-way stairs under `terrain.stair_direction.uphill` and `terrain.stair_direction.downhill`. Each has an `environments` count and cumulative `crossings` and `failures` arrays in order of increasing difficulty. Outcomes use the level before promotion or demotion. Subtract `uphill.crossings[-1]` at update 2800 from the value at 3200 in the same run to count top-level climbs over those 400 updates. Fixed maximum climbs count as uphill. The overall stair totals include both directions and round trips. Platform starts have their own counters in `terrain.stair_platform`.
+
 To train the stair subcase of a straight-through route, set
 `terrain.stair_round_trip_fraction` to the share of eligible ascending stair
 environments that should climb, cross the top platform, then descend the

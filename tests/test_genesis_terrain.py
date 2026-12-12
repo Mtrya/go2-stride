@@ -171,6 +171,24 @@ def test_descending_ramp_and_stair_resets_and_route_gates() -> None:
         crossed, outside = terrain.route_status(positions)
         assert crossed.tolist() == terrain.downhill.tolist()
         assert not outside.any()
+
+        stairs = KINDS.index("stairs")
+        uphill = (terrain.kind == stairs) & ~terrain.downhill
+        downhill = (terrain.kind == stairs) & terrain.downhill
+        terrain.advance(crossed | uphill, crossed, outside)
+        assert terrain.level[downhill].item() == 1
+        positions[uphill, 0] = terrain.finish_x_m()[uphill] + 0.01
+        positions[downhill, 1] = terrain.origin_y()[downhill] + 2.0
+        crossed, outside = terrain.route_status(positions)
+        terrain.advance(crossed | outside, crossed, outside)
+        metrics = terrain.metrics()
+        assert metrics["stair_direction"] == {
+            "uphill": {"environments": 1, "crossings": [1, 0, 0], "failures": [1, 0, 0]},
+            "downhill": {"environments": 1, "crossings": [1, 0, 0], "failures": [0, 1, 0]},
+        }
+        assert metrics["level_counts"][stairs] == [1, 1, 0]
+        assert metrics["crossings"][stairs] == [2, 0, 0]
+        assert metrics["failures"][stairs] == [1, 1, 0]
     finally:
         gs.destroy()
 
@@ -539,6 +557,11 @@ def test_platform_starts_keep_their_level_and_bookkeeping_after_reset() -> None:
         torch.testing.assert_close(env.state.base_pos[platform], start)
         assert terrain.metrics()["failures"][stairs] == [0, 0, 0]
         assert terrain.metrics()["stair_platform"]["failures"] == 1
+        assert terrain.metrics()["stair_direction"]["uphill"] == {
+            "environments": 2,
+            "crossings": [1, 0, 0],
+            "failures": [0, 0, 0],
+        }
     finally:
         gs.destroy()
 
@@ -588,6 +611,13 @@ def test_fixed_maximum_stairs_restart_at_ground_and_keep_counting() -> None:
         assert not outcome.fell[[fixed, regular]].any()
         assert terrain.level[[fixed, regular, platform]].tolist() == [2, 0, 2]
         assert terrain.metrics()["failures"][stairs] == [0, 1, 1]
+        directions = terrain.metrics()["stair_direction"]
+        assert directions["uphill"] == {
+            "environments": 2,
+            "crossings": [1, 0, 1],
+            "failures": [0, 1, 1],
+        }
+        assert directions["downhill"]["environments"] == 0
         assert env.state.base_pos[fixed, 0].item() == 0
         assert env.state.base_pos[fixed, 1] == terrain.origin_y()[fixed]
         assert env.state.base_pos[platform, 0].item() > 0
@@ -1016,12 +1046,24 @@ def test_stair_round_trip_course_covers_up_and_down_before_finish() -> None:
         assert crossed[index].item()
         assert not outside[index].item()
 
-        done = torch.zeros(count, dtype=torch.bool, device=env.device)
         success = torch.zeros(count, dtype=torch.bool, device=env.device)
         success[round_trip] = True
-        terrain.advance(done, success, torch.zeros_like(done))
-        metrics = terrain.metrics()["stair_round_trip"]
-        assert metrics["environments"] == 2
-        assert metrics["crossings"] == [2, 0, 0]
+        terrain.advance(success, success, torch.zeros_like(success))
+        terrain.advance(success, torch.zeros_like(success), success)
+        metrics = terrain.metrics()
+        assert metrics["stair_round_trip"] == {
+            "environments": 2,
+            "crossings": [2, 0, 0],
+            "failures": [0, 2, 0],
+            "route_exits": [0, 2, 0],
+        }
+        assert metrics["crossings"][stairs] == [2, 0, 0]
+        assert metrics["failures"][stairs] == [0, 2, 0]
+        for direction in ("uphill", "downhill"):
+            assert metrics["stair_direction"][direction] == {
+                "environments": 1,
+                "crossings": [0, 0, 0],
+                "failures": [0, 0, 0],
+            }
     finally:
         gs.destroy()

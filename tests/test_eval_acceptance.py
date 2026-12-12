@@ -139,7 +139,7 @@ def test_ramp_platform_case_extends_the_landing_and_stays_supplementary(tmp_path
     )
 
 
-def test_stairs_case_platform_holds_the_finish_schedule(tmp_path, monkeypatch):
+def test_stair_cases_share_the_full_length_platform_when_extreme_runs_first(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
     acceptance = importlib.import_module("eval_acceptance")
     case = acceptance.cases("dev")["stairs"]
@@ -152,7 +152,7 @@ def test_stairs_case_platform_holds_the_finish_schedule(tmp_path, monkeypatch):
         for parameter in policy.actor.parameters():
             parameter.zero_()
     checkpoint = tmp_path / "standing.pt"
-    save_policy(checkpoint, policy, ControlConfig())
+    save_policy(checkpoint, policy, ControlConfig(forward_speed_limit_m_s=2.0))
     output = tmp_path / "acceptance"
     script = Path(__file__).resolve().parents[1] / "tools" / "eval_acceptance.py"
     subprocess.run(
@@ -162,6 +162,8 @@ def test_stairs_case_platform_holds_the_finish_schedule(tmp_path, monkeypatch):
             str(checkpoint),
             str(output),
             "--no-video",
+            "--case",
+            "extreme",
             "--case",
             "stairs",
         ],
@@ -176,6 +178,7 @@ def test_stairs_case_platform_holds_the_finish_schedule(tmp_path, monkeypatch):
     assert float(platform.get("size").split()[0]) == 2.0  # 4.0 m long.
     parameters = report["results"]["stairs"]["scenario"]["parameters"]
     assert parameters["stair_platform_m"] == 4.0
+    assert report["results"]["extreme"]["scenario"]["parameters"] == parameters
     platform_end_x_m = (
         parameters["start_x_m"]
         + parameters["stair_count"] * parameters["stair_tread_m"]

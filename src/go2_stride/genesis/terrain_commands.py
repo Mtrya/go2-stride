@@ -39,11 +39,20 @@ class TerrainManeuvers:
         seed: int,
         stop_s: float = 1.2,
         forward_speed_limit_m_s: float = COMMAND_LIMITS[0],
+        obstacle_start_positions_m: tuple[float, ...] = (),
+        obstacle_mask: torch.Tensor | None = None,
     ) -> None:
         self.eligible = eligible
         self.forward_speed_limit_m_s = forward_speed_limit_m_s
         self.fraction = fraction
         self.start_x_m = start_x_m
+        self.obstacle_mask = obstacle_mask
+        self.obstacle_generator = None
+        if obstacle_start_positions_m:
+            self.start_x_m = torch.full_like(eligible, start_x_m, dtype=torch.float32)
+            self.obstacle_start_positions_m = self.start_x_m.new_tensor(obstacle_start_positions_m)
+            self.obstacle_generator = torch.Generator(device=eligible.device).manual_seed(seed + 1)
+        self.started = torch.zeros_like(eligible)
         self.stop_steps = max(1, round(stop_s / period_s))
         self.turn_steps = max(1, round(0.8 / period_s))
         self.generator = torch.Generator(device=eligible.device).manual_seed(seed)
@@ -60,6 +69,15 @@ class TerrainManeuvers:
         self.first_turn.copy_(torch.where(done, sign, self.first_turn))
         self.start_step.masked_fill_(done, -1)
         self.phase.masked_fill_(done, ManeuverPhase.INACTIVE)
+        if self.obstacle_generator is not None:
+            index = torch.randint(
+                len(self.obstacle_start_positions_m),
+                done.shape,
+                device=done.device,
+                generator=self.obstacle_generator,
+            )
+            position = self.obstacle_start_positions_m[index]
+            self.start_x_m.copy_(torch.where(done & self.obstacle_mask, position, self.start_x_m))
 
     def commands(
         self, crossing_commands: torch.Tensor, episode_steps: torch.Tensor, base_x_m: torch.Tensor
@@ -70,6 +88,7 @@ class TerrainManeuvers:
             & (episode_steps > 0)
             & (base_x_m >= self.start_x_m)
         )
+        self.started.copy_(start)
         self.start_step.copy_(torch.where(start, episode_steps, self.start_step))
         elapsed = episode_steps - self.start_step
         active = self.start_step >= 0

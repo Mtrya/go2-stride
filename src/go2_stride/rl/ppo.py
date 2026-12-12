@@ -220,9 +220,8 @@ class PPO:
             next_actor_state,
         )
 
-    def update(
-        self, rollout: RolloutBuffer, supervision: ActorSupervision | None = None
-    ) -> dict[str, float]:
+    def update(self, rollout: RolloutBuffer, **supervision: ActorSupervision) -> dict[str, float]:
+        """Fit PPO and independently normalized action labels on the original samples."""
         if rollout.position != rollout.steps:
             raise ValueError("Fill the rollout buffer before updating PPO")
         config = self.config
@@ -248,15 +247,18 @@ class PPO:
         actor_obs = samples(rollout.actor_obs)
         critic_obs = samples(rollout.critic_obs)
         raw_actions = samples(rollout.raw_actions)
-        if supervision is not None:
+        targets = {}
+        for name, labels in supervision.items():
             if (
-                supervision.actions.shape != rollout.raw_actions.shape
-                or supervision.selected.shape != rollout.rewards.shape
+                labels.actions.shape != rollout.raw_actions.shape
+                or labels.selected.shape != rollout.rewards.shape
+                or labels.selected.dtype != torch.bool
             ):
-                raise ValueError("Actor supervision must match the rollout shape")
-            target_actions = samples(supervision.actions.detach())
-            target_selection = samples(supervision.selected)
-            supervised_error = actor_obs.new_zeros(())
+                raise ValueError("Actor supervision needs actions and a boolean mask per sample")
+            targets[name] = ActorSupervision(
+                samples(labels.actions.detach()), samples(labels.selected), labels.weight
+            )
+        supervised_errors = {name: actor_obs.new_zeros(()) for name in targets}
         old_log_probs = samples(rollout.log_probs)
         advantages = samples(advantages)
         returns = samples(returns)
@@ -317,16 +319,17 @@ class PPO:
                 value_loss = value_loss.mean()
                 entropy = squashed_entropy(distribution).mean()
                 loss = policy_loss + config.value_coef * value_loss - config.entropy_coef * entropy
-                if supervision is not None:
+                if targets:
                     # Only the sampled states have teacher labels. The reflected half still
                     # contributes to PPO without imposing extra symmetry on the teacher.
                     labeled = (slice(None), original) if sequence_batch else original
-                    selected = target_selection[labeled]
                     actions = distribution.loc[..., : original.numel(), :].tanh()
-                    squared_error = (actions - target_actions[labeled]).square().mean(dim=-1)
-                    batch_error = squared_error.masked_fill(~selected, 0).sum()
-                    loss = loss + supervision.weight * batch_error / selected.sum().clamp_min(1)
-                    supervised_error += batch_error.detach()
+                    for name, target in targets.items():
+                        selected = target.selected[labeled]
+                        squared_error = (actions - target.actions[labeled]).square().mean(dim=-1)
+                        batch_error = squared_error.masked_fill(~selected, 0).sum()
+                        loss = loss + target.weight * batch_error / selected.sum().clamp_min(1)
+                        supervised_errors[name] += batch_error.detach()
                 if replay_totals is not None:
                     for index, replay in enumerate(self.actor_replays):
                         error = replay.mean_squared_error(self.policy)
@@ -383,10 +386,10 @@ class PPO:
         }
         if self.reflection is not None:
             metrics["mirrored_samples_per_epoch"] = rollout.rewards.numel()
-        if supervision is not None:
-            supervised_samples = target_selection.sum().item()
-            metrics["actor_supervision_samples"] = supervised_samples
-            metrics["actor_supervision_mse"] = supervised_error.item() / max(
+        for name, target in targets.items():
+            supervised_samples = target.selected.sum().item()
+            metrics[f"{name}_samples"] = supervised_samples
+            metrics[f"{name}_mse"] = supervised_errors[name].item() / max(
                 1, supervised_samples * config.epochs
             )
         if replay_totals is not None:

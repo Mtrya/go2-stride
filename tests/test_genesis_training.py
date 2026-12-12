@@ -109,6 +109,80 @@ minibatch_size = 64
     assert control == settings.control
 
 
+def test_frozen_standing_teacher_waits_for_flat_nominal_stance(tmp_path):
+    pytest.importorskip("genesis")
+    from go2_stride.demo import digest
+    from go2_stride.genesis.continuation import build_model_settings, read_settings
+    from go2_stride.genesis.train import main as train
+    from go2_stride.rl.policy import ActorCritic, save_policy
+
+    config = tmp_path / "standing.toml"
+    config.write_text(
+        """[training]
+num_envs = 16
+rollout_steps = 10
+iterations = 2
+moving_reference_weight = 8.0
+standing_reference_weight = 1.0
+
+[environment]
+command_mode_weights = [1, 1, 1, 4, 1]
+stand_nominal_pose = 0.30
+base_height_target_m = 0.315
+
+[control]
+nominal_joint_pos_rad = [0, 0.72, -1.42, 0, 0.72, -1.42, 0, 0.72, -1.42, 0, 0.72, -1.42]
+standing_height_target_m = 0.315
+standing_spawn_height_m = 0.34
+
+[policy]
+initial_std = 0.01
+
+[ppo]
+sagittal_augmentation = true
+epochs = 1
+minibatch_size = 160
+"""
+    )
+    settings = build_model_settings(
+        read_settings(config), terrain_probe_count=0, actor_history=None, history_size=None
+    )
+    start, standing = tmp_path / "start.pt", tmp_path / "standing.pt"
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(37)
+        save_policy(start, ActorCritic(settings.policy_config), settings.control)
+        teacher = ActorCritic(settings.policy_config)
+    output = tmp_path / "trained"
+    args = ["--device", "cpu", "--config", str(config), "--output", str(output)]
+    args.extend(("--init-policy", str(start)))
+    with pytest.raises(SystemExit):
+        train(args)
+    args.extend(("--standing-reference-policy", str(standing)))
+    save_policy(standing, teacher, replace(settings.control, action_scale_rad=0.7))
+    with pytest.raises(SystemExit):
+        train(args)
+    save_policy(standing, teacher, settings.control)
+    fixed_height = config.read_text()
+    config.write_text(fixed_height.replace("base_height_target_m = 0.315", ""))
+    with pytest.raises(SystemExit):
+        train(args)
+    config.write_text(fixed_height)
+    assert train(args) == 0
+    provenance = json.loads((output / "config.json").read_text())
+    assert provenance["standing_checkpoint_sha256"] == digest(standing)
+    first, second = [
+        json.loads(row) for row in (output / "training.jsonl").read_text().splitlines()
+    ]
+    assert first["standing_reference_samples"] == 0
+    assert first["standing_reference_mse"] == 0
+    assert 0 < second["standing_reference_samples"] < second["command_step_counts"]["stop"]
+    assert second["standing_reference_samples"] == second["nominal_pose_steps"]
+    assert second["standing_reference_mse"] > 0
+    for row in (first, second):
+        assert row["actor_supervision_samples"] + row["command_step_counts"]["stop"] == 160
+        assert row["mirrored_samples_per_epoch"] == 160
+
+
 def test_tall_nominal_stance_settles_at_normal_height_in_genesis() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
@@ -179,6 +253,10 @@ def test_nominal_standing_pose_cost_only_applies_to_settled_standing() -> None:
             assert not outcome.terminated.any()
             rewards.append(outcome.reward.detach().clone())
             assert env.nominal_pose_steps() == (1 if weight else None)
+            if weight:
+                assert outcome.nominal_pose_eligible.tolist() == [True, False, False, False, False]
+            else:
+                assert outcome.nominal_pose_eligible is None
         finally:
             gs.destroy()
 

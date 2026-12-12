@@ -9,6 +9,8 @@ import xml.etree.ElementTree as ET
 from dataclasses import asdict
 from pathlib import Path
 
+import mujoco
+import numpy as np
 import pytest
 import torch
 
@@ -90,12 +92,11 @@ def test_demo_lists_and_loads_a_checked_release_member_offline(demo, monkeypatch
     _offline_latest(monkeypatch)
     monkeypatch.setenv("GO2_STRIDE_CACHE_DIR", str(tmp_path / "cache-root"))
     default, presets = demo.load_presets(demo.MANIFEST)
-    assert default == "perceptive-terrain-command"
     assert {"flat-walking", "forward-stop", "rough-pilot"} <= presets.keys()
     assert demo.main(["--list"]) == 0
     output = capsys.readouterr().out
-    assert "latest (fallback) -> go2-perceptive-terrain-commands" in output
-    assert "pinned -> perceptive-terrain-command" in output
+    assert f"latest (fallback) -> {presets[default].release_tag}" in output
+    assert f"pinned -> {default}" in output
 
     checkpoint = tmp_path / "source.pt"
     save_policy(checkpoint, ActorCritic(), ControlConfig())
@@ -243,16 +244,17 @@ def test_latest_rejects_a_marker_without_a_valid_digest(demo, monkeypatch, tmp_p
 
 def test_stair_exit_uses_distinct_scenes_and_preserves_recorded_drops(demo, tmp_path):
     stairs = demo.terrain_recipe("stairs", "rough-development")
-    legacy = {key: value for key, value in stairs.items() if key != "stair_descent"}
+    legacy = {
+        key: value
+        for key, value in stairs.items()
+        if key not in {"stair_descent", "overlapping_stairs"}
+    }
     drop = demo.prepare_scene(tmp_path, legacy)
     descent = demo.prepare_scene(tmp_path, stairs)
-    assert (
-        demo.prepare_scene(
-            tmp_path, demo.terrain_recipe("stairs", "rough-development", stair_descent=False)
-        )
-        == drop
+    current_drop = demo.prepare_scene(
+        tmp_path, demo.terrain_recipe("stairs", "rough-development", stair_descent=False)
     )
-    assert descent != drop
+    assert len({drop, current_drop, descent}) == 3
 
     def stair_heights(scene):
         model = Go2MuJoCoSim(scene / "scene.xml").model
@@ -262,7 +264,7 @@ def test_stair_exit_uses_distinct_scenes_and_preserves_recorded_drops(demo, tmp_
             if geom.name.startswith("stride_descent_")
         ]
 
-    assert stair_heights(drop) == []
+    assert stair_heights(drop) == stair_heights(current_drop) == []
     assert stair_heights(descent) == pytest.approx([0.36, 0.24, 0.12])
     assert json.loads((drop / "terrain.json").read_text())["route_goal_x_m"] == pytest.approx(1.81)
     assert json.loads((descent / "terrain.json").read_text())["route_goal_x_m"] == pytest.approx(
@@ -274,7 +276,11 @@ def test_stair_exit_uses_distinct_scenes_and_preserves_recorded_drops(demo, tmp_
 def test_continuous_stair_top_is_selected_by_the_recorded_recipe(demo, tmp_path, descent):
     def recipe(kind, continuous):
         return demo.terrain_recipe(
-            kind, "rough-development", stair_descent=descent, continuous_stair_top=continuous
+            kind,
+            "rough-development",
+            stair_descent=descent,
+            continuous_stair_top=continuous,
+            original_contacts=True,
         )
 
     assert recipe("ramp", True) == recipe("ramp", False)
@@ -287,6 +293,49 @@ def test_continuous_stair_top_is_selected_by_the_recorded_recipe(demo, tmp_path,
     assert demo.prepare_scene(tmp_path, old) == original
     assert demo.prepare_scene(tmp_path, recorded) == joined
     assert json.loads((joined / "terrain.json").read_text())["continuous_stair_top"]
+
+
+@pytest.mark.parametrize("kind", ["rough", "rubble"])
+def test_demo_shortens_only_foot_contact_time_on_heightfields(demo, tmp_path, kind):
+    live = demo.terrain_recipe(kind, "rough-development")
+    old = demo.terrain_recipe(kind, "rough-development", original_contacts=True)
+    previous = demo.prepare_scene(tmp_path, old)
+    current = demo.prepare_scene(tmp_path, json.loads(json.dumps(live)))
+    assert current != previous
+    assert (previous / "scene.xml").read_bytes() == (current / "scene.xml").read_bytes()
+    before = Go2MuJoCoSim(previous / "scene.xml").model
+    after = Go2MuJoCoSim(current / "scene.xml").model
+    feet = [before.geom(leg).id for leg in ("FL", "FR", "RL", "RR")]
+    expected = before.geom_solref.copy()
+    np.testing.assert_array_equal(expected[feet, 0], 0.020)
+    expected[feet, 0] = 0.005
+    np.testing.assert_array_equal(after.geom_solref, expected)
+    np.testing.assert_array_equal(after.geom_solimp, before.geom_solimp)
+    np.testing.assert_array_equal(after.geom_friction, before.geom_friction)
+
+
+def test_demo_stairs_support_the_sunken_forefoot_without_pinning_it(demo, tmp_path):
+    def normals(original, x, z):
+        recipe = demo.terrain_recipe("stairs", "rough-development", original_contacts=original)
+        directory = demo.prepare_scene(tmp_path, recipe)
+        sim = Go2MuJoCoSim(directory / "scene.xml")
+        sim.reset_to_standing()
+        foot = sim.model.geom("FR").id
+        sim.data.qpos[[0, 2]] += [x, z] - sim.data.geom_xpos[foot, [0, 2]]
+        mujoco.mj_forward(sim.model, sim.data)
+        return sorted(
+            tuple(c.frame[:3] * (-1 if c.geom[0] == foot else 1))
+            for c in sim.data.contact
+            if foot in c.geom
+        )
+
+    # At 1.298 s in the 1.2 m/s ascent the ball centre lies below the first tread.
+    x, z = 0.8908238589092515, 0.10819595896861942
+    np.testing.assert_allclose(normals(True, x, z), [(-1, 0, 0), (1, 0, 0)])
+    np.testing.assert_allclose(normals(False, x, z), [(-1, 0, 0), (0, 0, 1)])
+    # Mirror the same intrusion on the way down. The landing spans 1.37 to 3.61 m.
+    np.testing.assert_allclose(normals(False, 1.37 + 3.61 - x, z), [(0, 0, 1), (1, 0, 0)])
+    np.testing.assert_allclose(normals(False, 1.61012, 0.46849), [(0, 0, 1)])
 
 
 @pytest.mark.parametrize("video", [False, True], ids=["headless", "video"])

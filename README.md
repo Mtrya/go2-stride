@@ -22,7 +22,9 @@ uv run --locked go2-demo --terrain stairs --stair-exit drop
 uv run --locked go2-demo --list                       # available policies and scenes
 ```
 
-The zero-argument command resolves `latest` at run time: it scans GitHub Releases for the newest one carrying a `go2-demo.json` marker, verifies the checkpoint SHA-256, and caches it. Without network access it uses the last resolved release, then the pinned `default` in [demo_presets.toml](src/go2_stride/demo_presets.toml). Maintainers add that marker when a policy should become the demo, so users never need to edit the manifest or look up release paths. Named presets (`--policy proprioceptive`, `--policy perceptive`, ...) and `--checkpoint /path/to/policy.pt` stay pinned, and `--record runs/my-demo` saves the live session for offline replay:
+With no arguments, the demo selects the newest GitHub Release carrying a `go2-demo.json` marker. If it cannot check GitHub, it uses the last resolved release or, on a machine without that record, the pinned `default` in [demo_presets.toml](src/go2_stride/demo_presets.toml). Offline use requires the selected checkpoint and robot assets to be cached. Run `uv run --locked go2-demo --policy perceptive --smoke-steps 20` online to prepare the current pinned checkpoint.
+
+`--policy perceptive` and the pinned fallback both select [0400](https://github.com/Mtrya/go2-stride/releases/tag/go2-570-local-rerun). Use `--policy perceptive-terrain-command` to replay the earlier 0100 policy, or `--checkpoint /path/to/policy.pt` for a local checkpoint. Save a live session with `--record runs/my-demo` and replay it offline with the following command.
 
 ```sh
 uv run --locked go2-demo --replay runs/my-demo --no-video
@@ -30,9 +32,11 @@ uv run --locked go2-demo --replay runs/my-demo --no-video
 
 On a headless machine, `--smoke-steps 20` runs a short real-simulation check instead of opening the viewer.
 
-The live stairs scene uses the stepped descent from the straight-through test. Choose `--stair-exit drop` to reproduce the original platform edge. Recordings replay their original geometry, including older sessions with the drop. In [third-gear trials](docs/experiments/third-gear-cruise.md), the same policy cleared the stepped exit twice and fell at the 480 mm drop both times. Starting immediately could still leave it stuck on the ascent.
+The live stairs scene uses the stepped descent from the straight-through test. Choose `--stair-exit drop` for the original platform edge. In [third-gear trials](docs/experiments/third-gear-cruise.md), the same policy cleared the stepped exit twice and fell at the 480 mm drop both times.
 
-To try a continuous landing, use `uv run --locked go2-demo --terrain stairs --continuous-stair-top`. This joins the highest tread and the level platform into a single collision box to prevent [foot trapping at the seam](docs/experiments/standing-action-reference.md). The same option works with `go2-mujoco-terrain stairs`. The clearance line stays at the original tread edge. Recordings retain the selected surface. Standard acceptance and old recordings still use separate boxes.
+To reduce foot trapping, new demos join the highest tread to the landing and extend each lower tread under its higher neighbour. The visible profile and clearance line stay fixed. In `rough` and `rubble` scenes, the four feet use a 5 ms contact time constant throughout the scene, including the approach. This can change foot slip at entry. [Paired replays and contact measurements](docs/experiments/demo-contacts.md)
+
+Use `go2-demo --original-contacts` for separate stair boxes and 20 ms foot contacts. The earlier `--continuous-stair-top` option joins only the landing and highest tread. Replays use the settings stored at recording time. The acceptance suite and `go2-mujoco-terrain` keep their original defaults.
 
 Drive with `W/S` (forward), `A/D` (lateral), `Q/E` (turn), `1`–`4` (forward gears), `Shift` (precision), `Space` (stop), `C` (crouch when supported), `R` (reset), and `Tab` (cycle terrain), or a gamepad. The full mapping is in [Live teleoperation](#live-teleoperation).
 
@@ -41,9 +45,9 @@ Drive with `W/S` (forward), `A/D` (lateral), `Q/E` (turn), `1`–`4` (forward ge
 Both policies use a fixed 21-case MuJoCo acceptance suite covering four-foot standing, speed and height tracking, terrain traversal, and high-speed command changes ([suite entry](tools/README.md#run-the-mujoco-acceptance-suite), [original 17-case baseline](docs/experiments/acceptance-baseline.md)).
 
 - **Proprioceptive core** (commands, IMU, joint state, previous action; the critic may use privileged state): `--policy proprioceptive` loads the frozen v3 baseline from `go2-556-proprio-v3/policy-1600.pt`. It passes true four-foot standing, walk to diagonal trot, running with stop, stops after lateral and yaw motion, ramp and continuous rough-terrain routes, and the two high-speed turning cases — 11/21 development cases (9/17 in the original subset). Its height command range is 0.20–0.32 m; crouching reaches a 6.2 mm height RMSE, while the complete height case still fails low-posture walking speed. Reverse and combined-command tracking, high stairs, obstacles, rubble, forward pushes and low friction remain limited. The forward command limit is 2.8 m/s. [Entry verification and raw results](docs/experiments/proprioceptive-demo-v3.md)
-- **Perceptive line** (35 forward height probes plus an independent elevation encoder fused into the same actor): with live probes it clears 120 mm stairs in 3 of 4 fixed tread-and-speed conditions, while the same weights with occluded probes clear 0 of 4 and fall; before first contact it repositions the front feet by 71–104 mm forward and 34–48 mm vertically, and swapping only the forward-probe tensor moves the joint targets by up to 0.226 rad. 8/17 development cases. [120 mm stair ascent video](https://github.com/Mtrya/go2-stride/releases/download/go2-perceptive-120mm-stairs/perception-fixed-high-120-overview.mp4)
+- **Perceptive core** uses a CNN to encode a 16 × 10 grid of forward heights. The pinned 0400 policy accepts forward commands up to 2.8 m/s and height targets from 0.16 to 0.32 m. It passed 19/21 development cases in the [original evaluation](docs/experiments/perceptive-final-local-rerun.md) and 20/21 in a [Linux replay](docs/experiments/perceptive-terrain-hardening.md). Both reported 17/21 held-out. Stopping on the obstacle platform remains difficult. These scores use the original contact settings. [Pre-contact foot placement on rough terrain](docs/experiments/rough-preview-causal.md)
 
-The remaining gaps toward the [GOAL.md](GOAL.md) deliverables — full-height crouch tracking, the ramp dismount, high-obstacle clearance beyond 120 mm stairs, stops in the middle of rough terrain, and perturbation robustness — are under active training; the pointers above move as stronger weights land.
+The [project goals](GOAL.md) also cover gait quality and response to changing commands. At low speed the front feet can slide even when the body tracks the commanded speed. [Foot trajectories and low-speed video](docs/experiments/crossing-action-reference.md)
 
 ## Method
 

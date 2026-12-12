@@ -331,6 +331,43 @@ def _join_stair_top(
     return [*steps[:-1], joined, *boxes[stair_count + 1 :]]
 
 
+def _overlap_treads(boxes: list[TerrainBox], stair_count: int) -> list[TerrainBox]:
+    """Extend each lower box half a tread under its taller neighbour."""
+    # The joined landing separates the climb from the optional return flight.
+    # Keep the upper box full-depth so a sunken foot never hits its underside.
+    top = stair_count - 1
+    result = []
+    for index, box in enumerate(boxes):
+        if index == top:
+            result.append(box)
+            continue
+        higher = boxes[index + 1 if index < top else index - 1]
+        x, y, z = box.center_m
+        dx, dy, dz = box.half_size_m
+        shift = dx / 2
+        result.append(
+            replace(
+                box,
+                center_m=(x + math.copysign(shift, higher.center_m[0] - x), y, z),
+                half_size_m=(dx + shift, dy, dz),
+            )
+        )
+    return result
+
+
+def _write_robot(source: Path, target: Path, foot_contact_time_s: float | None) -> None:
+    if foot_contact_time_s is None:
+        shutil.copyfile(source, target)
+        return
+    # Menagerie's foot geoms have priority over both the floor and the heightfield.
+    model = ET.parse(source)
+    foot = model.find(".//default[@class='foot']/geom")
+    if foot is None:
+        raise ValueError("Missing foot contact defaults in the Go2 model")
+    foot.set("solref", f"{foot_contact_time_s} 1")
+    model.write(target, encoding="unicode")
+
+
 def stair_round_trip_course(params: TerrainParameters, seed: int) -> tuple[list[TerrainBox], float]:
     """Return an ascending stair course followed by a stepped descent in the same lane."""
     boxes, _ = terrain_course("stairs", params, seed)
@@ -368,6 +405,8 @@ def generate_terrain(
     descending: bool = False,
     stair_descent: bool = False,
     continuous_stair_top: bool = False,
+    overlapping_stairs: bool = False,
+    foot_contact_time_s: float | None = None,
 ) -> Path:
     """Make a portable scene directory with the pinned model, scenario data, and schedules."""
     if kind not in KINDS:
@@ -376,8 +415,15 @@ def generate_terrain(
         raise ValueError(f"Unknown terrain set {split!r}")
     if stair_descent and (kind != "stairs" or descending):
         raise ValueError("A descent after climbing requires an ascending stair course")
+    continuous_stair_top = continuous_stair_top or overlapping_stairs
     if continuous_stair_top and kind != "stairs":
-        raise ValueError("A continuous stair top requires stairs")
+        raise ValueError("A continuous landing or overlapping treads require stairs")
+    if foot_contact_time_s is not None and (
+        kind not in ROUGH_KINDS
+        or not math.isfinite(foot_contact_time_s)
+        or foot_contact_time_s <= 0
+    ):
+        raise ValueError("Foot contact time must be positive and used on a heightfield")
     params, default_seed = TERRAIN_SETS[split]
     params = replace(params, **(parameter_overrides or {}))
     seed = default_seed if seed is None else seed
@@ -394,6 +440,8 @@ def generate_terrain(
     world = scene.getroot().find("worldbody")
     if continuous_stair_top:
         boxes = _join_stair_top(world, boxes, params.stair_count)
+    if overlapping_stairs:
+        boxes = _overlap_treads(boxes, params.stair_count)
     for box in boxes:
         _add_box(world, box)
     if kind in ROUGH_KINDS:
@@ -407,7 +455,7 @@ def generate_terrain(
     )
 
     directory.mkdir(parents=True, exist_ok=False)
-    shutil.copyfile(source.with_name("go2.xml"), directory / "go2.xml")
+    _write_robot(source.with_name("go2.xml"), directory / "go2.xml", foot_contact_time_s)
     shutil.copytree(source.with_name("assets"), directory / "assets")
     shutil.copyfile(source.with_name("LICENSE"), directory / "LICENSE")
     path = directory / "scene.xml"
@@ -426,6 +474,10 @@ def generate_terrain(
         metadata["spawn_surface_height_m"] = spawn_surface
     if continuous_stair_top:
         metadata["continuous_stair_top"] = True
+    if overlapping_stairs:
+        metadata["overlapping_stairs"] = True
+    if foot_contact_time_s is not None:
+        metadata["foot_contact_time_s"] = foot_contact_time_s
     (directory / "terrain.json").write_text(json.dumps(metadata, indent=2) + "\n")
     for filename, commands in (("regular.json", regular), ("extreme.json", extreme)):
         (directory / filename).write_text(

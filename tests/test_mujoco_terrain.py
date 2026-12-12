@@ -94,27 +94,29 @@ def test_generated_scene_has_expected_surfaces_and_advances(tmp_path, kind, spli
     ],
 )
 def test_continuous_top_preserves_stair_profile_and_clearance(tmp_path, options) -> None:
-    def measure(continuous):
+    def measure(continuous=False, overlap=False):
         scene = generate_terrain(
-            tmp_path / str(continuous),
+            tmp_path / f"{continuous}-{overlap}",
             "stairs",
             "rough-development",
             continuous_stair_top=continuous,
+            overlapping_stairs=overlap,
             **options,
         )
         metadata = json.loads(scene.with_name("terrain.json").read_text())
-        assert metadata.pop("continuous_stair_top", False) is continuous
+        assert metadata.pop("continuous_stair_top", False) == (continuous or overlap)
+        assert metadata.pop("overlapping_stairs", False) == overlap
         sim = Go2MuJoCoSim(scene)
         sim.reset_to_standing()
         sensor = MuJoCoHeightSensor(sim, ((0.0, 0.0),))
         xy = np.array([(x, y) for x in np.arange(-1.5, 4.8, 0.017) for y in (0, 0.99, 1.01)])
         return metadata, sim.last_obstacle_far_x_m(), sensor.surface_heights(xy, ray_z_m=1.0)
 
-    original, edge, heights = measure(False)
-    joined, new_edge, new_heights = measure(True)
-    assert joined == original
-    assert new_edge == pytest.approx(edge)
-    np.testing.assert_allclose(new_heights, heights, rtol=0, atol=1e-12)
+    original, edge, heights = measure()
+    for joined, new_edge, new_heights in (measure(continuous=True), measure(overlap=True)):
+        assert joined == original
+        assert new_edge == pytest.approx(edge)
+        np.testing.assert_allclose(new_heights, heights, rtol=0, atol=1e-12)
 
 
 def test_continuous_top_requires_stairs(tmp_path) -> None:

@@ -1042,8 +1042,10 @@ class Go2VelocityTracking:
             self._zero_motion_steps.copy_(torch.where(stopping, self._zero_motion_steps + 1, 0))
             settled = self._zero_motion_steps >= self._stand_delay_steps
             if config.stand_still:
-                reward -= config.stand_still * settled * self._stand_still_cost(
-                    contact, state.joint_vel, base_height, target_height
+                reward -= (
+                    config.stand_still
+                    * settled
+                    * self._stand_still_cost(contact, state.joint_vel, base_height, target_height)
                 )
             if config.stand_nominal_pose:
                 nominal_target = abs(target_height - self.control.standing_height_target_m) <= 1e-6

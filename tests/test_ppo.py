@@ -86,14 +86,19 @@ def test_adaptive_actor_update_preserves_rate_and_normalization_settings(freeze_
         task = RotorTracking(4)
         task.reset(np.linspace(-0.8, 0.8, 4))
         shape = PolicyConfig(
-            actor_obs_size=2, critic_obs_size=3, action_size=1, hidden_sizes=(8,),
+            actor_obs_size=2,
+            critic_obs_size=3,
+            action_size=1,
+            hidden_sizes=(8,),
             normalize_observations=True,
         )
         policy = ActorCritic(shape)
         policy.update_observation_stats(*task.observe())
         initial = {k: v.clone() for k, v in policy.actor_normalizer.state_dict().items()}
         config = PPOConfig(
-            actor_learning_rate_multiplier=0.25, target_kl=1.0, minibatch_size=16,
+            actor_learning_rate_multiplier=0.25,
+            target_kl=1.0,
+            minibatch_size=16,
             freeze_actor_normalizer=freeze_stats,
         )
         learner = PPO(policy, config)

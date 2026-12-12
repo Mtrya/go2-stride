@@ -245,8 +245,7 @@ def test_invalid_ramp_exit_clearance(clearance):
         TerrainCurriculumConfig(ramp_exit_clearance_m=clearance)
 
 
-@pytest.mark.parametrize("speeds", ((0.0,), (-0.1,), (0.8, 0.5), (float("nan"),),
-                                   (float("inf"),)))
+@pytest.mark.parametrize("speeds", ((0.0,), (-0.1,), (0.8, 0.5), (float("nan"),), (float("inf"),)))
 def test_invalid_crossing_speed_bins(speeds):
     pytest.importorskip("genesis")
     from go2_stride.genesis.terrain import TerrainCurriculumConfig
@@ -264,7 +263,9 @@ def test_crossing_speed_bins_respect_checkpoint_command_limit(kind):
 
     with pytest.raises(ValueError, match="crossing speeds exceed"):
         Go2VelocityTracking(
-            1, ControlConfig(), VelocityTrackingConfig(),
+            1,
+            ControlConfig(),
+            VelocityTrackingConfig(),
             TerrainCurriculumConfig(**{f"{kind}_crossing_speeds_m_s": (0.5, 1.2)}),
         )
 
@@ -277,18 +278,28 @@ def test_crossing_speed_bins_reach_actor_and_rollout_metrics(enabled):
     from go2_stride.mujoco.terrain import KINDS
 
     speeds = (0.5, 0.8, 1.2)
-    config = {
-        f"{kind}_crossing_speeds_m_s": (0.5, 1.5, 2.8) if kind == "ramp" else speeds
-        for kind in ("ramp", "stair", "obstacle", "rough", "rubble")
-    } if enabled else {}
+    config = (
+        {
+            f"{kind}_crossing_speeds_m_s": (0.5, 1.5, 2.8) if kind == "ramp" else speeds
+            for kind in ("ramp", "stair", "obstacle", "rough", "rubble")
+        }
+        if enabled
+        else {}
+    )
     gs.init(backend=gs.cpu, seed=1, logging_level="error")
     try:
         env = Go2VelocityTracking(
-            8 * len(KINDS), ControlConfig(forward_speed_limit_m_s=2.8),
-            VelocityTrackingConfig(), TerrainCurriculumConfig(
-                course_split="rough-development", ramp_angles_deg=(2.0,),
-                stair_rises_m=(0.02,), obstacle_heights_m=(0.02,),
-                rough_heights_m=(0.02,), downhill_fraction=0.25, **config,
+            8 * len(KINDS),
+            ControlConfig(forward_speed_limit_m_s=2.8),
+            VelocityTrackingConfig(),
+            TerrainCurriculumConfig(
+                course_split="rough-development",
+                ramp_angles_deg=(2.0,),
+                stair_rises_m=(0.02,),
+                obstacle_heights_m=(0.02,),
+                rough_heights_m=(0.02,),
+                downhill_fraction=0.25,
+                **config,
             ),
         )
         original = env.commands.clone()

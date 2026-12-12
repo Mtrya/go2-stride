@@ -121,3 +121,25 @@ PYTHONPATH=src:. uv run --locked --extra genesis python "$fixture/rubble_genesis
 同布局同指令的八个配对里，Genesis 全部通过，MuJoCo 仅两条通过。三个低速差异达到预定复核阈值。训练种子 8590065693 与 8590131229 的低速 MuJoCo 末 100 个样本中，右前足一直离地，其他三足一直接触，纵向净位移不足 1 mm。对应 Genesis 轨迹最后 100 个样本仍轮换支撑并分别走过 0.87、0.88 m，到达终点。Genesis 的足端信号取竖向力大于 1 N，MuJoCo 取几何接触，二者用于各引擎内部判断支撑时序。
 
 当前固定权重在训练布局上已能在 Genesis 执行这两档指令，持续推进的差异出现在迁移后的执行链。优先用固定场景比较接触与关节驱动，再决定随机化需要覆盖哪些参数。现有回放没有将差异归因于某一个具体参数。 [硬化任务 #617](https://github.com/Mtrya/go2-stride/issues/617)
+
+## 低速线性摩擦对照
+
+[#621](https://github.com/Mtrya/go2-stride/issues/621) 检查接触摩擦在现有随机化幅度附近的变化能否恢复低速推进。复用处理 0200、训练最高档四个布局、0.60 s 静止和 8.00 s 的 0.50 m/s 直行。MuJoCo 评估器把所有模型几何的线性摩擦系数统一乘 0.75、1.00 和 1.25，保留扭转和滚动系数。预先要求同一处理至少恢复两条失败路线并保留基准通过路线。Linux CPU、MuJoCo 4.1.0，评估器提交 `6ec415d8508cf827ee4d9c3e5edea1e2a190645d`。1.00 的四条轨迹和已有低速对照逐字节一致。 [轨迹和脚本](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-rubble-contact-friction.tar.gz)
+
+```bash
+git switch --detach 6ec415d8508cf827ee4d9c3e5edea1e2a190645d
+fixture=/path/to/extracted-friction-archive
+training=/path/to/extracted-training-archive
+PYTHONPATH=src:. uv run --locked python "$fixture/rubble_contact_friction.py" \
+    "$training/rubble-formal-diverse/policy-0200.pt" \
+    "$training/rubble-formal-diverse/config.json" /path/to/new-result
+```
+
+| 种子 | 0.75 最大 x（m） | 1.00 最大 x（m） | 1.25 最大 x（m） |
+| --- | ---: | ---: | ---: |
+| 8589934621 | 3.60，完成 | 3.54，完成 | 1.44 |
+| 8590000157 | 1.77 | 2.98 | 1.25 |
+| 8590065693 | 1.25 | 2.47 | 1.65 |
+| 8590131229 | 2.28 | 2.16 | 2.11 |
+
+十二条回放均未摔倒。降低摩擦保住唯一通过路线，增加摩擦使这条路线也卡住。两个处理都没有恢复原失败路线。种子 8590065693 的未支撑足随摩擦从右前变为左前，另外三足仍持续接触。种子 8590131229 在三种倍率下均呈相同的三足持续支撑。8590000157 在基准末段仍前进约 0.26 m，两个处理均在更早位置停滞。这个幅度内统一调整线性摩擦未能恢复推进，接触求解、驱动或不同扰动的作用仍可独立验证。

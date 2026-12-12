@@ -41,6 +41,7 @@ class TerrainCurriculumConfig:
     stair_exit_clearance_m: float = 0.0
     ramp_exit_clearance_m: float = 0.0
     stair_crossing_speed_m_s: float | None = None
+    stair_crossing_speeds_m_s: tuple[float, ...] = ()
     stair_platform_start_fraction: float = 0.0
     stair_fixed_max_fraction: float = 0.0
     stair_round_trip_fraction: float = 0.0
@@ -51,6 +52,7 @@ class TerrainCurriculumConfig:
     obstacle_fixed_max_fraction: float = 0.0
     course_split: str = "development"
     obstacle_layouts_per_level: int = 1
+    rubble_layouts_per_level: int = 1
     rough_heights_m: tuple[float, ...] = ()
     downhill_fraction: float = 0.0
 
@@ -84,14 +86,9 @@ class TerrainCurriculumConfig:
             raise ValueError(
                 "The stair crossing speed must be positive and within the forward limit"
             )
-        speeds = self.obstacle_crossing_speeds_m_s
-        if speeds and not (
-            all(low < high for low, high in zip((0.0, *speeds), speeds))
-            and speeds[-1] <= COMMAND_LIMITS[0]
-        ):
-            raise ValueError("Obstacle crossing speeds must increase within the forward limit")
-        for kind in ("ramp", "rough", "rubble"):
-            speeds = getattr(self, f"{kind}_crossing_speeds_m_s")
+        if self.stair_crossing_speed_m_s is not None and self.stair_crossing_speeds_m_s:
+            raise ValueError("Set either a single stair speed or multiple stair speeds")
+        for kind, speeds in self.speed_bins().items():
             if speeds and not (
                 all(isfinite(speed) for speed in speeds)
                 and all(low < high for low, high in zip((0.0, *speeds), speeds))
@@ -123,6 +120,10 @@ class TerrainCurriculumConfig:
             raise ValueError("The downhill fraction must be between zero and one")
         if type(self.obstacle_layouts_per_level) is not int or self.obstacle_layouts_per_level < 1:
             raise ValueError("Use at least one obstacle layout per terrain level")
+        if type(self.rubble_layouts_per_level) is not int or self.rubble_layouts_per_level < 1:
+            raise ValueError("Use at least one rubble layout per terrain level")
+        if self.rubble_layouts_per_level > 1 and not self.rough_heights_m:
+            raise ValueError("Multiple rubble layouts require rough terrain heights")
         if type(self.flat_envs_per_group) is not int or self.flat_envs_per_group < 1:
             raise ValueError("Use at least one flat environment per group of terrain types")
         if not isfinite(self.stair_exit_clearance_m) or self.stair_exit_clearance_m < 0:
@@ -144,6 +145,16 @@ class TerrainCurriculumConfig:
         if not 0 <= self.stair_round_trip_fraction <= 1:
             raise ValueError("The stair round-trip fraction must be between zero and one")
 
+    def speed_bins(self) -> dict[str, tuple[float, ...]]:
+        """Configured multi-speed groups in course order."""
+        return {
+            "ramp": tuple(self.ramp_crossing_speeds_m_s),
+            "stairs": tuple(self.stair_crossing_speeds_m_s),
+            "obstacles": tuple(self.obstacle_crossing_speeds_m_s),
+            "rough": tuple(self.rough_crossing_speeds_m_s),
+            "rubble": tuple(self.rubble_crossing_speeds_m_s),
+        }
+
     def maneuver_kinds(self) -> tuple[str, ...]:
         """Return the terrain kinds that receive stop/turn command sequences."""
         kinds = ("ramp", *ROUGH_KINDS)
@@ -152,6 +163,12 @@ class TerrainCurriculumConfig:
         if self.maneuver_obstacles:
             kinds += ("obstacles",)
         return kinds
+
+
+def _straight_command_steps(commands: torch.Tensor, speeds: tuple[float, ...]) -> list[int]:
+    straight = (commands[..., 1:] == 0).all(dim=-1)
+    matches = commands[..., 0, None] == commands.new_tensor(speeds)
+    return (matches & straight[..., None]).sum(dim=(0, 1)).tolist()
 
 
 class TerrainCurriculum:
@@ -238,6 +255,23 @@ class TerrainCurriculum:
         )
         if config.rough_heights_m:
             physical_courses.extend((kind, 0, False, False) for kind in ROUGH_KINDS)
+        rubble_layout_count = config.rubble_layouts_per_level
+        self._rubble_layout_events = None
+        if rubble_layout_count > 1:
+            self._rubble_indices = (self.kind == KINDS.index("rubble")).nonzero(as_tuple=True)[0]
+            rubble_ordinal = torch.arange(self._rubble_indices.numel(), device=gs.device)
+            rubble_speed_count = max(1, len(config.rubble_crossing_speeds_m_s))
+            self._rubble_layout = (rubble_ordinal // rubble_speed_count) % rubble_layout_count
+            self._physical_course = self._physical_course.clone()
+            self._physical_course[self._rubble_indices] = (
+                len(physical_courses) + self._rubble_layout
+            )
+            physical_courses.extend(
+                ("rubble", layout, False, False) for layout in range(1, rubble_layout_count)
+            )
+            self._rubble_layout_events = torch.zeros(
+                (3, rubble_layout_count, self.num_levels), dtype=torch.long, device=gs.device
+            )
         if self._round_trip_indices.numel():
             self._physical_course = self._physical_course.clone()
             self._physical_course[self._round_trip_indices] = len(physical_courses) + 1
@@ -257,13 +291,14 @@ class TerrainCurriculum:
                     self._physical_course[selected] = len(physical_courses) + 1
                     physical_courses.append((kind, 0, True, False))
         self._crossing_speed_groups = {}
-        for kind in ("ramp", "rough", "rubble"):
-            speeds = tuple(getattr(config, f"{kind}_crossing_speeds_m_s"))
-            if not speeds:
+        for kind, speeds in config.speed_bins().items():
+            # Obstacles already have per-speed assignment, layout and outcome accounting.
+            if not speeds or kind == "obstacles":
                 continue
-            indices = ((self.kind == KINDS.index(kind)) & ~self.downhill).nonzero(
-                as_tuple=True
-            )[0]
+            eligible = self.kind == KINDS.index(kind)
+            if kind == "ramp":
+                eligible &= ~self.downhill
+            indices = eligible.nonzero(as_tuple=True)[0]
             assignments = torch.arange(indices.numel(), device=gs.device) % len(speeds)
             self.crossing_commands[indices, 0] = self.crossing_commands.new_tensor(speeds)[
                 assignments
@@ -351,7 +386,12 @@ class TerrainCurriculum:
                         "finish_x_m": finish,
                         **({"direction": "downhill"} if downhill else {}),
                         **({"round_trip": True} if round_trip else {}),
-                        **({"layout": layout} if kind == "obstacles" and layout_count > 1 else {}),
+                        **(
+                            {"layout": layout}
+                            if (kind == "obstacles" and layout_count > 1)
+                            or (kind == "rubble" and rubble_layout_count > 1)
+                            else {}
+                        ),
                     }
                 )
                 if kind in ROUGH_KINDS:
@@ -488,6 +528,13 @@ class TerrainCurriculum:
                 self._obstacle_layout_events.flatten(1).scatter_add_(
                     1, layout_level.expand_as(events), events
                 )
+        if self._rubble_layout_events is not None:
+            rubble = self._rubble_indices
+            layout_level = self._rubble_layout * self.num_levels + self.level[rubble]
+            events = torch.stack((success[rubble], failure[rubble], outside[rubble])).long()
+            self._rubble_layout_events.flatten(1).scatter_add_(
+                1, layout_level.expand_as(events), events
+            )
         self.level = (self.level + success.long() - failure.long()).clamp(0, self.num_levels - 1)
         if self._fixed_max_indices.numel():
             self.level[self._fixed_max_indices] = self.num_levels - 1
@@ -508,16 +555,20 @@ class TerrainCurriculum:
             for kind, (indices, speeds) in self._crossing_speed_groups.items():
                 group = {"speeds_m_s": speeds, "environments": indices.numel()}
                 if sampled_commands is not None:
-                    commands = sampled_commands[:, indices]
-                    straight = (commands[..., 1:] == 0).all(dim=-1)
-                    matches = commands[..., 0, None] == commands.new_tensor(speeds)
-                    group["command_steps"] = (
-                        (matches & straight[..., None]).sum(dim=(0, 1)).tolist()
+                    group["command_steps"] = _straight_command_steps(
+                        sampled_commands[:, indices], speeds
                     )
                 metrics["crossing_speed"][kind] = group
         if self._obstacle_layout_events is not None:
             wins, failures, exits = self._obstacle_layout_events.tolist()
             metrics["obstacle_layouts"] = {
+                "crossings": wins,
+                "failures": failures,
+                "route_exits": exits,
+            }
+        if self._rubble_layout_events is not None:
+            wins, failures, exits = self._rubble_layout_events.tolist()
+            metrics["rubble_layouts"] = {
                 "crossings": wins,
                 "failures": failures,
                 "route_exits": exits,
@@ -546,10 +597,8 @@ class TerrainCurriculum:
                 "lane_exits": exits,
             }
             if sampled_commands is not None:
-                motion = sampled_commands[:, self._obstacle_indices, 0]
-                speeds = motion.new_tensor(self._obstacle_speeds_m_s)
-                obstacle_metrics["command_steps"] = (
-                    (motion.unsqueeze(-1) == speeds).sum(dim=(0, 1)).tolist()
+                obstacle_metrics["command_steps"] = _straight_command_steps(
+                    sampled_commands[:, self._obstacle_indices], self._obstacle_speeds_m_s
                 )
             metrics["obstacle_speed"] = obstacle_metrics
         return metrics

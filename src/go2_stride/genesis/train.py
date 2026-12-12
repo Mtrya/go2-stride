@@ -188,6 +188,13 @@ def main(argv: list[str] | None = None) -> int:
     elif args.allow_action_scale_change:
         parser.error("--allow-action-scale-change requires --init-policy")
 
+    if ppo_config.freeze_actor_normalizer and (
+        initial_policy is None
+        or args.init_forward_grid
+        or initial_policy.actor_normalizer is None
+        or initial_policy.actor_normalizer.count.item() <= 0
+    ):
+        parser.error("Freezing actor statistics requires a normalized, trained initial actor")
     if args.device == "cpu":
         torch.set_num_threads(min(4, torch.get_num_threads()))
     gs.init(backend=gs.cuda if args.device == "cuda" else gs.cpu, seed=training.seed)
@@ -352,6 +359,8 @@ def main(argv: list[str] | None = None) -> int:
                     metrics["forward_speed_curriculum"] = speed_curriculum
                 if (stall := env.stall_termination_metrics()) is not None:
                     metrics["stall_termination"] = stall
+                if (nominal_pose_steps := env.nominal_pose_steps()) is not None:
+                    metrics["nominal_pose_steps"] = nominal_pose_steps
                 if environment.forward_probe_dropout_probability:
                     metrics["masked_forward_probe_frames"] = masked_frames.item()
                 line = json.dumps(metrics, allow_nan=False)

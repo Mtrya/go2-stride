@@ -251,20 +251,21 @@ def test_invalid_crossing_speed_bins(speeds):
     pytest.importorskip("genesis")
     from go2_stride.genesis.terrain import TerrainCurriculumConfig
 
-    for kind in ("ramp", "rough", "rubble"):
+    for kind in ("ramp", "stair", "obstacle", "rough", "rubble"):
         with pytest.raises(ValueError, match="crossing speeds must be finite"):
             TerrainCurriculumConfig(**{f"{kind}_crossing_speeds_m_s": speeds})
 
 
-def test_crossing_speed_bins_respect_checkpoint_command_limit():
+@pytest.mark.parametrize("kind", ("ramp", "stair", "obstacle", "rough", "rubble"))
+def test_crossing_speed_bins_respect_checkpoint_command_limit(kind):
     pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
     from go2_stride.genesis.terrain import TerrainCurriculumConfig
 
-    with pytest.raises(ValueError, match="ramp crossing speeds exceed"):
+    with pytest.raises(ValueError, match="crossing speeds exceed"):
         Go2VelocityTracking(
             1, ControlConfig(), VelocityTrackingConfig(),
-            TerrainCurriculumConfig(ramp_crossing_speeds_m_s=(0.5, 2.8)),
+            TerrainCurriculumConfig(**{f"{kind}_crossing_speeds_m_s": (0.5, 1.2)}),
         )
 
 
@@ -278,7 +279,7 @@ def test_crossing_speed_bins_reach_actor_and_rollout_metrics(enabled):
     speeds = (0.5, 0.8, 1.2)
     config = {
         f"{kind}_crossing_speeds_m_s": (0.5, 1.5, 2.8) if kind == "ramp" else speeds
-        for kind in ("ramp", "rough", "rubble")
+        for kind in ("ramp", "stair", "obstacle", "rough", "rubble")
     } if enabled else {}
     gs.init(backend=gs.cpu, seed=1, logging_level="error")
     try:
@@ -291,13 +292,17 @@ def test_crossing_speed_bins_reach_actor_and_rollout_metrics(enabled):
             ),
         )
         original = env.commands.clone()
-        for kind in ("ramp", "rough", "rubble"):
+        for kind in ("ramp", "stairs", "obstacles", "rough", "rubble"):
             mask = (env.terrain.kind == KINDS.index(kind)) & ~env.terrain.downhill
-            expected = config[f"{kind}_crossing_speeds_m_s"] if enabled else (0.5,)
+            key = f"{kind.removesuffix('s')}_crossing_speeds_m_s"
+            expected = config[key] if enabled else (0.5,)
             assert sorted(set(env.commands[mask, 0].tolist())) == pytest.approx(sorted(expected))
             actor, _ = env.observations()
             torch.testing.assert_close(actor[mask, 0], env.commands[mask, 0])
-        assert (env.commands[env.terrain.downhill, 0] == 0.5).all()
+        for kind in ("ramp", "stairs"):
+            mask = env.terrain.downhill & (env.terrain.kind == KINDS.index(kind))
+            expected = [0.5, 0.8] if enabled and kind == "stairs" else [0.5, 0.5]
+            assert env.commands[mask, 0].tolist() == pytest.approx(expected)
         env._reset(torch.ones(env.num_envs, dtype=torch.bool))
         torch.testing.assert_close(
             env.commands[env.terrain.crossing], original[env.terrain.crossing]
@@ -308,6 +313,8 @@ def test_crossing_speed_bins_reach_actor_and_rollout_metrics(enabled):
         sampled[1, :, 2] = 0.3
         metrics = env.terrain.metrics(sampled)
         if enabled:
+            assert set(metrics["crossing_speed"]) == {"ramp", "stairs", "rough", "rubble"}
+            assert sum(metrics["obstacle_speed"]["command_steps"]) == 8
             for kind, group in metrics["crossing_speed"].items():
                 assert all(count > 0 for count in group["command_steps"])
                 assert sum(group["command_steps"]) == group["environments"]
@@ -846,6 +853,93 @@ def test_obstacle_layouts_match_seeded_collision_geometry_and_balance_speeds(tmp
         terrain.advance(success, success, outside)
         assert terrain.metrics()["obstacle_layouts"]["crossings"] == [[2, 0, 0], [2, 0, 0]]
         assert terrain.level[obstacles].tolist() == [1] * 4
+    finally:
+        gs.destroy()
+
+
+def test_rubble_layouts_match_seeded_heights_and_record_course_outcomes(tmp_path) -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.genesis.terrain import TerrainCurriculumConfig
+
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(
+            24,
+            ControlConfig(),
+            VelocityTrackingConfig(),
+            TerrainCurriculumConfig(
+                course_split="rough-development",
+                rough_heights_m=(0.06, 0.09, 0.12),
+                rubble_layouts_per_level=2,
+                rubble_crossing_speeds_m_s=(0.5, 0.9),
+                downhill_fraction=0.5,
+            ),
+        )
+        terrain = env.terrain
+        rubble = (terrain.kind == terrain.kinds.index("rubble")).nonzero(as_tuple=True)[0]
+        origins = terrain.origin_y()[rubble]
+        assert origins[0] == origins[1] and origins[2] == origins[3]
+        assert origins[0] != origins[2]
+        torch.testing.assert_close(
+            terrain.crossing_commands[rubble, 0], torch.tensor((0.5, 0.9, 0.5, 0.9))
+        )
+        courses = [
+            course
+            for course in terrain.courses
+            if course["terrain"] == "rubble" and course["level"] == 0
+        ]
+        assert len(courses) == 2
+        assert len({course["seed"] for course in courses}) == 2
+        local_xy = torch.tensor(((1.01, -0.16), (1.36, 0.04), (1.72, 0.26)))
+        sampled_heights = []
+        for course in courses:
+            layout = course["layout"]
+            scene = generate_terrain(
+                tmp_path / str(layout),
+                "rubble",
+                "rough-development",
+                seed=course["seed"],
+                parameter_overrides=course["parameters"],
+            )
+            model = mujoco.MjModel.from_xml_path(str(scene))
+            data = mujoco.MjData(model)
+            mujoco.mj_forward(model, data)
+            indices = rubble[2 * layout : 2 * layout + 2]
+            probes = local_xy.expand(2, -1, -1).clone()
+            probes[..., 1] += terrain.origin_y()[indices, None]
+            heights = terrain.height_at(probes, env_indices=indices)
+            expected = [
+                1.0
+                - mujoco.mj_ray(
+                    model,
+                    data,
+                    np.array([x, y, 1.0]),
+                    np.array([0.0, 0.0, -1.0]),
+                    None,
+                    True,
+                    -1,
+                    np.empty(1, dtype=np.int32),
+                )
+                for x, y in local_xy.tolist()
+            ]
+            torch.testing.assert_close(
+                heights, torch.tensor(expected).expand_as(heights), atol=5e-5, rtol=0
+            )
+            sampled_heights.append(heights[0])
+        assert not torch.allclose(*sampled_heights)
+
+        x, y = env.robot.get_link("base").joints[0].qs_idx_local[:2]
+        qpos = env.robot.get_qpos().clone()
+        qpos[rubble[0], x] = courses[0]["finish_x_m"] + 0.1
+        qpos[rubble[2], y] += 1.2
+        env.robot.set_qpos(qpos, zero_velocity=True)
+        outcome = env.step(torch.zeros(env.num_envs, ACTION_SIZE))
+        assert outcome.truncated[rubble[0]] and outcome.terminated[rubble[2]]
+        metrics = terrain.metrics()["rubble_layouts"]
+        assert metrics["crossings"] == [[1, 0, 0], [0, 0, 0]]
+        assert metrics["route_exits"] == [[0, 0, 0], [1, 0, 0]]
+        assert env.state.base_pos[rubble[0], 1] == terrain.origin_y()[rubble[0]]
     finally:
         gs.destroy()
 

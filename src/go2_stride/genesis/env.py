@@ -59,6 +59,7 @@ class VelocityTrackingConfig:
     command_mode_weights: tuple[int, int, int, int, int] = (1, 1, 1, 1, 6)
     base_height_target_m: float = 0.25
     stand_still: float = 0.0
+    stand_nominal_pose: float = 0.0
     hip_pos: float = 0.0
     hip_pos_lateral_scale: float = 0.5
     tracking_linear: float = 1.5
@@ -97,12 +98,15 @@ class VelocityTrackingConfig:
     stall_speed_m_s: float = 0.08
     stall_min_command_m_s: float = 0.30
     friction_ratio: tuple[float, float] = (0.75, 1.25)
+    pd_gain_variation: float = 0.0
     forward_probe_dropout_probability: float = 0.0
     height_scan_noise: HeightScanNoiseConfig = HeightScanNoiseConfig()
     height_command_curriculum: HeightCommandCurriculumConfig | None = None
     forward_speed_curriculum: ForwardSpeedCurriculumConfig | None = None
 
     def __post_init__(self) -> None:
+        if not 0 <= self.pd_gain_variation < 1:
+            raise ValueError("PD gain variation must be in [0, 1)")
         if not 0 <= self.forward_probe_dropout_probability <= 1:
             raise ValueError("Forward-probe dropout probability must be in [0, 1]")
         if isinstance(self.height_scan_noise, dict):
@@ -131,6 +135,8 @@ class VelocityTrackingConfig:
             raise ValueError("Exit landing window must be finite and positive")
         if not isfinite(self.stand_still) or self.stand_still < 0:
             raise ValueError("Stand-still weight must be finite and nonnegative")
+        if not isfinite(self.stand_nominal_pose) or self.stand_nominal_pose < 0:
+            raise ValueError("Nominal standing pose weight must be finite and nonnegative")
         if not isfinite(self.hip_pos) or self.hip_pos < 0:
             raise ValueError("Hip position weight must be finite and nonnegative")
         if not 0 <= self.hip_pos_lateral_scale <= 1:
@@ -237,6 +243,7 @@ class Go2VelocityTracking:
     _stall_steps: torch.Tensor | None = None
     _stall_step_limit: int = 0
     _stall_terminated_count: int = 0
+    _nominal_pose_steps: torch.Tensor | None = None
 
     def __init__(
         self,
@@ -261,8 +268,7 @@ class Go2VelocityTracking:
         ):
             raise ValueError("Training commands exceed the configured forward speed limit")
         if terrain_config is not None:
-            for kind in ("ramp", "rough", "rubble"):
-                speeds = getattr(terrain_config, f"{kind}_crossing_speeds_m_s")
+            for kind, speeds in terrain_config.speed_bins().items():
                 if speeds and speeds[-1] > control.forward_speed_limit_m_s:
                     raise ValueError(f"{kind} crossing speeds exceed the control forward limit")
         self.config = config
@@ -329,6 +335,7 @@ class Go2VelocityTracking:
             sim_options=gs.options.SimOptions(dt=control.period_s, substeps=substeps),
             rigid_options=gs.options.RigidOptions(
                 enable_mujoco_compatibility=True,
+                batch_dofs_info=config.pd_gain_variation > 0,
                 enable_torsional_friction=True,
                 enable_rolling_friction=True,
                 friction_cone=gs.friction_cone.elliptic,
@@ -399,10 +406,21 @@ class Go2VelocityTracking:
         joint_ids = [model.joint(name).id for name in control.joint_names]
         limits = model.actuator_ctrlrange[[actuator_ids_by_joint[index] for index in joint_ids]]
         lower, upper = self._tensor(limits).T.contiguous()
-        self.robot.set_dofs_kp([control.kp_nm_per_rad] * ACTION_SIZE, self.dofs)
-        self.robot.set_dofs_kv([control.kd_nms_per_rad] * ACTION_SIZE, self.dofs)
-        self.robot.set_dofs_force_range(lower, upper, self.dofs)
         self.torque_limit = torch.maximum(lower.abs(), upper.abs())
+        kp = lower.new_full((ACTION_SIZE,), control.kp_nm_per_rad)
+        kd = lower.new_full((ACTION_SIZE,), control.kd_nms_per_rad)
+        if variation := config.pd_gain_variation:
+            # Hold one independent pair per robot. Keep PPO and command RNG streams unchanged.
+            generator = torch.Generator(device=self.device).manual_seed(terrain_seed + 2)
+            ratios = lower.new_empty((2, num_envs, 1)).uniform_(
+                1 - variation, 1 + variation, generator=generator
+            )
+            kp, kd = kp * ratios[0], kd * ratios[1]
+            lower = lower.expand(num_envs, -1).contiguous()
+            upper = upper.expand(num_envs, -1).contiguous()
+        self.robot.set_dofs_kp(kp, self.dofs)
+        self.robot.set_dofs_kv(kd, self.dofs)
+        self.robot.set_dofs_force_range(lower, upper, self.dofs)
         self._velocity_reference = 1.0 / control.observation_scales.dof_vel
         self._previous_joint_vel = torch.zeros((num_envs, ACTION_SIZE), device=self.device)
 
@@ -455,10 +473,12 @@ class Go2VelocityTracking:
             self._probe_dropout_durations = torch.tensor(
                 [max(1, round(t / control.period_s)) for t in (0.12, 0.30)], device=self.device
             )
-        if config.stand_still:
+        if config.stand_still or config.stand_nominal_pose:
             self._zero_motion_steps = torch.zeros_like(self.episode_steps)
             self._stand_delay_steps = max(1, round(0.24 / control.period_s))
-        if config.stand_still or config.hip_pos:
+        if config.stand_nominal_pose:
+            self._nominal_pose_steps = torch.zeros((), dtype=torch.long, device=self.device)
+        if config.stand_still or config.stand_nominal_pose or config.hip_pos:
             self._nominal_qpos = self._tensor(control.nominal_joint_pos_rad)
         if config.hip_pos:
             self._hip_indices = tuple(
@@ -489,6 +509,15 @@ class Go2VelocityTracking:
         self.state = self._read_state()
         self._sample_commands(all_envs)
         self.physics = self._compare_models(model, joint_ids, limits, substeps)
+        if config.pd_gain_variation:
+            installed_kp = self.robot.get_dofs_kp(self.dofs)
+            installed_kd = self.robot.get_dofs_kv(self.dofs)
+            if not torch.equal(kp, installed_kp) or not torch.equal(kd, installed_kd):
+                raise ValueError("Genesis did not install the sampled PD gains")
+            self.physics["pd_by_environment"] = {
+                "kp_nm_per_rad": installed_kp[:, 0].tolist(),
+                "kd_nms_per_rad": installed_kd[:, 0].tolist(),
+            }
 
     def _compare_models(self, model, joint_ids, limits, substeps) -> dict:
         genesis, mujoco_model = {}, {}
@@ -537,6 +566,9 @@ class Go2VelocityTracking:
         for field in genesis.keys() - {"foot_spheres"}:
             if not np.allclose(genesis[field], mujoco_model[field], atol=1e-6):
                 raise ValueError(f"Genesis and MuJoCo disagree on {field}")
+            # Batched DOF metadata repeats the same verified joint limits and passive dynamics.
+            if np.ndim(genesis[field]) > np.ndim(mujoco_model[field]):
+                genesis[field] = genesis[field][0]
         for leg in genesis_feet:
             for field in genesis_feet[leg]:
                 if not np.allclose(genesis_feet[leg][field], mujoco_feet[leg][field], atol=1e-6):
@@ -610,7 +642,7 @@ class Go2VelocityTracking:
             )
         if self._terrain_maneuvers is not None:
             self._terrain_maneuvers.reset(done)
-        if self.config.stand_still:
+        if self.config.stand_still or self.config.stand_nominal_pose:
             self._zero_motion_steps.masked_fill_(done, 0)
 
     def _sample_commands(self, mask: torch.Tensor) -> None:
@@ -694,7 +726,7 @@ class Go2VelocityTracking:
             torch.full_like(self._height_commands_m, nominal_height),
         )
         changed_height = mask & (target != self._height_commands_m)
-        if self.config.stand_still:
+        if self.config.stand_still or self.config.stand_nominal_pose:
             self._zero_motion_steps.masked_fill_(changed_height, 0)
         self._height_commands_m.copy_(torch.where(mask, target, self._height_commands_m))
         self._height_command_crouch.copy_(
@@ -845,6 +877,10 @@ class Go2VelocityTracking:
         transitioning = (target_height - base_height).abs() > 0.03
         speed = torch.where(transitioning, torch.zeros_like(speed), speed)
         return unsupported + speed
+
+    def nominal_pose_steps(self) -> int | None:
+        """Return the number of environment steps eligible for the nominal pose cost."""
+        return None if self._nominal_pose_steps is None else int(self._nominal_pose_steps.item())
 
     def step(self, action: torch.Tensor) -> Transition:
         config = self.config
@@ -1001,13 +1037,21 @@ class Go2VelocityTracking:
                 self.commands,
                 config.hip_pos_lateral_scale,
             )
-        if config.stand_still:
+        if config.stand_still or config.stand_nominal_pose:
             stopping = (self.commands == 0).all(dim=-1)
             self._zero_motion_steps.copy_(torch.where(stopping, self._zero_motion_steps + 1, 0))
             settled = self._zero_motion_steps >= self._stand_delay_steps
-            reward -= config.stand_still * settled * self._stand_still_cost(
-                contact, state.joint_vel, base_height, target_height
-            )
+            if config.stand_still:
+                reward -= config.stand_still * settled * self._stand_still_cost(
+                    contact, state.joint_vel, base_height, target_height
+                )
+            if config.stand_nominal_pose:
+                nominal_target = abs(target_height - self.control.standing_height_target_m) <= 1e-6
+                at_height = (base_height - target_height).abs() <= 0.03
+                eligible = settled & nominal_target & at_height
+                pose_error = (state.joint_pos - self._nominal_qpos).square().mean(dim=-1)
+                reward -= config.stand_nominal_pose * eligible * pose_error
+                self._nominal_pose_steps.add_(eligible.sum())
         self.previous_action = action.clone()
         self._previous_joint_vel.copy_(state.joint_vel)
         _, next_critic_obs = self.observations(perturb_actor=False)

@@ -500,9 +500,12 @@ class ActorCritic(nn.Module):
             RunningMeanStd(config.critic_obs_size) if config.normalize_observations else None
         )
 
-    def update_observation_stats(self, actor_obs: torch.Tensor, critic_obs: torch.Tensor) -> None:
-        if self.actor_normalizer is not None:
+    def update_observation_stats(
+        self, actor_obs: torch.Tensor, critic_obs: torch.Tensor, *, freeze_actor: bool = False
+    ) -> None:
+        if self.actor_normalizer is not None and not freeze_actor:
             self.actor_normalizer.update(actor_obs)
+        if self.critic_normalizer is not None:
             self.critic_normalizer.update(critic_obs)
 
     def initial_actor_state(self, batch_shape: tuple[int, ...] = ()) -> torch.Tensor | None:

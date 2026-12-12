@@ -79,14 +79,28 @@ def test_ppo_learns_continuous_velocity_control_in_mujoco() -> None:
         torch.set_num_threads(previous_threads)
 
 
-def test_actor_rate_stays_scaled_after_adaptive_update() -> None:
+@pytest.mark.parametrize("freeze_stats", (False, True))
+def test_adaptive_actor_update_preserves_rate_and_normalization_settings(freeze_stats) -> None:
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(7)
         task = RotorTracking(4)
         task.reset(np.linspace(-0.8, 0.8, 4))
-        shape = PolicyConfig(actor_obs_size=2, critic_obs_size=3, action_size=1, hidden_sizes=(8,))
+        shape = PolicyConfig(
+            actor_obs_size=2,
+            critic_obs_size=3,
+            action_size=1,
+            hidden_sizes=(8,),
+            normalize_observations=True,
+        )
         policy = ActorCritic(shape)
-        config = PPOConfig(actor_learning_rate_multiplier=0.25, target_kl=1.0, minibatch_size=16)
+        policy.update_observation_stats(*task.observe())
+        initial = {k: v.clone() for k, v in policy.actor_normalizer.state_dict().items()}
+        config = PPOConfig(
+            actor_learning_rate_multiplier=0.25,
+            target_kl=1.0,
+            minibatch_size=16,
+            freeze_actor_normalizer=freeze_stats,
+        )
         learner = PPO(policy, config)
         rollout = RolloutBuffer(4, 4, shape)
         done = torch.zeros(4, dtype=torch.bool)
@@ -100,6 +114,11 @@ def test_actor_rate_stays_scaled_after_adaptive_update() -> None:
             rollout.add(actor_obs, critic_obs, sample, reward, next_value, done, done)
 
         metrics = learner.update(rollout)
+        if freeze_stats:
+            torch.testing.assert_close(policy.actor_normalizer.state_dict(), initial)
+        else:
+            assert policy.actor_normalizer.count.item() == 20
+        assert policy.critic_normalizer.count.item() == 20
         rate_by_parameter = {
             id(parameter): group["lr"]
             for group in learner.optimizer.param_groups

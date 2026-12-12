@@ -89,6 +89,56 @@ def test_tall_nominal_stance_settles_at_normal_height_in_genesis() -> None:
         gs.destroy()
 
 
+def test_nominal_standing_pose_cost_only_applies_to_settled_standing() -> None:
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.interface import ACTION_SIZE, ControlConfig
+
+    control = ControlConfig(
+        nominal_joint_pos_rad=(0, 0.72, -1.42) * 4,
+        base_height_range_m=(0.16, 0.32),
+        standing_height_target_m=0.315,
+    )
+    rewards = []
+    for weight in (0.0, 0.30):
+        gs.init(backend=gs.cpu, seed=1, logging_level="error")
+        try:
+            env = Go2VelocityTracking(
+                5,
+                control,
+                VelocityTrackingConfig(
+                    friction_ratio=(1.0, 1.0),
+                    stand_still=0.8,
+                    stand_nominal_pose=weight,
+                ),
+            )
+            # Nominal standing, crouching, rising, moving, and just stopped.
+            env.commands.zero_()
+            env.commands[3, 0] = 0.50
+            env._height_commands_m.fill_(control.standing_height_target_m)
+            env._height_commands_m[1] = 0.22
+            env._zero_motion_steps[:4] = env._stand_delay_steps
+
+            qpos = env.robot.get_qpos().clone()
+            z = env.base_qpos_xyz[2]
+            qpos[:, z] = torch.tensor((0.315, 0.22, 0.255, 0.315, 0.315))
+            for name in control.joint_names:
+                if name.endswith("_thigh_joint"):
+                    qpos[:, env.robot.get_joint(name).qs_idx_local[0]] += 0.15
+            env.robot.set_qpos(qpos, zero_velocity=True)
+            env.state = env._read_state()
+            outcome = env.step(torch.zeros(env.num_envs, ACTION_SIZE))
+            assert not outcome.terminated.any()
+            rewards.append(outcome.reward.detach().clone())
+            assert env.nominal_pose_steps() == (1 if weight else None)
+        finally:
+            gs.destroy()
+
+    difference = rewards[1] - rewards[0]
+    assert difference[0] < -1e-4
+    torch.testing.assert_close(difference[1:], torch.zeros(4))
+
+
 def test_new_height_target_restarts_the_standing_settle_window() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
@@ -388,3 +438,31 @@ def test_sprint_upright_scale_stays_within_zero_and_one() -> None:
     VelocityTrackingConfig(sprint_upright_scale=0.2)
     with pytest.raises(ValueError, match="Sprint posture scales"):
         VelocityTrackingConfig(sprint_upright_scale=1.2)
+
+
+def test_pd_variation_installs_independent_robot_gains_with_unchanged_motor_limits():
+    gs = pytest.importorskip("genesis")
+    from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
+    from go2_stride.interface import ACTION_SIZE, ControlConfig
+
+    control = ControlConfig()
+    gs.init(backend=gs.cpu, seed=1, logging_level="error")
+    try:
+        env = Go2VelocityTracking(8, control, VelocityTrackingConfig(pd_gain_variation=0.1))
+        kp = env.robot.get_dofs_kp(env.dofs) / control.kp_nm_per_rad
+        kd = env.robot.get_dofs_kv(env.dofs) / control.kd_nms_per_rad
+        for gains in (kp, kd):
+            assert gains.shape == (8, ACTION_SIZE)
+            assert ((gains >= 0.9) & (gains <= 1.1)).all()
+            assert gains[:, 0].unique().numel() == 8
+            torch.testing.assert_close(gains, gains[:, :1].expand_as(gains))
+        assert not torch.allclose(kp, kd)
+        limits = torch.stack(env.robot.get_dofs_force_range(env.dofs), dim=-1)
+        expected = limits.new_tensor(env.physics["mujoco"]["joint_torque_bounds_nm"])
+        torch.testing.assert_close(limits, expected.expand_as(limits))
+        env.step(torch.zeros(8, ACTION_SIZE))
+        env._reset(torch.ones(8, dtype=torch.bool))
+        torch.testing.assert_close(kp, env.robot.get_dofs_kp(env.dofs) / control.kp_nm_per_rad)
+        torch.testing.assert_close(kd, env.robot.get_dofs_kv(env.dofs) / control.kd_nms_per_rad)
+    finally:
+        gs.destroy()

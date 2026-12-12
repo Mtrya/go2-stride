@@ -26,8 +26,11 @@ class PPOConfig:
     epochs: int = 4
     minibatch_size: int = 256
     actor_learning_rate_multiplier: float = 1.0
+    freeze_actor_normalizer: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.freeze_actor_normalizer) is not bool:
+            raise ValueError("freeze_actor_normalizer must be a boolean")
         if self.epochs < 1 or self.minibatch_size < 1:
             raise ValueError("PPO epochs and minibatch_size must be positive")
         if not 0 < self.min_learning_rate <= self.learning_rate <= self.max_learning_rate:
@@ -365,7 +368,9 @@ class PPO:
             if self.reflection is not None
             else (rollout.actor_obs, rollout.critic_obs)
         )
-        self.policy.update_observation_stats(*normalization_obs)
+        self.policy.update_observation_stats(
+            *normalization_obs, freeze_actor=config.freeze_actor_normalizer
+        )
         policy_loss, value_loss, entropy = (totals / sample_count).tolist()
         metrics = {
             "policy_loss": policy_loss,

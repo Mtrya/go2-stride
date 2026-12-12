@@ -7,8 +7,15 @@ from go2_stride import demo
 
 def test_manifest_selects_release_pointers():
     default, presets = demo.load_presets(demo.MANIFEST)
-    assert presets[default] == presets["perceptive"]
-    assert presets["perceptive"].sha256 != presets["proprioceptive"].sha256
+    pinned = presets[default]
+    assert pinned == presets["perceptive"] == presets["perceptive-rough-0400"]
+    assert pinned.release_tag == "go2-570-local-rerun"
+    assert pinned.asset == "go2-570-local-rerun.tar.gz"
+    assert pinned.checkpoint == "go2-570-local-rerun/570-rerun/full/policy-0400.pt"
+    assert pinned.sha256 == "c53474fdd13bc56afd36e20f6b30fe5ecad297211f38c44cbb17c449890634e2"
+    assert (pinned.terrain, pinned.split) == ("flat", "rough-development")
+    assert presets["perceptive-terrain-command"].checkpoint.endswith("/policy-0100.pt")
+    assert presets["proprioceptive"] == presets["proprioceptive-v3"]
 
 
 def test_default_and_alias_terrain_dispatch(monkeypatch, tmp_path, capsys):
@@ -38,7 +45,7 @@ def test_default_and_alias_terrain_dispatch(monkeypatch, tmp_path, capsys):
     assert (
         demo.main(["--policy", "proprioceptive", "--terrain", "slope", "--smoke-steps", "3"]) == 0
     )
-    assert selected[0].release_tag == "go2-perceptive-terrain-commands"
+    assert selected[0] == demo.load_presets(demo.MANIFEST)[1]["perceptive"]
     assert selected[1].release_tag == "go2-556-proprio-v3"
     weight, scenes, steps = verified[0]
     assert weight == checkpoint and steps == 3

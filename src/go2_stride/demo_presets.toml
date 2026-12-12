@@ -1,11 +1,19 @@
-# When a new core policy is frozen for #409 or #411, update its preset and
-# description, move the corresponding alias below, and review the default.
-# The default selects the recommended release for the zero-argument demo.
-default = "perceptive-terrain-command"
+# Keep this fallback in sync with the approved go2-demo.json marker.
+# It applies only when neither latest nor a previous resolution is available.
+default = "perceptive-rough-0400"
 
 [aliases]
-perceptive = "perceptive-terrain-command"
+perceptive = "perceptive-rough-0400"
 proprioceptive = "proprioceptive-v3"
+
+[presets.perceptive-rough-0400]
+release_tag = "go2-570-local-rerun"
+asset = "go2-570-local-rerun.tar.gz"
+checkpoint = "go2-570-local-rerun/570-rerun/full/policy-0400.pt"
+sha256 = "c53474fdd13bc56afd36e20f6b30fe5ecad297211f38c44cbb17c449890634e2"
+terrain = "flat"
+split = "rough-development"
+description = "Perceptive 0400 with forward height sensing, crouching and forward commands up to 2.8 m/s. Stopping on obstacles remains difficult."
 
 [presets.perceptive-terrain-command]
 release_tag = "go2-perceptive-terrain-commands"

@@ -243,17 +243,20 @@ def extract_checkpoint(preset: Preset, archive: Path, checkpoint: Path) -> None:
                     shutil.copyfileobj(contents, destination)
 
 
-def terrain_recipe(kind: str, split: str) -> dict:
+def terrain_recipe(kind: str, split: str, *, stair_descent: bool = True) -> dict:
     from go2_stride.mujoco.terrain import TERRAIN_SETS
 
     parameters, seed = TERRAIN_SETS[split]
-    return {
+    recipe = {
         "terrain": kind,
         "split": split,
         "seed": seed,
         "parameters": asdict(parameters),
         "menagerie_commit": MUJOCO_MENAGERIE_COMMIT,
     }
+    if kind == "stairs" and stair_descent:
+        recipe["stair_descent"] = True
+    return recipe
 
 
 def prepare_scene(cache: Path, recipe: dict) -> Path:
@@ -273,7 +276,13 @@ def prepare_scene(cache: Path, recipe: dict) -> Path:
     with TemporaryDirectory(dir=parent) as scratch:
         staging = Path(scratch) / kind
         generate_terrain(
-            staging, kind, split, seed=recipe["seed"], parameter_overrides=recipe["parameters"]
+            staging,
+            kind,
+            split,
+            seed=recipe["seed"],
+            parameter_overrides=recipe["parameters"],
+            # Recordings made before stepped exits used the vertical drop.
+            stair_descent=recipe.get("stair_descent", False),
         )
         try:
             staging.rename(target)
@@ -431,6 +440,11 @@ def main(argv: list[str] | None = None) -> int:
         "--terrain", choices=(*TERRAINS, "slope"), help="Set the first live terrain"
     )
     parser.add_argument("--split", choices=TERRAIN_SPLITS)
+    parser.add_argument(
+        "--stair-exit",
+        choices=("steps", "drop"),
+        help="Leave the stair platform via steps (default) or the original vertical drop",
+    )
     parser.add_argument("--gamepad", type=int, choices=range(1, 17), default=1)
     parser.add_argument(
         "--record",
@@ -455,6 +469,8 @@ def main(argv: list[str] | None = None) -> int:
         ):
             parser.error("--smoke-steps requires a positive count and a live policy selection")
         if args.replay:
+            if args.stair_exit:
+                parser.error("--replay uses the recorded stair exit")
             replay_session(
                 args.replay, args.output or args.replay / "replay", cache, not args.no_video
             )
@@ -502,7 +518,10 @@ def main(argv: list[str] | None = None) -> int:
         print("Gamepad left/right sticks drive. Space/A stop, R/X reset, Tab/Y switch, Esc exit.")
         print("Use number keys or gamepad shoulders to shift. Hold C/B to crouch when supported.")
         print("Use --record DIRECTORY to save a session for video replay.")
-        recipes = [terrain_recipe(terrain, split) for terrain in terrain_order(start, split)]
+        recipes = [
+            terrain_recipe(terrain, split, stair_descent=args.stair_exit != "drop")
+            for terrain in terrain_order(start, split)
+        ]
         scene_dirs = [prepare_scene(cache, recipe) for recipe in recipes]
         if args.smoke_steps is not None:
             smoke_demo(checkpoint, scene_dirs, args.smoke_steps)

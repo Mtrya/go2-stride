@@ -8,7 +8,8 @@ from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer, generalized_advanta
 
 
 @pytest.mark.parametrize("mirror", [False, True])
-def test_motion_supervision_learns_from_labeled_states_only(mirror):
+@pytest.mark.parametrize("teach_standing", [False, True])
+def test_action_supervision_learns_from_labeled_states_only(mirror, teach_standing):
     from go2_stride.interface import ControlConfig
     from go2_stride.rl.ppo import ActorSupervision
     from go2_stride.rl.symmetry import Go2SagittalReflection
@@ -32,11 +33,27 @@ def test_motion_supervision_learns_from_labeled_states_only(mirror):
         done = torch.ones(8, dtype=torch.bool)
         rollout.add(observations, critic, sample, sample.value, sample.value, done, ~done)
         targets = teacher(observations).detach()
-        before = torch.nn.functional.mse_loss(policy(observations)[selected], targets[selected])
-        labels = ActorSupervision(targets[None], selected[None], weight=8)
-        metrics = learner.update(rollout, labels)
+        initial = policy(observations).detach()
+        teachers = {}
+        moving_targets = initial if teach_standing else targets
+        teachers["actor_supervision"] = ActorSupervision(
+            moving_targets[None], selected[None], weight=8
+        )
+        if teach_standing:
+            # Only two of the four zero commands have settled. Isolate the second gradient.
+            selected = (~selected) & (torch.arange(8) >= 4)
+            teachers["standing_reference"] = ActorSupervision(
+                targets[None], selected[None], weight=1
+            )
+        before = torch.nn.functional.mse_loss(initial[selected], targets[selected])
+        metrics = learner.update(rollout, **teachers)
         assert metrics["actor_supervision_samples"] == 4
-        assert metrics["actor_supervision_mse"] == pytest.approx(before.item())
+        if teach_standing:
+            assert metrics["actor_supervision_mse"] < 1e-12
+            assert metrics["standing_reference_samples"] == 2
+            assert metrics["standing_reference_mse"] == pytest.approx(before.item())
+        else:
+            assert metrics["actor_supervision_mse"] == pytest.approx(before.item())
         after = torch.nn.functional.mse_loss(policy(observations)[selected], targets[selected])
         assert after.item() < before.item()
 

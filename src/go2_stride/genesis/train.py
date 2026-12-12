@@ -55,6 +55,7 @@ class TrainingConfig:
     checkpoint_every: int = 50
     seed: int = 1
     moving_reference_weight: float = 0.0
+    standing_reference_weight: float = 0.0
 
     def __post_init__(self) -> None:
         if min(self.num_envs, self.iterations, self.rollout_steps, self.checkpoint_every) < 1:
@@ -65,6 +66,8 @@ class TrainingConfig:
             raise ValueError("The training seed must be nonnegative")
         if not isfinite(self.moving_reference_weight) or self.moving_reference_weight < 0:
             raise ValueError("Moving reference weight must be finite and nonnegative")
+        if not isfinite(self.standing_reference_weight) or self.standing_reference_weight < 0:
+            raise ValueError("Standing reference weight must be finite and nonnegative")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -84,6 +87,16 @@ def main(argv: list[str] | None = None) -> int:
         "--moving-reference-weight",
         type=float,
         help="Penalize bounded action changes from --init-policy during nonzero motion commands",
+    )
+    parser.add_argument(
+        "--standing-reference-policy",
+        type=Path,
+        help="Frozen action teacher for settled nominal standing on flat ground",
+    )
+    parser.add_argument(
+        "--standing-reference-weight",
+        type=float,
+        help="Mean squared action penalty on flat steps eligible for stand_nominal_pose",
     )
     parser.add_argument("--actor-history", choices=("none", "window", "gru", "ssm"))
     parser.add_argument("--history-size", type=int, help="Window length or recurrent state width")
@@ -126,7 +139,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"Unknown config sections: {', '.join(sorted(unknown))}")
     overrides = {
         field: getattr(args, field)
-        for field in ("num_envs", "iterations", "rollout_steps", "seed", "moving_reference_weight")
+        for field in (
+            "num_envs",
+            "iterations",
+            "rollout_steps",
+            "seed",
+            "moving_reference_weight",
+            "standing_reference_weight",
+        )
         if getattr(args, field) is not None
     }
     training = TrainingConfig(**(settings.get("training", {}) | overrides))
@@ -202,6 +222,23 @@ def main(argv: list[str] | None = None) -> int:
         initial_policy is None or args.init_forward_grid or policy_config.actor_history != "none"
     ):
         parser.error("Motion supervision requires a stateless --init-policy with the same inputs")
+    if bool(training.standing_reference_weight) != (args.standing_reference_policy is not None):
+        parser.error("Provide a standing reference policy and a positive weight together")
+    standing_teacher = None
+    if args.standing_reference_policy is not None:
+        if not environment.stand_nominal_pose or policy_config.actor_history != "none":
+            parser.error("Standing supervision requires stand_nominal_pose and a stateless actor")
+        if (
+            control.base_height_range_m is None
+            and abs(environment.base_height_target_m - control.standing_height_target_m) > 1e-6
+        ):
+            parser.error("Fixed-height supervision requires the nominal standing height target")
+        with args.standing_reference_policy.open("rb") as checkpoint:
+            standing_sha256 = file_digest(checkpoint, "sha256").hexdigest()
+            checkpoint.seek(0)
+            standing_teacher, standing_control = load_policy(checkpoint)
+        if standing_teacher.config != policy_config or standing_control != control:
+            parser.error("The standing teacher must match the training policy and control")
     if ppo_config.freeze_actor_normalizer and (
         initial_policy is None
         or args.init_forward_grid
@@ -255,6 +292,11 @@ def main(argv: list[str] | None = None) -> int:
         learner = PPO(policy.train(), ppo_config, reflection=reflection)
         rollout = RolloutBuffer(training.rollout_steps, env.num_envs, policy_config, env.device)
         sampled_commands = env.commands.new_empty((training.rollout_steps, *env.commands.shape))
+        if standing_teacher is not None:
+            standing_teacher.to(env.device).requires_grad_(False).eval()
+            sampled_standing = torch.empty_like(rollout.rewards, dtype=torch.bool)
+            # Terrain kinds are fixed per environment even as courses advance.
+            flat_envs = ~env.terrain.crossing if env.terrain is not None else None
         maneuver_phase = env.terrain_maneuver_phase
         sampled_phases = (
             maneuver_phase.new_empty((training.rollout_steps, env.num_envs))
@@ -283,6 +325,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.init_policy is not None:
             config["initial_checkpoint"] = args.init_policy.name
             config["initial_checkpoint_sha256"] = initial_checkpoint_sha256
+        if standing_teacher is not None:
+            config["standing_checkpoint"] = args.standing_reference_policy.name
+            config["standing_checkpoint_sha256"] = standing_sha256
         if sagittal_augmentation:
             config["ppo"]["sagittal_augmentation"] = True
         if env.terrain is not None:
@@ -329,6 +374,9 @@ def main(argv: list[str] | None = None) -> int:
                                 reflection.actor(actor_obs), mirrored_actor_state
                             )
                         outcome = env.step(sample.action)
+                        if standing_teacher is not None:
+                            # Use the just-completed transition, before resets or command changes.
+                            sampled_standing[step].copy_(outcome.nominal_pose_eligible)
                         if sampled_obstacle_onsets is not None:
                             sampled_obstacle_onsets[step].copy_(outcome.obstacle_stop_onsets)
                         next_values = policy.value(outcome.next_critic_obs)
@@ -348,14 +396,22 @@ def main(argv: list[str] | None = None) -> int:
                         falls += outcome.fell.sum()
 
                 count = training.rollout_steps * env.num_envs
-                supervision = None
+                supervision = {}
                 if reference is not None:
-                    supervision = ActorSupervision(
+                    supervision["actor_supervision"] = ActorSupervision(
                         actions=reference(rollout.actor_obs),
                         selected=sampled_commands.ne(0).any(dim=-1),
                         weight=training.moving_reference_weight,
                     )
-                metrics = learner.update(rollout, supervision)
+                if standing_teacher is not None:
+                    if flat_envs is not None:
+                        sampled_standing.logical_and_(flat_envs)
+                    supervision["standing_reference"] = ActorSupervision(
+                        actions=standing_teacher(rollout.actor_obs),
+                        selected=sampled_standing,
+                        weight=training.standing_reference_weight,
+                    )
+                metrics = learner.update(rollout, **supervision)
                 metrics.update(
                     iteration=iteration,
                     mean_reward=rollout.rewards.mean().item(),

@@ -220,6 +220,7 @@ class Transition:
     tracking_error_sq: torch.Tensor
     fell: torch.Tensor
     obstacle_stop_onsets: torch.Tensor | None = None
+    nominal_pose_eligible: torch.Tensor | None = None
 
 
 @dataclass(frozen=True)
@@ -1037,6 +1038,7 @@ class Go2VelocityTracking:
                 self.commands,
                 config.hip_pos_lateral_scale,
             )
+        nominal_pose_eligible = None
         if config.stand_still or config.stand_nominal_pose:
             stopping = (self.commands == 0).all(dim=-1)
             self._zero_motion_steps.copy_(torch.where(stopping, self._zero_motion_steps + 1, 0))
@@ -1050,10 +1052,10 @@ class Go2VelocityTracking:
             if config.stand_nominal_pose:
                 nominal_target = abs(target_height - self.control.standing_height_target_m) <= 1e-6
                 at_height = (base_height - target_height).abs() <= 0.03
-                eligible = settled & nominal_target & at_height
+                nominal_pose_eligible = settled & nominal_target & at_height
                 pose_error = (state.joint_pos - self._nominal_qpos).square().mean(dim=-1)
-                reward -= config.stand_nominal_pose * eligible * pose_error
-                self._nominal_pose_steps.add_(eligible.sum())
+                reward -= config.stand_nominal_pose * nominal_pose_eligible * pose_error
+                self._nominal_pose_steps.add_(nominal_pose_eligible.sum())
         self.previous_action = action.clone()
         self._previous_joint_vel.copy_(state.joint_vel)
         _, next_critic_obs = self.observations(perturb_actor=False)
@@ -1095,4 +1097,5 @@ class Go2VelocityTracking:
             tracking_error_sq.masked_fill(numerical_error[:, None], 0),
             fell | numerical_error,
             obstacle_stop_onsets,
+            nominal_pose_eligible,
         )

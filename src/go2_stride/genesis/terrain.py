@@ -208,11 +208,6 @@ class TerrainCurriculum:
                 self._round_trip_indices = selected
         self.downhill = torch.zeros_like(self.crossing)
         self._platform_results = torch.zeros(2, dtype=torch.long, device=gs.device)
-        self._round_trip_results = (
-            torch.zeros((3, self.num_levels), dtype=torch.long, device=gs.device)
-            if self._round_trip_indices.numel()
-            else None
-        )
         self.crossing_commands = torch.zeros((num_envs, 3), device=gs.device)
         self.crossing_commands[:, 0] = config.crossing_speed_m_s
         if config.stair_crossing_speed_m_s is not None:
@@ -312,10 +307,16 @@ class TerrainCurriculum:
         self._route_half_width_m = torch.tensor(
             [route_half_width_m(kind, template) for kind in self.kinds], device=gs.device
         )
-        self._wins = torch.zeros(
-            (len(self.kinds), self.num_levels), dtype=torch.long, device=gs.device
+        # Split stair routes in the counters only. Curriculum and geometry still use kind.
+        self._downhill_stair_row = len(self.kinds)
+        self._round_trip_row = self._downhill_stair_row + 1
+        route = self.kind.clone()
+        route[(self.kind == stairs) & self.downhill] = self._downhill_stair_row
+        route[self._round_trip_indices] = self._round_trip_row
+        self._route_offset = route * self.num_levels
+        self._route_events = torch.zeros(
+            (3, len(self.kinds) + 2, self.num_levels), dtype=torch.long, device=gs.device
         )
-        self._failures = torch.zeros_like(self._wins)
         stair_boxes = (
             2 * template.stair_count
             if config.stair_round_trip_fraction
@@ -502,22 +503,13 @@ class TerrainCurriculum:
             self._platform_results[1] += failure[self.platform_indices].sum()
             success[self.platform_indices] = False
             failure[self.platform_indices] = False
-        if self._round_trip_results is not None:
-            indices = self._round_trip_indices
-            events = torch.stack(
-                (success[indices], failure[indices], outside[indices])
-            ).long()
-            level = self.level[indices]
-            self._round_trip_results.scatter_add_(1, level[None].expand_as(events), events)
-        index = self.kind * self.num_levels + self.level
-        self._wins.view(-1).scatter_add_(0, index, success.long())
-        self._failures.view(-1).scatter_add_(0, index, failure.long())
+        index = self._route_offset + self.level
+        outcomes = torch.stack((success, failure, outside)).long()
+        self._route_events.flatten(1).scatter_add_(1, index.expand_as(outcomes), outcomes)
         if self._obstacle_speeds_m_s or self._obstacle_layout_events is not None:
             obstacles = self._obstacle_indices
             obstacle_levels = self.level[obstacles]
-            events = torch.stack(
-                (success[obstacles], failure[obstacles], outside[obstacles])
-            ).long()
+            events = outcomes[:, obstacles]
             if self._obstacle_speeds_m_s:
                 speed_level = self._obstacle_speed_indices * self.num_levels + obstacle_levels
                 self._obstacle_events.flatten(1).scatter_add_(
@@ -531,7 +523,7 @@ class TerrainCurriculum:
         if self._rubble_layout_events is not None:
             rubble = self._rubble_indices
             layout_level = self._rubble_layout * self.num_levels + self.level[rubble]
-            events = torch.stack((success[rubble], failure[rubble], outside[rubble])).long()
+            events = outcomes[:, rubble]
             self._rubble_layout_events.flatten(1).scatter_add_(
                 1, layout_level.expand_as(events), events
             )
@@ -540,16 +532,25 @@ class TerrainCurriculum:
             self.level[self._fixed_max_indices] = self.num_levels - 1
 
     def metrics(self, sampled_commands: torch.Tensor | None = None) -> dict:
+        stairs = KINDS.index("stairs")
         counts = torch.bincount(
-            self.kind * self.num_levels + self.level, minlength=len(self.kinds) * self.num_levels
-        ).reshape(len(self.kinds), self.num_levels)
+            self._route_offset + self.level, minlength=self._route_events[0].numel()
+        ).reshape_as(self._route_events[0])
         platform_count = self.platform_indices.numel()
-        counts[KINDS.index("stairs"), -1] -= platform_count
-        metrics = {
-            "level_counts": counts.tolist(),
-            "crossings": self._wins.tolist(),
-            "failures": self._failures.tolist(),
-        }
+        counts[stairs, -1] -= platform_count
+        summary = torch.cat((counts[None], self._route_events)).cpu()
+        metrics = {"stair_direction": {}}
+        for direction, row in (("uphill", stairs), ("downhill", self._downhill_stair_row)):
+            levels, wins, failures, _ = summary[:, row].tolist()
+            metrics["stair_direction"][direction] = {
+                "environments": sum(levels),
+                "crossings": wins,
+                "failures": failures,
+            }
+        # Preserve the original totals, including round trips but excluding platform starts.
+        summary[:, stairs] += summary[:, len(self.kinds) :].sum(dim=1)
+        for key, values in zip(("level_counts", "crossings", "failures"), summary[:3]):
+            metrics[key] = values[: len(self.kinds)].tolist()
         if self._crossing_speed_groups:
             metrics["crossing_speed"] = {}
             for kind, (indices, speeds) in self._crossing_speed_groups.items():
@@ -580,8 +581,8 @@ class TerrainCurriculum:
                 "crossings": wins,
                 "failures": failures,
             }
-        if self._round_trip_results is not None:
-            wins, failures, exits = self._round_trip_results.tolist()
+        if self._round_trip_indices.numel():
+            wins, failures, exits = summary[1:, self._round_trip_row].tolist()
             metrics["stair_round_trip"] = {
                 "environments": self._round_trip_indices.numel(),
                 "crossings": wins,

@@ -244,7 +244,12 @@ def extract_checkpoint(preset: Preset, archive: Path, checkpoint: Path) -> None:
 
 
 def terrain_recipe(
-    kind: str, split: str, *, stair_descent: bool = True, continuous_stair_top: bool = False
+    kind: str,
+    split: str,
+    *,
+    stair_descent: bool = True,
+    continuous_stair_top: bool = False,
+    original_contacts: bool = False,
 ) -> dict:
     from go2_stride.mujoco.terrain import TERRAIN_SETS
 
@@ -256,10 +261,15 @@ def terrain_recipe(
         "parameters": asdict(parameters),
         "menagerie_commit": MUJOCO_MENAGERIE_COMMIT,
     }
-    if kind == "stairs" and stair_descent:
-        recipe["stair_descent"] = True
-    if kind == "stairs" and continuous_stair_top:
-        recipe["continuous_stair_top"] = True
+    if kind == "stairs":
+        if stair_descent:
+            recipe["stair_descent"] = True
+        if continuous_stair_top:
+            recipe["continuous_stair_top"] = True
+        elif not original_contacts:
+            recipe["overlapping_stairs"] = True
+    if kind in ROUGH_TERRAINS and not original_contacts:
+        recipe["foot_contact_time_s"] = 0.005
     return recipe
 
 
@@ -288,6 +298,8 @@ def prepare_scene(cache: Path, recipe: dict) -> Path:
             # Recordings made before stepped exits used the vertical drop.
             stair_descent=recipe.get("stair_descent", False),
             continuous_stair_top=recipe.get("continuous_stair_top", False),
+            overlapping_stairs=recipe.get("overlapping_stairs", False),
+            foot_contact_time_s=recipe.get("foot_contact_time_s"),
         )
         try:
             staging.rename(target)
@@ -453,7 +465,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--continuous-stair-top",
         action="store_true",
-        help="Use one collision box for the highest tread and landing on stairs",
+        help="Join just the highest tread and landing, leaving lower treads separate",
+    )
+    parser.add_argument(
+        "--original-contacts",
+        action="store_true",
+        help="Use the original separate stair boxes and 20 ms foot contacts on heightfields",
     )
     parser.add_argument("--gamepad", type=int, choices=range(1, 17), default=1)
     parser.add_argument(
@@ -483,6 +500,8 @@ def main(argv: list[str] | None = None) -> int:
                 parser.error("--replay uses the recorded stair exit")
             if args.continuous_stair_top:
                 parser.error("--replay uses the recorded stair top")
+            if args.original_contacts:
+                parser.error("--replay uses the recorded contact settings")
             replay_session(
                 args.replay, args.output or args.replay / "replay", cache, not args.no_video
             )
@@ -536,6 +555,7 @@ def main(argv: list[str] | None = None) -> int:
                 split,
                 stair_descent=args.stair_exit != "drop",
                 continuous_stair_top=args.continuous_stair_top,
+                original_contacts=args.original_contacts,
             )
             for terrain in terrain_order(start, split)
         ]

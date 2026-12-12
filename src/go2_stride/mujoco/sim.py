@@ -25,6 +25,8 @@ from go2_stride.robot import (
     GO2_STANDING_JOINT_POS_RAD,
 )
 
+STAIR_CLEARANCE_SITE = "stride_stair_clearance"
+
 
 @dataclass(frozen=True)
 class StepTelemetry:
@@ -149,6 +151,9 @@ class Go2MuJoCoSim:
 
     def last_obstacle_far_x_m(self) -> float:
         """Return the far edge of the generated blocks or stair treads."""
+        marker = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, STAIR_CLEARANCE_SITE)
+        if marker >= 0:
+            return float(self.data.site_xpos[marker, 0])
         edges = [
             float(self.data.geom_xpos[geom_id, 0] + abs(world_x) @ self.model.geom_size[geom_id])
             for geom_id, world_x in enumerate(self.data.geom_xmat[:, :3])

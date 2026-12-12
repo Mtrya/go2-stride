@@ -243,7 +243,9 @@ def extract_checkpoint(preset: Preset, archive: Path, checkpoint: Path) -> None:
                     shutil.copyfileobj(contents, destination)
 
 
-def terrain_recipe(kind: str, split: str, *, stair_descent: bool = True) -> dict:
+def terrain_recipe(
+    kind: str, split: str, *, stair_descent: bool = True, continuous_stair_top: bool = False
+) -> dict:
     from go2_stride.mujoco.terrain import TERRAIN_SETS
 
     parameters, seed = TERRAIN_SETS[split]
@@ -256,6 +258,8 @@ def terrain_recipe(kind: str, split: str, *, stair_descent: bool = True) -> dict
     }
     if kind == "stairs" and stair_descent:
         recipe["stair_descent"] = True
+    if kind == "stairs" and continuous_stair_top:
+        recipe["continuous_stair_top"] = True
     return recipe
 
 
@@ -283,6 +287,7 @@ def prepare_scene(cache: Path, recipe: dict) -> Path:
             parameter_overrides=recipe["parameters"],
             # Recordings made before stepped exits used the vertical drop.
             stair_descent=recipe.get("stair_descent", False),
+            continuous_stair_top=recipe.get("continuous_stair_top", False),
         )
         try:
             staging.rename(target)
@@ -445,6 +450,11 @@ def main(argv: list[str] | None = None) -> int:
         choices=("steps", "drop"),
         help="Leave the stair platform via steps (default) or the original vertical drop",
     )
+    parser.add_argument(
+        "--continuous-stair-top",
+        action="store_true",
+        help="Use one collision box for the highest tread and landing on stairs",
+    )
     parser.add_argument("--gamepad", type=int, choices=range(1, 17), default=1)
     parser.add_argument(
         "--record",
@@ -471,6 +481,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.replay:
             if args.stair_exit:
                 parser.error("--replay uses the recorded stair exit")
+            if args.continuous_stair_top:
+                parser.error("--replay uses the recorded stair top")
             replay_session(
                 args.replay, args.output or args.replay / "replay", cache, not args.no_video
             )
@@ -519,7 +531,12 @@ def main(argv: list[str] | None = None) -> int:
         print("Use number keys or gamepad shoulders to shift. Hold C/B to crouch when supported.")
         print("Use --record DIRECTORY to save a session for video replay.")
         recipes = [
-            terrain_recipe(terrain, split, stair_descent=args.stair_exit != "drop")
+            terrain_recipe(
+                terrain,
+                split,
+                stair_descent=args.stair_exit != "drop",
+                continuous_stair_top=args.continuous_stair_top,
+            )
             for terrain in terrain_order(start, split)
         ]
         scene_dirs = [prepare_scene(cache, recipe) for recipe in recipes]

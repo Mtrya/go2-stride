@@ -13,6 +13,7 @@ import numpy as np
 from go2_stride.assets import MUJOCO_MENAGERIE_COMMIT, default_go2_scene_path
 from go2_stride.interface import COMMAND_LIMITS
 from go2_stride.mujoco.eval import DEFAULT_EVAL_SCHEDULE, CommandSegment
+from go2_stride.mujoco.sim import STAIR_CLEARANCE_SITE
 
 
 @dataclass(frozen=True)
@@ -298,9 +299,39 @@ def _add_stair_descent(
     return [*boxes, *descent], platform_end + len(descent) * params.stair_tread_m + 0.35
 
 
-def stair_round_trip_course(
-    params: TerrainParameters, seed: int
-) -> tuple[list[TerrainBox], float]:
+def _join_stair_top(
+    world: ET.Element, boxes: list[TerrainBox], stair_count: int
+) -> list[TerrainBox]:
+    """Remove the internal contact faces between the highest tread and the landing."""
+    steps, platform = boxes[:stair_count], boxes[stair_count]
+
+    def far_x(box: TerrainBox) -> float:
+        return box.center_m[0] + box.half_size_m[0]
+
+    # Clearance refers to the original treads, including on a mirrored downhill course.
+    edge = max(steps, key=far_x)
+    ET.SubElement(
+        world,
+        "site",
+        {
+            "name": STAIR_CLEARANCE_SITE,
+            "pos": f"{far_x(edge)} 0 {edge.center_m[2] + edge.half_size_m[2]}",
+            "size": "0.001",
+            "rgba": "0 0 0 0",
+        },
+    )
+    top = (steps[-1], platform)
+    left = min(box.center_m[0] - box.half_size_m[0] for box in top)
+    right = max(map(far_x, top))
+    joined = replace(
+        platform,
+        center_m=((left + right) / 2, *platform.center_m[1:]),
+        half_size_m=((right - left) / 2, *platform.half_size_m[1:]),
+    )
+    return [*steps[:-1], joined, *boxes[stair_count + 1 :]]
+
+
+def stair_round_trip_course(params: TerrainParameters, seed: int) -> tuple[list[TerrainBox], float]:
     """Return an ascending stair course followed by a stepped descent in the same lane."""
     boxes, _ = terrain_course("stairs", params, seed)
     return _add_stair_descent(boxes, params)
@@ -336,6 +367,7 @@ def generate_terrain(
     parameter_overrides: dict | None = None,
     descending: bool = False,
     stair_descent: bool = False,
+    continuous_stair_top: bool = False,
 ) -> Path:
     """Make a portable scene directory with the pinned model, scenario data, and schedules."""
     if kind not in KINDS:
@@ -344,6 +376,8 @@ def generate_terrain(
         raise ValueError(f"Unknown terrain set {split!r}")
     if stair_descent and (kind != "stairs" or descending):
         raise ValueError("A descent after climbing requires an ascending stair course")
+    if continuous_stair_top and kind != "stairs":
+        raise ValueError("A continuous stair top requires stairs")
     params, default_seed = TERRAIN_SETS[split]
     params = replace(params, **(parameter_overrides or {}))
     seed = default_seed if seed is None else seed
@@ -358,6 +392,8 @@ def generate_terrain(
         if stair_descent:
             boxes, route_goal = _add_stair_descent(boxes, params)
     world = scene.getroot().find("worldbody")
+    if continuous_stair_top:
+        boxes = _join_stair_top(world, boxes, params.stair_count)
     for box in boxes:
         _add_box(world, box)
     if kind in ROUGH_KINDS:
@@ -388,6 +424,8 @@ def generate_terrain(
     }
     if descending:
         metadata["spawn_surface_height_m"] = spawn_surface
+    if continuous_stair_top:
+        metadata["continuous_stair_top"] = True
     (directory / "terrain.json").write_text(json.dumps(metadata, indent=2) + "\n")
     for filename, commands in (("regular.json", regular), ("extreme.json", extreme)):
         (directory / filename).write_text(
@@ -403,10 +441,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split", choices=TERRAIN_SETS, default="development")
     parser.add_argument("--seed", type=int, help="Override the split's terrain seed")
     parser.add_argument("--parameters", type=Path, help="JSON overrides for the terrain dimensions")
+    parser.add_argument(
+        "--continuous-stair-top",
+        action="store_true",
+        help="Use one collision box for the highest tread and landing on stairs",
+    )
     args = parser.parse_args(argv)
+    if args.continuous_stair_top and args.kind != "stairs":
+        parser.error("--continuous-stair-top requires stairs")
     overrides = json.loads(args.parameters.read_text()) if args.parameters else None
     path = generate_terrain(
-        args.output, args.kind, args.split, seed=args.seed, parameter_overrides=overrides
+        args.output,
+        args.kind,
+        args.split,
+        seed=args.seed,
+        parameter_overrides=overrides,
+        continuous_stair_top=args.continuous_stair_top,
     )
     print(path)
     return 0

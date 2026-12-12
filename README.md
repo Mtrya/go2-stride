@@ -32,6 +32,8 @@ On a headless machine, `--smoke-steps 20` runs a short real-simulation check ins
 
 The live stairs scene uses the stepped descent from the straight-through test. Choose `--stair-exit drop` to reproduce the original platform edge. Recordings replay their original geometry, including older sessions with the drop. In [third-gear trials](docs/experiments/third-gear-cruise.md), the same policy cleared the stepped exit twice and fell at the 480 mm drop both times. Starting immediately could still leave it stuck on the ascent.
 
+To try a continuous landing, use `uv run --locked go2-demo --terrain stairs --continuous-stair-top`. This joins the highest tread and the level platform into a single collision box to prevent [foot trapping at the seam](docs/experiments/standing-action-reference.md). The same option works with `go2-mujoco-terrain stairs`. The clearance line stays at the original tread edge. Recordings retain the selected surface. Standard acceptance and old recordings still use separate boxes.
+
 Drive with `W/S` (forward), `A/D` (lateral), `Q/E` (turn), `1`–`4` (forward gears), `Shift` (precision), `Space` (stop), `C` (crouch when supported), `R` (reset), and `Tab` (cycle terrain), or a gamepad. The full mapping is in [Live teleoperation](#live-teleoperation).
 
 ## What the policies do today

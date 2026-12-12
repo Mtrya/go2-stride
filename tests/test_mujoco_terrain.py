@@ -13,6 +13,7 @@ import torch
 
 from go2_stride.interface import ControlConfig
 from go2_stride.mujoco.eval import CommandSegment, main
+from go2_stride.mujoco.height_sensor import MuJoCoHeightSensor
 from go2_stride.mujoco.sim import Go2MuJoCoSim
 from go2_stride.mujoco.terrain import KINDS, TERRAIN_SETS, generate_terrain
 from go2_stride.rl.policy import ActorCritic, save_policy
@@ -81,6 +82,68 @@ def test_generated_scene_has_expected_surfaces_and_advances(tmp_path, kind, spli
     telemetry = sim.step_joint_targets(GO2_STANDING_JOINT_POS_RAD, n_substeps=100)
     assert telemetry.is_finite
     assert telemetry.sim_time_s == pytest.approx(100 * sim.dt_s)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"stair_descent": True},
+        {"descending": True},
+        {"parameter_overrides": {"stair_count": 1, "stair_tread_m": 0.31}},
+    ],
+)
+def test_continuous_top_preserves_stair_profile_and_clearance(tmp_path, options) -> None:
+    def measure(continuous):
+        scene = generate_terrain(
+            tmp_path / str(continuous),
+            "stairs",
+            "rough-development",
+            continuous_stair_top=continuous,
+            **options,
+        )
+        metadata = json.loads(scene.with_name("terrain.json").read_text())
+        assert metadata.pop("continuous_stair_top", False) is continuous
+        sim = Go2MuJoCoSim(scene)
+        sim.reset_to_standing()
+        sensor = MuJoCoHeightSensor(sim, ((0.0, 0.0),))
+        xy = np.array([(x, y) for x in np.arange(-1.5, 4.8, 0.017) for y in (0, 0.99, 1.01)])
+        return metadata, sim.last_obstacle_far_x_m(), sensor.surface_heights(xy, ray_z_m=1.0)
+
+    original, edge, heights = measure(False)
+    joined, new_edge, new_heights = measure(True)
+    assert joined == original
+    assert new_edge == pytest.approx(edge)
+    np.testing.assert_allclose(new_heights, heights, rtol=0, atol=1e-12)
+
+
+def test_continuous_top_requires_stairs(tmp_path) -> None:
+    with pytest.raises(ValueError):
+        generate_terrain(tmp_path / "ramp", "ramp", continuous_stair_top=True)
+
+
+def test_continuous_top_removes_opposing_contacts_at_the_landing(tmp_path) -> None:
+    def contact_normals(continuous):
+        scene = generate_terrain(
+            tmp_path / str(continuous),
+            "stairs",
+            "rough-development",
+            continuous_stair_top=continuous,
+        )
+        sim = Go2MuJoCoSim(scene)
+        sim.reset_to_standing()
+        foot = sim.model.geom("FR").id
+        # Place the sphere at the trapped forefoot coordinates from the third-gear replay.
+        sim.data.qpos[[0, 2]] += [1.61012, 0.46849] - sim.data.geom_xpos[foot, [0, 2]]
+        mujoco.mj_forward(sim.model, sim.data)
+        return sorted(
+            tuple(contact.frame[:3] * (-1 if contact.geom[0] == foot else 1))
+            for contact in sim.data.contact
+            if foot in contact.geom
+        )
+
+    np.testing.assert_allclose(contact_normals(False), [(-1, 0, 0), (1, 0, 0)])
+    np.testing.assert_allclose(contact_normals(True), [(0, 0, 1)])
 
 
 def test_obstacles_are_reproducible_for_the_same_seed(tmp_path) -> None:

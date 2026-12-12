@@ -115,3 +115,33 @@ PYTHONPATH=src:. uv run --locked python "$fixture/stop_window_preview.py" \
 | 处理 0200 | 遮蔽 | 86% | 2 | 0.747 | 0.062 |
 
 四条回放都完成路线且没有摔倒，真实前视复跑与各自全套验收的三份 CSV 字节一致。停步窗填平前视使两份权重的着地质量下降，在发布 0400 上尤其明显。当前障碍停步的后续定位保留真实前视，优先核查同一种入停位置下的制动和足端支撑。该结论适用于这个网格替换、两份权重和固定开发障碍。 [完整轨迹与脚本](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-obstacle-stop-window-preview.tar.gz)
+
+## 入停水平速度配对
+
+[#606](https://github.com/Mtrya/go2-stride/issues/606) 检查减小入停水平速度能否让失败的权重恢复停稳。固定开发障碍（seed 4919）、发布 0400、位置处理 0200，以及在原停点通过的对照 0100。三份权重入停前的世界系水平速率依次是 0.547、0.400、0.534 m/s。Linux CPU、MuJoCo 4.1.0，评估器提交 `8a20448a3e0b2a5837d313e8bdada74edee83037`。
+
+在 2.30 s 发出首条零指令时，仅将浮动基座的两个世界系水平速度分量乘以 1、0.5 或 0，一次性修改仿真初值。各支入停前的机身和足端轨迹、位姿、关节速度、上次动作和求解器热启动量相同，首条零指令算出的动作也相同。所有分支全程使用真实前视，按原协议对 2.30–4.30 s 的后半段评分。100% 分支的三份 CSV 分别与此前独立验收逐字节一致。 [原始轨迹、权重摘要和复跑脚本](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-obstacle-braking-pair.tar.gz)
+
+| 权重 | 速度保留 | 四足着地 | 抬脚次数 | 关节速度 RMS（rad/s） | 支撑足滑移 P95（m/s） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 发布 0400 | 100% | 84% | 2 | 0.669 | 0.098 |
+| 发布 0400 | 50% | 0% | 10 | 2.887 | 0.577 |
+| 发布 0400 | 0% | 0% | 10 | 2.955 | 0.663 |
+| 处理 0200 | 100% | 90% | 1 | 0.409 | 0.042 |
+| 处理 0200 | 50% | 92% | 1 | 0.589 | 0.029 |
+| 处理 0200 | 0% | 0% | 2 | 0.116 | 0.003 |
+| 对照 0100 | 100% | 100% | 0 | 0.216 | 0.034 |
+| 对照 0100 | 50% | 100% | 0 | 0.733 | 0.242 |
+| 对照 0100 | 0% | 2% | 10 | 2.484 | 0.493 |
+
+九条回放都完成路线且无摔倒。只有未改速度的对照 0100 通过停稳判据。处理 0200 速度减半时四足着地增加 2 个百分点，但关节速度上升，抬脚次数不变。将其入停速度清零后，两只后足在整个评分窗都未着地，尽管机身水平速度 RMS 已降至 0.009 m/s。对照 0100 减半后保持四足着地，但关节速度和支撑滑移均超限。结果支持下一次定位保留真实前视并优先核查入停的足端支撑条件。结论限于该固定障碍和一次性的速度干预。
+
+从发布候选归档提取 `go2-570-local-rerun/570-rerun/full/policy-0400.pt`。处理 0200 和对照 0100 分别来自上节配对归档的 `go2-obstacle-placement-formal-placement/policy-0200.pt` 和 `go2-obstacle-placement-formal-control/policy-0100.pt`。 [发布候选归档](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-570-local-rerun.tar.gz)
+
+```bash
+git switch --detach 8a20448a3e0b2a5837d313e8bdada74edee83037
+fixture=/path/to/extracted-archive
+PYTHONPATH=src:. uv run --locked python "$fixture/braking_pair.py" \
+    /path/to/released/policy-0400.pt /path/to/placement/policy-0200.pt \
+    /path/to/control/policy-0100.pt /path/to/new-result
+```

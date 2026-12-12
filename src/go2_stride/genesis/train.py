@@ -47,6 +47,20 @@ def _command_step_counts(commands: torch.Tensor) -> dict[str, int]:
     return dict(zip(labels, counts, strict=True))
 
 
+def _crossing_reference_targets(
+    commands: torch.Tensor,
+    crossing_envs: torch.Tensor,
+    min_speed_m_s: float,
+    initial_actions: torch.Tensor,
+    crossing_actions: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Replace labels for straight terrain crossings within the same motion loss."""
+    straight = commands[..., 1:].eq(0).all(dim=-1)
+    selected = crossing_envs & straight & (commands[..., 0] >= min_speed_m_s)
+    targets = torch.where(selected.unsqueeze(-1), crossing_actions, initial_actions)
+    return targets, selected.sum()
+
+
 @dataclass(frozen=True)
 class TrainingConfig:
     num_envs: int = 1024
@@ -56,6 +70,7 @@ class TrainingConfig:
     seed: int = 1
     moving_reference_weight: float = 0.0
     standing_reference_weight: float = 0.0
+    crossing_reference_min_speed_m_s: float | None = None
 
     def __post_init__(self) -> None:
         if min(self.num_envs, self.iterations, self.rollout_steps, self.checkpoint_every) < 1:
@@ -68,6 +83,9 @@ class TrainingConfig:
             raise ValueError("Moving reference weight must be finite and nonnegative")
         if not isfinite(self.standing_reference_weight) or self.standing_reference_weight < 0:
             raise ValueError("Standing reference weight must be finite and nonnegative")
+        speed = self.crossing_reference_min_speed_m_s
+        if speed is not None and (not isfinite(speed) or speed <= 0):
+            raise ValueError("Crossing reference speed must be finite and positive")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -86,12 +104,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--moving-reference-weight",
         type=float,
-        help="Penalize bounded action changes from --init-policy during nonzero motion commands",
+        help="Fit nonzero motion commands to bounded reference actions (default: --init-policy)",
     )
     parser.add_argument(
+        "--auxiliary-reference-policy",
         "--standing-reference-policy",
         type=Path,
-        help="Frozen action teacher for settled nominal standing on flat ground",
+        help="Frozen teacher for settled flat standing or straight terrain crossings",
+    )
+    parser.add_argument(
+        "--crossing-reference-min-speed-m-s",
+        type=float,
+        help="Use the auxiliary teacher for straight non-flat motion at or above this speed",
     )
     parser.add_argument(
         "--standing-reference-weight",
@@ -146,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             "seed",
             "moving_reference_weight",
             "standing_reference_weight",
+            "crossing_reference_min_speed_m_s",
         )
         if getattr(args, field) is not None
     }
@@ -222,10 +247,16 @@ def main(argv: list[str] | None = None) -> int:
         initial_policy is None or args.init_forward_grid or policy_config.actor_history != "none"
     ):
         parser.error("Motion supervision requires a stateless --init-policy with the same inputs")
-    if bool(training.standing_reference_weight) != (args.standing_reference_policy is not None):
-        parser.error("Provide a standing reference policy and a positive weight together")
-    standing_teacher = None
-    if args.standing_reference_policy is not None:
+    crossing_speed = training.crossing_reference_min_speed_m_s
+    if crossing_speed is not None and (not training.moving_reference_weight or terrain is None):
+        parser.error("Crossing supervision requires terrain and a positive moving reference weight")
+    if crossing_speed is not None and crossing_speed > control.forward_speed_limit_m_s:
+        parser.error("Crossing reference speed exceeds the forward command limit")
+    use_standing = training.standing_reference_weight > 0
+    use_auxiliary = use_standing or crossing_speed is not None
+    if use_auxiliary != (args.auxiliary_reference_policy is not None):
+        parser.error("Provide an auxiliary teacher together with standing or crossing supervision")
+    if use_standing:
         if not environment.stand_nominal_pose or policy_config.actor_history != "none":
             parser.error("Standing supervision requires stand_nominal_pose and a stateless actor")
         if (
@@ -233,12 +264,14 @@ def main(argv: list[str] | None = None) -> int:
             and abs(environment.base_height_target_m - control.standing_height_target_m) > 1e-6
         ):
             parser.error("Fixed-height supervision requires the nominal standing height target")
-        with args.standing_reference_policy.open("rb") as checkpoint:
-            standing_sha256 = file_digest(checkpoint, "sha256").hexdigest()
+    auxiliary_teacher = None
+    if args.auxiliary_reference_policy is not None:
+        with args.auxiliary_reference_policy.open("rb") as checkpoint:
+            auxiliary_sha256 = file_digest(checkpoint, "sha256").hexdigest()
             checkpoint.seek(0)
-            standing_teacher, standing_control = load_policy(checkpoint)
-        if standing_teacher.config != policy_config or standing_control != control:
-            parser.error("The standing teacher must match the training policy and control")
+            auxiliary_teacher, auxiliary_control = load_policy(checkpoint)
+        if auxiliary_teacher.config != policy_config or auxiliary_control != control:
+            parser.error("The auxiliary teacher must match the training policy and control")
     if ppo_config.freeze_actor_normalizer and (
         initial_policy is None
         or args.init_forward_grid
@@ -292,8 +325,9 @@ def main(argv: list[str] | None = None) -> int:
         learner = PPO(policy.train(), ppo_config, reflection=reflection)
         rollout = RolloutBuffer(training.rollout_steps, env.num_envs, policy_config, env.device)
         sampled_commands = env.commands.new_empty((training.rollout_steps, *env.commands.shape))
-        if standing_teacher is not None:
-            standing_teacher.to(env.device).requires_grad_(False).eval()
+        if auxiliary_teacher is not None:
+            auxiliary_teacher.to(env.device).requires_grad_(False).eval()
+        if use_standing:
             sampled_standing = torch.empty_like(rollout.rewards, dtype=torch.bool)
             # Terrain kinds are fixed per environment even as courses advance.
             flat_envs = ~env.terrain.crossing if env.terrain is not None else None
@@ -325,9 +359,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.init_policy is not None:
             config["initial_checkpoint"] = args.init_policy.name
             config["initial_checkpoint_sha256"] = initial_checkpoint_sha256
-        if standing_teacher is not None:
-            config["standing_checkpoint"] = args.standing_reference_policy.name
-            config["standing_checkpoint_sha256"] = standing_sha256
+        if use_standing:
+            config["standing_checkpoint"] = args.auxiliary_reference_policy.name
+            config["standing_checkpoint_sha256"] = auxiliary_sha256
+        if crossing_speed is not None:
+            config["crossing_checkpoint"] = args.auxiliary_reference_policy.name
+            config["crossing_checkpoint_sha256"] = auxiliary_sha256
         if sagittal_augmentation:
             config["ppo"]["sagittal_augmentation"] = True
         if env.terrain is not None:
@@ -345,9 +382,7 @@ def main(argv: list[str] | None = None) -> int:
             # A window state holds past observations, so mirror every frame. It is
             # all zeros at initialization, but reflecting explicitly keeps the two
             # rollouts consistent if that ever changes.
-            mirrored_actor_state = reflection.actor(
-                policy.initial_actor_state((env.num_envs,))
-            )
+            mirrored_actor_state = reflection.actor(policy.initial_actor_state((env.num_envs,)))
         else:
             # A learned GRU state has no fixed left/right coordinate transform.
             mirrored_actor_state = policy.initial_actor_state((env.num_envs,))
@@ -374,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
                                 reflection.actor(actor_obs), mirrored_actor_state
                             )
                         outcome = env.step(sample.action)
-                        if standing_teacher is not None:
+                        if use_standing:
                             # Use the just-completed transition, before resets or command changes.
                             sampled_standing[step].copy_(outcome.nominal_pose_eligible)
                         if sampled_obstacle_onsets is not None:
@@ -397,21 +432,34 @@ def main(argv: list[str] | None = None) -> int:
 
                 count = training.rollout_steps * env.num_envs
                 supervision = {}
+                if auxiliary_teacher is not None:
+                    auxiliary_actions = auxiliary_teacher(rollout.actor_obs)
                 if reference is not None:
+                    motion_actions = reference(rollout.actor_obs)
+                    if crossing_speed is not None:
+                        motion_actions, crossing_samples = _crossing_reference_targets(
+                            sampled_commands,
+                            env.terrain.crossing,
+                            crossing_speed,
+                            motion_actions,
+                            auxiliary_actions,
+                        )
                     supervision["actor_supervision"] = ActorSupervision(
-                        actions=reference(rollout.actor_obs),
+                        actions=motion_actions,
                         selected=sampled_commands.ne(0).any(dim=-1),
                         weight=training.moving_reference_weight,
                     )
-                if standing_teacher is not None:
+                if use_standing:
                     if flat_envs is not None:
                         sampled_standing.logical_and_(flat_envs)
                     supervision["standing_reference"] = ActorSupervision(
-                        actions=standing_teacher(rollout.actor_obs),
+                        actions=auxiliary_actions,
                         selected=sampled_standing,
                         weight=training.standing_reference_weight,
                     )
                 metrics = learner.update(rollout, **supervision)
+                if crossing_speed is not None:
+                    metrics["crossing_reference_samples"] = crossing_samples.item()
                 metrics.update(
                     iteration=iteration,
                     mean_reward=rollout.rewards.mean().item(),

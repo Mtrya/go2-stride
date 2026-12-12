@@ -181,6 +181,7 @@ def cases(split: str) -> dict[str, Case | dict[str, Case]]:
                 ("full-stick", CommandSegment(3, 2, 0.5, 1.5)),
             ),
             extreme=True,
+            scene_overrides=terrain["stairs"].scene_overrides,
         ),
         # Same ramp course and gates with the landing platform extended, so ramp
         # tracking is reported separately from the 169 mm drop at the platform edge.

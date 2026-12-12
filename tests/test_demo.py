@@ -241,6 +241,35 @@ def test_latest_rejects_a_marker_without_a_valid_digest(demo, monkeypatch, tmp_p
         demo.resolve_latest(tmp_path / "cache")
 
 
+def test_stair_exit_uses_distinct_scenes_and_preserves_recorded_drops(demo, tmp_path):
+    stairs = demo.terrain_recipe("stairs", "rough-development")
+    legacy = {key: value for key, value in stairs.items() if key != "stair_descent"}
+    drop = demo.prepare_scene(tmp_path, legacy)
+    descent = demo.prepare_scene(tmp_path, stairs)
+    assert (
+        demo.prepare_scene(
+            tmp_path, demo.terrain_recipe("stairs", "rough-development", stair_descent=False)
+        )
+        == drop
+    )
+    assert descent != drop
+
+    def stair_heights(scene):
+        model = Go2MuJoCoSim(scene / "scene.xml").model
+        return [
+            geom.pos[2] + geom.size[2]
+            for geom in (model.geom(i) for i in range(model.ngeom))
+            if geom.name.startswith("stride_descent_")
+        ]
+
+    assert stair_heights(drop) == []
+    assert stair_heights(descent) == pytest.approx([0.36, 0.24, 0.12])
+    assert json.loads((drop / "terrain.json").read_text())["route_goal_x_m"] == pytest.approx(1.81)
+    assert json.loads((descent / "terrain.json").read_text())["route_goal_x_m"] == pytest.approx(
+        4.68
+    )
+
+
 @pytest.mark.parametrize("video", [False, True], ids=["headless", "video"])
 def test_demo_assembles_four_scenes_and_replays_local_commands(demo, monkeypatch, tmp_path, video):
     cache_root = tmp_path / "cache"

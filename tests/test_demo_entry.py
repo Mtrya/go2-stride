@@ -27,8 +27,9 @@ def test_default_and_alias_terrain_dispatch(monkeypatch, tmp_path, capsys):
         return checkpoint
 
     monkeypatch.setattr(demo, "preset_checkpoint", resolve)
-    monkeypatch.setattr(demo, "terrain_recipe", lambda kind, split: (kind, split))
-    monkeypatch.setattr(demo, "prepare_scene", lambda cache, recipe: Path(*recipe[::-1]))
+    monkeypatch.setattr(
+        demo, "prepare_scene", lambda cache, recipe: Path(recipe["split"], recipe["terrain"])
+    )
     monkeypatch.setattr(demo, "live_demo", lambda weight, live: 0)
     monkeypatch.setattr(
         demo, "smoke_demo", lambda weight, scenes, steps: verified.append((weight, scenes, steps))

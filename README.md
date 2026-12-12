@@ -17,6 +17,8 @@ The first launch fetches the current recommended policy from a GitHub release an
 ```sh
 uv run --locked go2-demo --policy proprioceptive      # the proprioceptive line
 uv run --locked go2-demo --policy perceptive --terrain rough
+uv run --locked go2-demo --terrain stairs              # climb, cross the platform and descend
+uv run --locked go2-demo --terrain stairs --stair-exit drop
 uv run --locked go2-demo --list                       # available policies and scenes
 ```
 
@@ -27,6 +29,8 @@ uv run --locked go2-demo --replay runs/my-demo --no-video
 ```
 
 On a headless machine, `--smoke-steps 20` runs a short real-simulation check instead of opening the viewer.
+
+The live stairs scene uses the stepped descent from the straight-through test. Choose `--stair-exit drop` to reproduce the original platform edge. Recordings replay their original geometry, including older sessions with the drop. In [third-gear trials](docs/experiments/third-gear-cruise.md), the same policy cleared the stepped exit twice and fell at the 480 mm drop both times. Starting immediately could still leave it stuck on the ascent.
 
 Drive with `W/S` (forward), `A/D` (lateral), `Q/E` (turn), `1`–`4` (forward gears), `Shift` (precision), `Space` (stop), `C` (crouch when supported), `R` (reset), and `Tab` (cycle terrain), or a gamepad. The full mapping is in [Live teleoperation](#live-teleoperation).
 

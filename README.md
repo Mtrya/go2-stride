@@ -1,27 +1,36 @@
 # Go2 Stride
 
-Train a Unitree Go2 controller with PPO in Genesis World and drive the same checkpoint in MuJoCo. The default policy uses a forward height grid. A second policy runs on commands and proprioception alone.
+Train a Unitree Go2 quadruped controller from scratch with self-implemented PPO in **Genesis World**, then run the exact same checkpoint zero-shot in **MuJoCo** — both in a fixed 21-case acceptance suite and an interactive keyboard/gamepad teleop viewer.
 
-[Technical report (中文)](docs/technical-report.md) · [Controls](#live-teleoperation) · [Evaluation](tools/README.md#run-the-mujoco-acceptance-suite) · [Training options](docs/training.md)
+[Technical report (中文)](docs/technical-report.md) · [Controls](#live-teleoperation) · [Experiments](docs/experiments/README.md) · [Configs](configs/README.md) · [Evaluation](tools/README.md#run-the-mujoco-acceptance-suite) · [Training options](docs/training.md)
 
-The [final two training runs](docs/experiments/final-continuation.md) improved standing symmetry and stair descent. Candidate 7200 lost a forward-push case and passed 15/21 held-out tests against 17/21 for 0400. **0400 remains the default.**
+![Default perceptive 0400 sprinting at 2.8 m/s in MuJoCo with four-foot contact trace](docs/assets/0400-sprint.png)
+
+## Published Policies
+
+| Preset | Command | Sensors | Official Dev / Held-out (orig. contacts) | Highlights & Trade-offs |
+| --- | --- | --- | ---: | --- |
+| **`perceptive` (default, `0400`)** | `uv run --locked go2-demo` | Proprioception + 16 × 10 forward height grid | **20/21** / **17/21** | Highest official acceptance score; `24/24` zero-fall on demo stairs/rough/rubble; crouching (`0.9 mm` RMSE) & `2.8 m/s` sprint. Hind legs squat slightly at rest; obstacle-platform stopping remains hard. |
+| **`perceptive-clean-7200`** | `uv run --locked go2-demo --policy perceptive-clean-7200` | Proprioception + 16 × 10 forward height grid | 18/22 / 15/21 | Zero-teacher clean-curriculum policy: level upright standing (`-97%` calf-angle gap), `24%` flight-phase sprint, `19/20` five-speed demo traversal, `24/25` independent adversarial stress test (`stairs-down-2.0`, `obstacles-up-1.5`, `rough-up-1.8`). |
+| **`proprioceptive` (`v3`)** | `uv run --locked go2-demo --policy proprioceptive` | Proprioception only | 11/21 / 8/21 | Frozen pure-proprioceptive baseline: standing, walk-to-trot, crouch (`6.2 mm` RMSE), ramp/rough, high-speed turns, and `2.8 m/s` sprint-stop. |
 
 ## Try the current policy
 
-Run this on a desktop with the GitHub CLI signed in to this repository:
+Run on a desktop with the [GitHub CLI](https://cli.github.com/) installed:
 
 ```sh
 uv run --locked go2-demo
 ```
 
-The first launch fetches the current recommended policy from a GitHub release and verifies its SHA-256; later launches reuse the cached checkpoint and scenes. The terminal prints the policy's source, digest, command limits, and controls before the MuJoCo viewer opens. Common switches:
+The first launch fetches the recommended policy from a GitHub release and verifies its SHA-256; later launches reuse the cached checkpoint and scenes. The terminal prints the policy's source, digest, command limits, and controls before the MuJoCo viewer opens. Common switches:
 
 ```sh
-uv run --locked go2-demo --policy proprioceptive      # the proprioceptive line
+uv run --locked go2-demo --policy perceptive-clean-7200 # zero-teacher upright-stance perceptive policy
+uv run --locked go2-demo --policy proprioceptive        # pure-proprioceptive v3 baseline
 uv run --locked go2-demo --policy perceptive --terrain rough
-uv run --locked go2-demo --terrain stairs              # climb, cross the platform and descend
+uv run --locked go2-demo --terrain stairs               # climb, cross the platform and descend
 uv run --locked go2-demo --terrain stairs --stair-exit drop
-uv run --locked go2-demo --list                       # available policies and scenes
+uv run --locked go2-demo --list                         # available policies and scenes
 ```
 
 With no arguments, the demo selects the newest GitHub Release carrying a `go2-demo.json` marker. If it cannot check GitHub, it uses the last resolved release or, on a machine without that record, the pinned `default` in [demo_presets.toml](src/go2_stride/demo_presets.toml). Offline use requires the selected checkpoint and robot assets to be cached. Run `uv run --locked go2-demo --policy perceptive --smoke-steps 20` online to prepare the current pinned checkpoint.
@@ -143,8 +152,10 @@ Both `--trace-out` and `go2-demo --record` save each control tick's commands and
 
 ## Documentation
 
-- [GOAL.md](GOAL.md) — deliverables and acceptance criteria
-- [docs/experiments](docs/experiments/) — configuration, measurements, and results for every run
-- [docs/research](docs/research/README.md) — source-paper notes by research question
-- [tools/README.md](tools/README.md) — acceptance suite, paired pre-contact comparison, push-recovery scoring, and other analysis tools
+- [docs/technical-report.md](docs/technical-report.md) — full technical report (system architecture, sim2sim results, research tracks, and engineering lessons)
+- [docs/experiments/README.md](docs/experiments/README.md) — curated index of milestone experiments and reproducible records
+- [configs/README.md](configs/README.md) — canonical training configs for published policies and ablations
+- [docs/research/README.md](docs/research/README.md) — primary-source literature notes by research question
+- [tools/README.md](tools/README.md) — acceptance suite, paired pre-contact comparison, push-recovery scoring, and analysis tools
+- [GOAL.md](GOAL.md) — project deliverables and acceptance criteria
 - [Releases](https://github.com/Mtrya/go2-stride/releases) — published weights (with SHA-256), configs, logs, and videos for every experiment

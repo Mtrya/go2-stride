@@ -1,19 +1,10 @@
 # Keep this fallback in sync with the approved go2-demo.json marker.
 # It applies only when neither latest nor a previous resolution is available.
-default = "perceptive-rough-0400"
+default = "perceptive-clean-7200"
 
 [aliases]
-perceptive = "perceptive-rough-0400"
+perceptive = "perceptive-clean-7200"
 proprioceptive = "proprioceptive-v3"
-
-[presets.perceptive-rough-0400]
-release_tag = "go2-570-local-rerun"
-asset = "go2-570-local-rerun.tar.gz"
-checkpoint = "go2-570-local-rerun/570-rerun/full/policy-0400.pt"
-sha256 = "c53474fdd13bc56afd36e20f6b30fe5ecad297211f38c44cbb17c449890634e2"
-terrain = "flat"
-split = "rough-development"
-description = "Default perceptive 0400 (20/21 dev, 17/21 held-out) with forward height sensing, crouching, and forward commands up to 2.8 m/s. Stopping on obstacles remains difficult."
 
 [presets.perceptive-clean-7200]
 release_tag = "go2-570-local-rerun"
@@ -22,16 +13,16 @@ checkpoint = "go2-final-7200.pt"
 sha256 = "3814059cc4d28db1cb342977b5c7e81bb73d2d7707c636567dbfa4941435ce48"
 terrain = "flat"
 split = "rough-development"
-description = "Zero-teacher clean-curriculum perceptive 7200 with level upright standing, 24% flight-phase sprint, and 19/20 five-speed demo traversal (18/22 dev, 15/21 held-out)."
+description = "Default zero-teacher clean-curriculum perceptive policy (7200): level upright standing, 24% flight-phase sprint up to 2.8 m/s, crouching, 19/20 five-speed demo traversal, and 24/25 adversarial stress test."
 
-[presets.perceptive-terrain-command]
-release_tag = "go2-perceptive-terrain-commands"
-asset = "perception-terrain-command-results.tar.gz"
-checkpoint = "perception-terrain-command-control/policy-0100.pt"
-sha256 = "852a387c94ce5d8094fe238e6a59f0a5874caebc894269b337437d8163987e94"
+[presets.perceptive-rough-0400]
+release_tag = "go2-570-local-rerun"
+asset = "go2-570-local-rerun.tar.gz"
+checkpoint = "go2-570-local-rerun/570-rerun/full/policy-0400.pt"
+sha256 = "c53474fdd13bc56afd36e20f6b30fe5ecad297211f38c44cbb17c449890634e2"
 terrain = "flat"
 split = "rough-development"
-description = "Forward height perception, height commands, and speeds up to 2.0 m/s. Development policy with limits on obstacle crossing and stopping on terrain."
+description = "Earlier perceptive baseline (0400) preserved for comparison: 20/21 dev and 17/21 held-out on original contacts, with slight hind-leg squat at rest."
 
 [presets.proprioceptive-v3]
 release_tag = "go2-556-proprio-v3"
@@ -40,53 +31,4 @@ checkpoint = "policy-1600.pt"
 sha256 = "5dae5c71fbeaa2b0a9726b68e4d0edb71b0e769cc283bf0eeb017c25c864b8da"
 terrain = "flat"
 split = "rough-development"
-description = "Frozen proprioceptive v3 baseline: standing, diagonal trot, crouch and running commands up to 2.8 m/s. Terrain and combined-command tracking remain limited."
-
-[presets.proprioceptive-run-rough]
-release_tag = "go2-proprioceptive-kinematic-height"
-asset = "go2-proprioceptive-run-rough.pt"
-checkpoint = "go2-proprioceptive-run-rough.pt"
-sha256 = "45cd2f51e9d83db1f1745b4927ecc08c5275d19da6a6b925267f3d1fe8856aa4"
-terrain = "flat"
-split = "rough-development"
-description = "Proprioceptive development policy with height commands and running. Complex terrain and full crouch tracking remain in development."
-
-[presets.four-layout-run]
-release_tag = "go2-four-layout-running"
-asset = "running-policy.tar.gz"
-checkpoint = "running/policy.pt"
-sha256 = "acf4fe74f133334611a513ec7c7d4326e2092ae96c6d9420d1110b2764e99564"
-terrain = "flat"
-description = "Four-terrain driving with four forward gears and a 1.50 m/s running command."
-
-[presets.four-layout]
-release_tag = "obstacle-layout-main-candidate-l4"
-asset = "layout-4-evidence.tar.gz"
-checkpoint = "layout-4/training/policy-0060.pt"
-sha256 = "8a878045823f16717075839104eff9f8bf89534c640df90c256cdae2a9f288ab"
-terrain = "flat"
-description = "Four-terrain proprioceptive candidate for speed changes, turns, stops, and crossing terrain."
-
-[presets.forward-stop]
-release_tag = "flat-ground-forward-stop"
-asset = "flat-ground-forward-stop.tar.gz"
-checkpoint = "flat-ground-forward-stop/training/stop/policy-0200.pt"
-sha256 = "1bc88eb24acb93998f76e8fa41d0a8c06d0ca6817b3ee5d45c5d90b7de3f9885"
-terrain = "flat"
-description = "Development checkpoint for forward motion, stopping and restarting on flat ground. Other axes and terrain remain limited."
-
-[presets.flat-walking]
-release_tag = "flat-ground-walking"
-asset = "flat-ground-walking.tar.gz"
-checkpoint = "retain-forward/policy-0200.pt"
-sha256 = "21bfb6907ee2648da1e648cba7e119a5ca0e667096d4ceea660f27dda5c13e69"
-terrain = "flat"
-description = "Development checkpoint for steady forward walking. Stop and other axes may drift."
-
-[presets.rough-pilot]
-release_tag = "rough-terrain-balanced-commands"
-asset = "rough-terrain-balanced-commands.tar.gz"
-checkpoint = "rough-terrain-balanced-commands/training/policy-0150.pt"
-sha256 = "905fb30e3d54d19b11977a431b18b70c7faaba803840145823c389e29e477f21"
-terrain = "ramp"
-description = "Development terrain pilot. Crossing depends on speed and scene. Try low forward input."
+description = "Frozen pure-proprioceptive v3 baseline: standing, diagonal trot, crouch, and running commands up to 2.8 m/s without elevation sensing."

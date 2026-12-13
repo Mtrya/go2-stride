@@ -26,7 +26,6 @@ from go2_stride.genesis.terrain_rewards import (
     climb_posture_scales,
     climb_terrain_mask,
     crossing_progress_gate,
-    exit_landing_reward,
     feet_stumble_mask,
 )
 from go2_stride.interface import (
@@ -67,8 +66,6 @@ class VelocityTrackingConfig:
     tracking_yaw: float = 0.8
     crossing_progress_gate: bool = False
     crossing_progress_floor: float = 0.25
-    exit_landing_weight: float = 0.0
-    exit_landing_window_m: float = 0.6
     upright: float = 0.7
     base_height: float = 3.0
     base_height_loss: str = "square"
@@ -92,7 +89,6 @@ class VelocityTrackingConfig:
     dof_acc: float = 0.0
     feet_stumble: float = 0.0
     foot_air_time: float = 0.4
-    foot_landing_speed_weight: float = 0.0
     diagonal_contact: float = 0.0
     fall: float = 2.0
     stall_termination_s: float | None = None
@@ -130,10 +126,6 @@ class VelocityTrackingConfig:
             raise ValueError("Linear tracking squared-error scale must be finite and positive")
         if not 0 <= self.crossing_progress_floor <= 1:
             raise ValueError("Crossing progress floor must be within [0, 1]")
-        if not isfinite(self.exit_landing_weight) or self.exit_landing_weight < 0:
-            raise ValueError("Exit landing weight must be finite and nonnegative")
-        if not isfinite(self.exit_landing_window_m) or self.exit_landing_window_m <= 0:
-            raise ValueError("Exit landing window must be finite and positive")
         if not isfinite(self.stand_still) or self.stand_still < 0:
             raise ValueError("Stand-still weight must be finite and nonnegative")
         if not isfinite(self.stand_nominal_pose) or self.stand_nominal_pose < 0:
@@ -156,10 +148,7 @@ class VelocityTrackingConfig:
             raise ValueError("Sprint upward-only height relaxation must be a boolean")
         if self.base_height_loss not in ("square", "absolute"):
             raise ValueError("Base height loss must be 'square' or 'absolute'")
-        if (
-            not isfinite(self.height_command_fraction)
-            or not 0 <= self.height_command_fraction <= 1
-        ):
+        if not isfinite(self.height_command_fraction) or not 0 <= self.height_command_fraction <= 1:
             raise ValueError("Height command fraction must be within [0, 1]")
         if (
             not isfinite(self.height_command_max_speed_m_s)
@@ -169,7 +158,6 @@ class VelocityTrackingConfig:
         for name, weight in (
             ("mechanical power", self.mechanical_power),
             ("joint acceleration", self.dof_acc),
-            ("foot landing speed", self.foot_landing_speed_weight),
         ):
             if not isfinite(weight) or weight < 0:
                 raise ValueError(f"{name} penalty weight must be finite and nonnegative")
@@ -212,7 +200,6 @@ class VelocityTrackingConfig:
                     raise ValueError(f"Invalid command range: {(low, high)}")
 
 
-
 @dataclass(frozen=True)
 class Transition:
     reward: torch.Tensor
@@ -247,7 +234,6 @@ class Go2VelocityTracking:
     _stall_step_limit: int = 0
     _stall_terminated_count: int = 0
     _nominal_pose_steps: torch.Tensor | None = None
-    _landing_totals: torch.Tensor | None = None
 
     def __init__(
         self,
@@ -377,9 +363,7 @@ class Go2VelocityTracking:
                     for offset in terrain_config.obstacle_maneuver_offsets_m
                 ),
                 obstacle_mask=(
-                    kind == KINDS.index("obstacles")
-                    if terrain_config.maneuver_obstacles
-                    else None
+                    kind == KINDS.index("obstacles") if terrain_config.maneuver_obstacles else None
                 ),
             )
         self.robot = self.scene.add_entity(
@@ -461,11 +445,6 @@ class Go2VelocityTracking:
             )
         self.previous_action = torch.zeros(num_envs, ACTION_SIZE, device=self.device)
         self.air_time_s = torch.zeros(num_envs, len(self.feet), device=self.device)
-        if config.foot_landing_speed_weight:
-            self._foot_geom_ids = torch.tensor(
-                [self._foot_sphere(link).idx for link in self.feet], device=self.device
-            )
-            self._landing_totals = torch.zeros(3, dtype=torch.float64, device=self.device)
         self.episode_steps = torch.zeros(num_envs, dtype=torch.long, device=self.device)
         if config.forward_probe_dropout_probability:
             if self._forward_probes is None:
@@ -738,9 +717,7 @@ class Go2VelocityTracking:
         if self.config.stand_still or self.config.stand_nominal_pose:
             self._zero_motion_steps.masked_fill_(changed_height, 0)
         self._height_commands_m.copy_(torch.where(mask, target, self._height_commands_m))
-        self._height_command_crouch.copy_(
-            torch.where(mask, crouch, self._height_command_crouch)
-        )
+        self._height_command_crouch.copy_(torch.where(mask, crouch, self._height_command_crouch))
         if self._height_curriculum is not None:
             self._height_curriculum.command_changed(changed_height)
 
@@ -891,28 +868,8 @@ class Go2VelocityTracking:
         """Return the number of environment steps eligible for the nominal pose cost."""
         return None if self._nominal_pose_steps is None else int(self._nominal_pose_steps.item())
 
-    def foot_landing_metrics(self) -> dict | None:
-        """Cumulative counts and total reward deducted across all environments."""
-        if self._landing_totals is None:
-            return None
-        landings, fast, penalty = self._landing_totals.tolist()
-        return {"touchdowns": int(landings), "penalized": int(fast), "penalty_sum": penalty}
-
-    def _foot_center_z_m(self) -> torch.Tensor:
-        return self.robot.solver.get_geoms_pos(self._foot_geom_ids)[..., 2]
-
-    def _landing_penalty(self, start_z_m: torch.Tensor, contact: torch.Tensor) -> torch.Tensor:
-        # Compare sphere centers across just this control interval, before any reset.
-        landing = contact & (self.air_time_s > 0)
-        down_m_s = (start_z_m - self._foot_center_z_m()) / self.control.period_s
-        excess_m_s = (down_m_s - 1.0).clamp_min(0).masked_fill(~landing, 0)
-        cost = self.config.foot_landing_speed_weight * excess_m_s.square()
-        self._landing_totals.add_(torch.stack((landing.sum(), (excess_m_s > 0).sum(), cost.sum())))
-        return cost.sum(dim=-1)
-
     def step(self, action: torch.Tensor) -> Transition:
         config = self.config
-        start_z_m = self._foot_center_z_m() if config.foot_landing_speed_weight else None
         self.robot.control_dofs_position(joint_targets_torch(action, self.control), self.dofs)
         self.scene.step()
         self.state = self._read_state()
@@ -922,7 +879,6 @@ class Go2VelocityTracking:
         gravity = world_to_base_torch(state.base_quat, self.down)
         force = self.robot.get_links_net_contact_force()
         contact = force[:, self.feet, 2] > 1.0
-        landing_cost = self._landing_penalty(start_z_m, contact) if start_z_m is not None else None
         min_air_s = 0.08
         # The touchdown threshold tracks physical command magnitudes across speed limits.
         moving = (self.commands / self._touchdown_command_scale).square().sum(dim=-1) > 0.04
@@ -933,8 +889,10 @@ class Go2VelocityTracking:
         velocity = torch.cat((state.base_velocity[:, :2], state.base_omega[:, 2:3]), dim=-1)
         power_cost = (torque * state.joint_vel).abs().sum(dim=-1) / self._velocity_reference
         acceleration_cost = (
-            (state.joint_vel - self._previous_joint_vel) / self._velocity_reference
-        ).square().sum(dim=-1)
+            ((state.joint_vel - self._previous_joint_vel) / self._velocity_reference)
+            .square()
+            .sum(dim=-1)
+        )
         tracking_error_sq = (velocity - self.commands).square()
         linear_error_scale = config.tracking_linear_error_scale
         yaw_error_scale = 0.25
@@ -964,9 +922,7 @@ class Go2VelocityTracking:
             crouch_active = self._height_command_crouch
             if self.terrain is not None:
                 crouch_active = crouch_active & ~self.terrain.crossing
-            self._height_curriculum.record(
-                (base_height - target_height).abs(), crouch_active
-            )
+            self._height_curriculum.record((base_height - target_height).abs(), crouch_active)
         nominal_height = abs(target_height - self.control.standing_height_target_m) <= 0.025
         if self._speed_curriculum is not None:
             flat = (
@@ -1003,15 +959,11 @@ class Go2VelocityTracking:
                     sprint_height_scale,
                     torch.ones_like(base_height),
                 )
-            base_height_scale = base_height_scale * torch.where(
-                sprint, sprint_height_scale, 1.0
-            )
+            base_height_scale = base_height_scale * torch.where(sprint, sprint_height_scale, 1.0)
             vertical_velocity_scale = vertical_velocity_scale * torch.where(
                 sprint, config.sprint_vertical_velocity_scale, 1.0
             )
-            upright_scale = upright_scale * torch.where(
-                sprint, config.sprint_upright_scale, 1.0
-            )
+            upright_scale = upright_scale * torch.where(sprint, config.sprint_upright_scale, 1.0)
         height_error = base_height - target_height
         height_cost = (
             height_error.abs() if config.base_height_loss == "absolute" else height_error.square()
@@ -1049,18 +1001,6 @@ class Go2VelocityTracking:
             - config.dof_acc * acceleration_cost
             - config.fall * terminated
         )
-        if landing_cost is not None:
-            reward -= landing_cost
-        if config.exit_landing_weight and self.terrain is not None:
-            reward = reward + config.exit_landing_weight * exit_landing_reward(
-                state.base_pos[:, 0],
-                self.terrain.finish_x_m(),
-                self.terrain.landing_mask(),
-                contact,
-                -gravity[:, 2],
-                state.base_velocity[:, 2],
-                config.exit_landing_window_m,
-            )
         if config.feet_stumble:
             reward -= config.feet_stumble * self._feet_stumble_mask(force)
         if config.hip_pos:

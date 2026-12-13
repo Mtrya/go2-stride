@@ -1,6 +1,6 @@
 # Go2 Stride 技术报告
 
-**同一份策略从 Genesis 迁移到 MuJoCo，能走过哪些地形，又在哪些动作上失效？** 我们在两个仿真器之间复用训练得到的网络、归一化统计和关节控制约定。默认的前视策略 0400 在本次 Linux CPU 验收中通过 20/21 项开发测试和 17/21 项预留测试。它能在平地站稳、蹲起、对角小跑和冲刺，能连续上下 120 mm 台阶，但在离散障碍上停步时仍会抬脚。本文只报告仿真结果，尚无实体 Go2 验证。
+**同一份策略从 Genesis 迁移到 MuJoCo，能走过哪些地形，又在哪些动作上失效？** 我们在两个仿真器之间复用训练得到的网络、归一化统计和关节控制约定。当前默认发布的零教师干净课程前视策略 **`perceptive-clean-7200`** 具备水平直立站姿（前后小腿角差相对早期版本缩小 97%）、24% 腾空冲刺、`go2-demo` 五档直行 `19/20` 以及独立 25 场景对抗压测 `24/25` 零跌倒；同时保留早期前视基线 **`0400`**（原始接触 21 项验收最高分：开发 `20/21`、预留 `17/21`）与纯本体基线 **`proprioceptive-v3`**（开发 `11/21`、预留 `8/21`）供对照复核。本文只报告仿真结果，尚无实体 Go2 验证。
 
 [直接运行](../README.md#try-the-current-policy) · [前视录像](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-report-0400.mp4) · [纯本体录像](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-report-v3.mp4) · [两份权重的评测记录](https://github.com/Mtrya/go2-stride/releases/download/go2-570-local-rerun/go2-report-replay.tar.gz) · [项目验收目标](../GOAL.md)
 
@@ -18,8 +18,9 @@
 
 | 策略 | 如何得到 | 可复查的版本 |
 | --- | --- | --- |
-| 纯本体 v3 | 先用低中速和较低地形训练 1,000 次，再扩展速度和地形训练 1,800 次，发布第二阶段第 1,600 次 | [训练记录](experiments/proprio-v3-training.md) · [配置 A](../configs/proprio-v3-stage-a.toml) · [配置 B](../configs/proprio-v3-stage-b.toml) · [权重](https://github.com/Mtrya/go2-stride/releases/tag/go2-556-proprio-v3) |
-| 前视 0400 | 从先前的前视权重续训 800 次，每 100 次保存，按开发验收选出第 400 次 | [起点、版本与训练日志](experiments/perceptive-final-local-rerun.md) · [配置](../configs/perceptive-v2-stage-c-flight-085.toml) · [权重](https://github.com/Mtrya/go2-stride/releases/tag/go2-570-local-rerun) |
+| 默认前视 `7200`（`perceptive-clean-7200`） | 零教师三段干净课程：3,200 轮自动台阶从头训练 → +2,400 轮自动障碍与 `dof_acc=0.01` → +2,400 轮 8 布局碎块泛化，取第 7,200 次 | [最终续训记录](experiments/final-continuation.md) · [配置 1](../configs/perceptive-automatic-stairs.toml) · [配置 2](../configs/perceptive-final-continuation.toml) · [配置 3](../configs/perceptive-final-layouts.toml) · [权重](https://github.com/Mtrya/go2-stride/releases/tag/go2-570-local-rerun) |
+| 前视基线 `0400`（`perceptive-rough-0400`） | 从先前的前视权重续训 800 次，每 100 次保存，按原始开发验收选出第 400 次 | [起点、版本与训练日志](experiments/perceptive-final-local-rerun.md) · [权重](https://github.com/Mtrya/go2-stride/releases/tag/go2-570-local-rerun) |
+| 纯本体 `v3`（`proprioceptive-v3`） | 先用低中速和较低地形训练 1,000 次，再扩展速度和地形训练 1,800 次，发布第二阶段第 1,600 次 | [训练记录](experiments/proprio-v3-training.md) · [配置 A](../configs/proprio-v3-stage-a.toml) · [配置 B](../configs/proprio-v3-stage-b.toml) · [权重](https://github.com/Mtrya/go2-stride/releases/tag/go2-556-proprio-v3) |
 
 两条线的训练历史、观测和网络结构均不同。比较成品能回答选择哪个演示入口。要检验前视信息本身的作用，还要在同一个网络上改变输入。
 
@@ -59,9 +60,9 @@ v3 能在平地蹲下，蹲姿高度均方根误差为 6.2 mm，但低姿态行�
 
 慢行的局限恰好相反。0400 在 0.40 m/s 段速度接近目标，但前足接触条长时间连续。[一挡滑移对照](experiments/crossing-action-reference.md)显示了负重前移现象，不能从速度误差推断迈步自然。
 
-## 为什么保留 0400（以及何时使用 7200）
+## 为什么默认采用 7200（并保留 0400 对照）
 
-[两轮零教师干净续训](experiments/final-continuation.md)共增加 4,800 次更新。第一轮 5600 解决了起点 3200 默认三挡下楼前翻的问题。第二轮按原始开发场景冻结 `7200`（`uv run --locked go2-demo --policy perceptive-clean-7200`），它在 70 和 120 mm 两种高度各登顶 6/6，站立时前后小腿均角差从 0400 的 0.729 rad 降到 0.019 rad（缩小 97%）。但 0400 通过的 22 项中，7200 只保住 18 项，前推还新增了跌倒，冻结后的预留为 15/21。因此 **0400 保留为默认入口，7200 作为具名预设同步公开**，供读者按场景取舍。
+[两轮零教师干净续训](experiments/final-continuation.md)共增加 4,800 次更新。第一轮 5600 解决了起点 3200 默认三挡下楼前翻的问题。第二轮冻结的 `7200`（`uv run --locked go2-demo` 默认入口）在 70 和 120 mm 两种高度各登顶 6/6，站立时前后小腿均角差从 0400 的 0.729 rad 降到 0.019 rad（缩小 97%），并且在交互式 `go2-demo` 体验、高速越障与冲刺步态上全面领先。另一方面，在原始接触 21 项固定验收中 `0400` 仍保持最高分（开发 `20/21`、预留 `17/21`，而 `7200` 为 `18/22`、预留 `15/21`）。因此 **`perceptive-clean-7200` 作为 `go2-demo` 默认入口发布，同时保留 `--policy perceptive-rough-0400` 供原始接触验收对照**。
 
 ![0400 与 7200 零指令站姿三视角对比：7200 机身水平直立、前后小腿角差缩小 97%](assets/0400-vs-7200-stance.png)
 
@@ -119,7 +120,7 @@ tar -xzf "$bundle" -C "$GO2_STRIDE_CACHE_DIR"
 ref="$GO2_STRIDE_CACHE_DIR/release-report"
 (cd "$ref" && sha256sum --quiet -c checksums.sha256)
 export UV_NO_SYNC=1
-uv run --locked go2-demo --policy perceptive --smoke-steps 150
+uv run --locked go2-demo --policy perceptive-rough-0400 --smoke-steps 150
 uv run --locked go2-demo --policy proprioceptive --smoke-steps 150
 out="$GO2_STRIDE_CACHE_DIR/replay"
 bash "$ref/scripts/replay.sh" "$out" "$GO2_STRIDE_CACHE_DIR/demo/checkpoints"

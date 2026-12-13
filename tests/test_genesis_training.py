@@ -61,201 +61,6 @@ normalize_observations = true
     assert '"finite": true' in capsys.readouterr().out
 
 
-def test_moving_reference_uses_sampled_commands_and_stays_at_the_initial_policy(tmp_path):
-    pytest.importorskip("genesis")
-    from go2_stride.genesis.continuation import build_model_settings, read_settings
-    from go2_stride.genesis.train import main as train
-    from go2_stride.rl.policy import ActorCritic, load_policy, save_policy
-
-    config = tmp_path / "motion.toml"
-    config.write_text(
-        """[training]
-num_envs = 16
-rollout_steps = 4
-iterations = 2
-
-[environment]
-command_mode_weights = [1, 1, 1, 4, 1]
-
-[ppo]
-sagittal_augmentation = true
-epochs = 1
-minibatch_size = 64
-"""
-    )
-    settings = build_model_settings(
-        read_settings(config), terrain_probe_count=0, actor_history=None, history_size=None
-    )
-    start = tmp_path / "initial.pt"
-    save_policy(start, ActorCritic(settings.policy_config), settings.control)
-    output = tmp_path / "trained"
-    args = ["--device", "cpu", "--config", str(config), "--output", str(output)]
-    args.extend(("--moving-reference-weight", "8"))
-    with pytest.raises(SystemExit):
-        train(args)
-    assert train([*args, "--init-policy", str(start)]) == 0
-    first, second = [
-        json.loads(row) for row in (output / "training.jsonl").read_text().splitlines()
-    ]
-    for row in (first, second):
-        assert row["mirrored_samples_per_epoch"] == 64
-        assert 0 < row["actor_supervision_samples"] < 64
-        assert row["actor_supervision_samples"] + row["command_step_counts"]["stop"] == 64
-    # One full minibatch per rollout measures the distance before each update.
-    assert first["actor_supervision_mse"] < 1e-12
-    assert second["actor_supervision_mse"] > 0
-    trained, control = load_policy(output / "policy-0002.pt")
-    assert trained.config == settings.policy_config
-    assert control == settings.control
-
-
-def test_crossing_labels_follow_each_sampled_command_and_terrain():
-    from go2_stride.genesis.train import _crossing_reference_targets
-    from go2_stride.interface import ACTION_SIZE
-
-    commands = torch.tensor(
-        [
-            [[1.0, 0, 0], [0.9, 0, 0], [0.75, 0, 0], [1.0, 0.1, 0]],
-            [[2.8, 0, 0], [0, 0, 0], [1.2, 0, 0.3], [1.2, 0, 0]],
-        ]
-    )
-    terrain = torch.tensor([False, True, True, True])
-    initial = torch.linspace(0.01, 0.99, 8 * ACTION_SIZE).view(2, 4, ACTION_SIZE)
-    other = -initial
-    targets, count = _crossing_reference_targets(commands, terrain, 0.9, initial, other)
-    expected = initial.clone()
-    expected[0, 1] = other[0, 1]
-    expected[1, 3] = other[1, 3]
-    assert count == 2
-    torch.testing.assert_close(targets, expected)
-
-
-def test_crossing_teacher_replaces_labels_in_the_original_motion_loss(tmp_path):
-    pytest.importorskip("genesis")
-    from go2_stride.demo import digest
-    from go2_stride.genesis.continuation import build_model_settings, read_settings
-    from go2_stride.genesis.train import main as train
-    from go2_stride.perception import HEIGHT_PROBES_M
-    from go2_stride.rl.policy import ActorCritic, save_policy
-
-    config = tmp_path / "crossing.toml"
-    config.write_text(
-        """[training]
-num_envs = 16
-rollout_steps = 4
-iterations = 1
-
-[terrain]
-stair_crossing_speeds_m_s = [0.5, 1.0]
-
-[ppo]
-epochs = 1
-minibatch_size = 64
-"""
-    )
-    settings = build_model_settings(read_settings(config), terrain_probe_count=len(HEIGHT_PROBES_M))
-    start, other = tmp_path / "start.pt", tmp_path / "other.pt"
-    with torch.random.fork_rng(devices=[]):
-        torch.manual_seed(13)
-        for path in (start, other):
-            save_policy(path, ActorCritic(settings.policy_config), settings.control)
-    output = tmp_path / "trained"
-    args = ["--device", "cpu", "--config", str(config), "--output", str(output)]
-    args.extend(("--init-policy", str(start), "--crossing-reference-min-speed-m-s", "0.9"))
-    with pytest.raises(SystemExit):
-        train(args)
-    args.extend(("--moving-reference-weight", "8"))
-    with pytest.raises(SystemExit):
-        train(args)
-    args.extend(("--auxiliary-reference-policy", str(other)))
-    with pytest.raises(SystemExit):
-        train([*args, "--crossing-reference-min-speed-m-s", "1.2"])
-    assert train(args) == 0
-    provenance = json.loads((output / "config.json").read_text())
-    assert provenance["crossing_checkpoint_sha256"] == digest(other)
-    assert "standing_checkpoint" not in provenance
-    row = json.loads((output / "training.jsonl").read_text())
-    stairs = row["terrain"]["crossing_speed"]["stairs"]
-    assert row["crossing_reference_samples"] == stairs["command_steps"][1] == 8
-    assert row["actor_supervision_samples"] + row["command_step_counts"]["stop"] == 64
-    # Before the first update the initial teacher and student are identical.
-    assert row["actor_supervision_mse"] > 0
-
-
-def test_frozen_standing_teacher_waits_for_flat_nominal_stance(tmp_path):
-    pytest.importorskip("genesis")
-    from go2_stride.demo import digest
-    from go2_stride.genesis.continuation import build_model_settings, read_settings
-    from go2_stride.genesis.train import main as train
-    from go2_stride.rl.policy import ActorCritic, save_policy
-
-    config = tmp_path / "standing.toml"
-    config.write_text(
-        """[training]
-num_envs = 16
-rollout_steps = 10
-iterations = 2
-moving_reference_weight = 8.0
-standing_reference_weight = 1.0
-
-[environment]
-command_mode_weights = [1, 1, 1, 4, 1]
-stand_nominal_pose = 0.30
-base_height_target_m = 0.315
-
-[control]
-nominal_joint_pos_rad = [0, 0.72, -1.42, 0, 0.72, -1.42, 0, 0.72, -1.42, 0, 0.72, -1.42]
-standing_height_target_m = 0.315
-standing_spawn_height_m = 0.34
-
-[policy]
-initial_std = 0.01
-
-[ppo]
-sagittal_augmentation = true
-epochs = 1
-minibatch_size = 160
-"""
-    )
-    settings = build_model_settings(
-        read_settings(config), terrain_probe_count=0, actor_history=None, history_size=None
-    )
-    start, standing = tmp_path / "start.pt", tmp_path / "standing.pt"
-    with torch.random.fork_rng(devices=[]):
-        torch.manual_seed(37)
-        save_policy(start, ActorCritic(settings.policy_config), settings.control)
-        teacher = ActorCritic(settings.policy_config)
-    output = tmp_path / "trained"
-    args = ["--device", "cpu", "--config", str(config), "--output", str(output)]
-    args.extend(("--init-policy", str(start)))
-    with pytest.raises(SystemExit):
-        train(args)
-    args.extend(("--standing-reference-policy", str(standing)))
-    save_policy(standing, teacher, replace(settings.control, action_scale_rad=0.7))
-    with pytest.raises(SystemExit):
-        train(args)
-    save_policy(standing, teacher, settings.control)
-    fixed_height = config.read_text()
-    config.write_text(fixed_height.replace("base_height_target_m = 0.315", ""))
-    with pytest.raises(SystemExit):
-        train(args)
-    config.write_text(fixed_height)
-    assert train(args) == 0
-    provenance = json.loads((output / "config.json").read_text())
-    assert provenance["standing_checkpoint_sha256"] == digest(standing)
-    first, second = [
-        json.loads(row) for row in (output / "training.jsonl").read_text().splitlines()
-    ]
-    assert first["standing_reference_samples"] == 0
-    assert first["standing_reference_mse"] == 0
-    assert 0 < second["standing_reference_samples"] < second["command_step_counts"]["stop"]
-    assert second["standing_reference_samples"] == second["nominal_pose_steps"]
-    assert second["standing_reference_mse"] > 0
-    for row in (first, second):
-        assert row["actor_supervision_samples"] + row["command_step_counts"]["stop"] == 160
-        assert row["mirrored_samples_per_epoch"] == 160
-
-
 def test_tall_nominal_stance_settles_at_normal_height_in_genesis() -> None:
     gs = pytest.importorskip("genesis")
     from go2_stride.genesis.env import Go2VelocityTracking, VelocityTrackingConfig
@@ -523,7 +328,7 @@ normalize_observations = true
         )
 
 
-def _isolated_foot_rewards(*, foot_air_time=0.0, foot_landing_speed_weight=0.0):
+def _isolated_foot_rewards(*, foot_air_time=0.0):
     from go2_stride.genesis.env import VelocityTrackingConfig
 
     return VelocityTrackingConfig(
@@ -537,7 +342,6 @@ def _isolated_foot_rewards(*, foot_air_time=0.0, foot_landing_speed_weight=0.0):
         torque=0.0,
         diagonal_contact=0.0,
         foot_air_time=foot_air_time,
-        foot_landing_speed_weight=foot_landing_speed_weight,
         friction_ratio=(1.0, 1.0),
     )
 
@@ -572,49 +376,6 @@ def test_slow_forward_touchdown_reward_is_independent_of_forward_limit(forward_l
         torch.testing.assert_close(reward[2], reward[3])
     finally:
         gs.destroy()
-
-
-def test_fast_landing_cost_applies_once_and_excludes_reset_motion():
-    gs = pytest.importorskip("genesis")
-    from go2_stride.genesis.env import Go2VelocityTracking
-    from go2_stride.interface import ACTION_SIZE, ControlConfig
-
-    gs.init(backend=gs.cpu, seed=1, logging_level="error")
-    try:
-        env = Go2VelocityTracking(
-            4, ControlConfig(), _isolated_foot_rewards(foot_landing_speed_weight=0.04)
-        )
-        # Drop one robot gently and two from the same greater height. Reset
-        # the last one in midair while the other continues falling.
-        qpos = env.robot.get_qpos().clone()
-        qpos[:, env.base_qpos_xyz[2]] += torch.tensor([0.0, 0.025, 0.18, 0.18])
-        env.robot.set_qpos(qpos, zero_velocity=True)
-        action = torch.zeros(env.num_envs, ACTION_SIZE)
-        rewards = []
-        for step in range(25):
-            if step == 6:
-                assert (env.air_time_s[2:] > 0).all()
-                env._reset(torch.tensor([False, False, False, True]))
-            result = env.step(action)
-            assert not result.terminated.any()
-            rewards.append(result.reward)
-
-        batch = torch.stack(rewards)
-        assert torch.count_nonzero(batch[:, [0, 1, 3]]) == 0
-        assert torch.count_nonzero(batch[:, 2]) == 1
-        assert batch[:, 2].min() < 0
-        metrics = env.foot_landing_metrics()
-        assert metrics["touchdowns"] == 8
-        assert metrics["penalized"] == 4
-        assert metrics["penalty_sum"] == pytest.approx(-batch.sum().item())
-    finally:
-        gs.destroy()
-
-
-@pytest.mark.parametrize("weight", (-0.1, float("inf"), float("nan")))
-def test_invalid_foot_landing_weight_is_rejected(weight):
-    with pytest.raises(ValueError):
-        _isolated_foot_rewards(foot_landing_speed_weight=weight)
 
 
 def test_genesis_step_with_hip_position_reward_remains_finite() -> None:

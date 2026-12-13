@@ -1,8 +1,10 @@
 # Go2 Stride
 
-Reinforcement-learning locomotion for the Unitree Go2. A self-implemented PPO trains policies in Genesis World, and the same checkpoints drive fixed-sequence evaluation and interactive teleoperation in MuJoCo — every result is a sim2sim check of one set of weights. Two policy lines share the whole stack: a purely proprioceptive core, and a perceptive line that fuses forward terrain-height sensing into the same actor.
+Train a Unitree Go2 controller with PPO in Genesis World and drive the same checkpoint in MuJoCo. The default policy uses a forward height grid. A second policy runs on commands and proprioception alone.
 
-Project deliverables and acceptance criteria are in [GOAL.md](GOAL.md). Every training and evaluation run is documented with its configuration, measurements, and results in [docs/experiments](docs/experiments/); source papers and method notes are in [docs/research](docs/research/README.md).
+[Technical report (中文)](docs/technical-report.md) · [Controls](#live-teleoperation) · [Evaluation](tools/README.md#run-the-mujoco-acceptance-suite) · [Training options](docs/training.md)
+
+The [final two training runs](docs/experiments/final-continuation.md) improved standing symmetry and stair descent. Candidate 7200 lost a forward-push case and passed 15/21 held-out tests against 17/21 for 0400. **0400 remains the default.**
 
 ## Try the current policy
 
@@ -51,23 +53,23 @@ The [project goals](GOAL.md) also cover gait quality and response to changing co
 
 ## Method
 
-- **One shared interface.** `go2_stride.interface` packs the command, body angular velocity, projected gravity, joint positions and velocities, and the previous action in a fixed order for both simulators, with shared control limits and observation scales. Training and deployment cannot drift apart.
+- **One shared interface.** `go2_stride.interface` packs the command, body angular velocity, projected gravity, joint positions and velocities, and the previous action in a fixed order for both simulators, with shared control limits and observation scales. Both paths read the control settings saved with each checkpoint.
 - **Self-implemented PPO.** Sampling, GAE-style advantage estimation, and the clipped-update loop live in `go2_stride.rl`; no RL framework is used.
-- **Terrain curriculum in Genesis.** Courses span flat ground, ramps, stairs, discrete obstacles, continuous undulations, and blocky rubble, with per-level promotion and failure logging; every course's seed and parameters are recorded so MuJoCo can regenerate the same geometry.
-- **Perceptive forward-height sensing.** The perceptive actor reads terrain height at a grid of points ahead of the base through an independent encoder, so the actor adjusts foot placement before the first terrain contact rather than reacting to it.
+- **Terrain curriculum in Genesis.** Courses span flat ground, ramps, stairs, discrete obstacles, continuous undulations, and blocky rubble, with per-level promotion and failure logging. MuJoCo evaluates fixed courses with recorded seeds and parameters.
+- **Perceptive forward-height sensing.** The perceptive actor reads terrain height at a grid of points ahead of the base through an independent encoder, which lets it adjust foot placement before contact.
 - **MuJoCo sim2sim verification.** Fixed-sequence evaluation, an interactive viewer, and procedural terrain generation with development, exploration, and held-out splits; the held-out splits are reserved for final validation and are never used for tuning.
 
 ## Research tracks
 
-- **Streaming control.** At a matched training budget, a 96-dim GRU actor beats both a stateless MLP and a 6-frame sliding window on steady-speed tracking (median error 0.047 vs 0.127 m/s), clears slope and stair courses the window fails, recovers from lateral pushes with the smallest deviation, and runs a control step in ~103 µs on CPU. [Comparison](docs/experiments/multiaxis-history-comparison.md) · [State-of-the-art review](docs/research/streaming-control/state-and-optimization-review.md)
-- **Pre-contact causal analysis.** Real-versus-occluded forward probes on the same weights isolate what perception buys before the first terrain contact: front-foot height differences of 28.9 mm (stairs) and 39.0 mm (obstacles) ahead of contact, and a fall on 140 mm stairs that appears only when the probes are occluded. [Analysis](docs/experiments/pre-contact-gait-adjustment.md) · [Perception notes](docs/research/perceptive-locomotion/forward-height-and-fusion.md)
+- **Streaming control.** An [early GRU experiment](docs/experiments/multiaxis-history-comparison.md) found a steady-speed benefit. In the [full-command study](docs/experiments/exploration1-streaming-state.md), the state-space policy used older history, but none of eight paired events met the threshold for better tracking over the next half second.
+- **Pre-contact motion.** On [120 mm stairs](docs/experiments/stair-preview.md), changing a single height observation changed how far the first foot reached in all six trials. The extra reach did not improve summit counts. On [seven rubble layouts](docs/experiments/rough-preview-causal.md), the effect of masking the entire scan sequence depended on the contact model.
 
 ## Install
 
 This repository uses [uv](https://docs.astral.sh/uv/) with Python 3.13.
 
 ```sh
-uv sync
+uv sync --locked
 ```
 
 The MuJoCo entry points use the official Unitree Go2 MJCF model from [google-deepmind/mujoco_menagerie](https://github.com/google-deepmind/mujoco_menagerie), pinned to one commit and fetched into `~/.cache/go2-stride` on first use (override with `GO2_STRIDE_CACHE_DIR`). On Ubuntu, headless rendering needs `ffmpeg libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0`; set `MUJOCO_GL=egl` without a desktop session.
@@ -76,8 +78,8 @@ The MuJoCo entry points use the official Unitree Go2 MJCF model from [google-dee
 
 ```sh
 uv run --locked go2-mujoco-smoke --steps 500   # 1 s standing, no policy
-uv run ruff check .
-uv run pytest -q
+uv run --locked ruff check .
+uv run --locked pytest -q
 ```
 
 ## Train (Genesis)
@@ -94,95 +96,7 @@ uv run --locked go2-mujoco-eval /tmp/go2-smoke/policy-0001.pt
 
 Each run records its effective settings in `config.json`, metrics in `training.jsonl`, and checkpoints as `policy-NNNN.pt`. A TOML file passed to `--config` overrides the training, environment, control, policy, and PPO settings; the terrain and perceptive curricula start from published checkpoints with `--init-policy` (validate first with `tools/check_init_policy.py`, see [tools/README.md](tools/README.md)). Recurrent actors (GRU/SSM) and sliding-window history are available via `--actor-history`.
 
-For a new policy, add the following settings to its training TOML for a taller
-standing posture, a faster forward gear, and downhill practice. Repeat the
-three nominal joint targets in the documented FL, FR, RL, RR order. Set the
-forward bound in `command_ranges` as well so the trainer samples this gear.
-
-```toml
-[control]
-nominal_joint_pos_rad = [0, 0.69, -1.38, 0, 0.69, -1.38, 0, 0.69, -1.38, 0, 0.69, -1.38]
-standing_spawn_height_m = 0.34
-standing_height_target_m = 0.315
-base_height_range_m = [0.16, 0.32]
-forward_speed_limit_m_s = 2.8
-
-[environment]
-command_ranges = [[-1.0, 2.8], [-0.5, 0.5], [-1.5, 1.5]]
-sprint_min_forward_m_s = 1.6
-sprint_base_height_scale = 0.5
-sprint_vertical_velocity_scale = 0.25
-
-[terrain]
-downhill_fraction = 0.25
-```
-
-The live viewer reads the standing target and forward gear from the checkpoint.
-The lower bound includes the fixed acceptance test's 0.16 m command.
-The sprint scales apply on flat ground at normal commanded height.
-`downhill_fraction` assigns the stated share of eligible ramp and stair
-environments to courses that start on top and finish past the bottom edge.
-
-To train the landing after an uphill ramp platform, set
-`terrain.ramp_exit_clearance_m = 1.0`. This keeps the platform and its drop,
-but moves the training finish to 1 m beyond its far edge (4.85 m on the
-development ramp). The default `0.0` keeps the previous uphill finish;
-independent downhill routes are unaffected. This is a training setting;
-fixed MuJoCo acceptance scenes retain their existing geometry and scoring.
-
-Training crossing speeds can be distributed separately for uphill ramps,
-continuous rough ground and rubble. Empty lists (the default) retain the
-existing `crossing_speed_m_s`. Nonempty lists assign increasing positive
-speeds across environments of that kind and keep the assignment on reset;
-independent downhill routes keep their existing speed. For example:
-
-```toml
-[terrain]
-ramp_crossing_speeds_m_s = [0.5, 1.5, 2.0, 2.8]
-rough_crossing_speeds_m_s = [0.5, 0.8, 1.2]
-rubble_crossing_speeds_m_s = [0.5, 0.8, 1.2]
-```
-
-The checkpoint's forward command limit must include every configured speed.
-`training.jsonl` records actual straight-command step counts by terrain and
-speed under `terrain.crossing_speed`; stop and turning frames are excluded.
-These counts establish command exposure, not successful traversal.
-
-`training.jsonl` separates one-way stairs under `terrain.stair_direction.uphill` and `terrain.stair_direction.downhill`. Each has an `environments` count and cumulative `crossings` and `failures` arrays in order of increasing difficulty. Outcomes use the level before promotion or demotion. Subtract `uphill.crossings[-1]` at update 2800 from the value at 3200 in the same run to count top-level climbs over those 400 updates. Fixed maximum climbs count as uphill. The overall stair totals include both directions and round trips. Platform starts have their own counters in `terrain.stair_platform`.
-
-To train the stair subcase of a straight-through route, set
-`terrain.stair_round_trip_fraction` to the share of eligible ascending stair
-environments that should climb, cross the top platform, then descend the
-same steps in one episode. The default `0.0` keeps the old uphill-only
-courses; round-trip and downhill selections do not overlap. If
-`stair_exit_clearance_m` is also set, the finish moves past the descent.
-`training.jsonl` records `terrain.stair_round_trip` crossings, failures and
-route exits. This is a training setting; fixed MuJoCo scenes are unchanged.
-
-To learn deep postures one step at a time, add a height command curriculum.
-Off by default: the height command is sampled uniformly over `base_height_range_m`
-from the first update, as before. When on, it starts in a narrow band around the
-standing target, and each side moves one step towards the control range once the
-mean settled height error of the last `window_updates` updates stays below
-`promotion_error_m`. Steps within `settle_s` of a command change are not counted.
-The current band, window error and promotions are logged in `training.jsonl`
-under `height_command_curriculum`.
-
-```toml
-[environment.height_command_curriculum]
-initial_half_width_m = 0.02
-step_m = 0.02
-promotion_error_m = 0.03
-window_updates = 10
-settle_s = 0.3
-```
-
-With `standing_height_target_m = 0.315` and `base_height_range_m = [0.16, 0.32]`
-the band starts at 0.295–0.32 m and widens only downwards. The published stage A, B
-and C candidates all track the top of that band to within 25 mm, so they pass it and
-the band deepens until the error reaches `promotion_error_m`. To continue from a
-checkpoint that already crouches part way, set `initial_low_m` and `initial_high_m`
-instead of the half width.
+See [Genesis training options](docs/training.md) for posture, speed coverage, ramp exits, stair outcomes and the height curriculum.
 
 ## Evaluate in MuJoCo
 

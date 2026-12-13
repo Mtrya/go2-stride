@@ -31,32 +31,6 @@ def feet_stumble_mask(foot_force: torch.Tensor) -> torch.Tensor:
     return (horizontal > 4.0 * foot_force[..., 2].abs()).any(dim=-1)
 
 
-def exit_landing_reward(
-    base_x_m: torch.Tensor,
-    finish_x_m: torch.Tensor,
-    mask: torch.Tensor,
-    contact: torch.Tensor,
-    upright: torch.Tensor,
-    vertical_speed_m_s: torch.Tensor,
-    window_m: float,
-    max_vertical_speed_m_s: float = 0.35,
-) -> torch.Tensor:
-    """Reward stable four-foot contact on the final terrain platform.
-
-    ``mask`` selects ascending crossing courses where a late fall currently
-    erases an otherwise completed route. Rows outside the final ``window_m``
-    keep zero reward, so flat ground, other terrains and the approach to the
-    obstacle are unaffected.
-    """
-    near_exit = mask & (base_x_m >= finish_x_m - window_m)
-    settled = (
-        contact.all(dim=-1)
-        & (upright >= 0.95)
-        & (vertical_speed_m_s.abs() <= max_vertical_speed_m_s)
-    )
-    return (near_exit & settled).to(torch.float32)
-
-
 def crossing_progress_gate(
     commands: torch.Tensor,
     linear_velocity: torch.Tensor,

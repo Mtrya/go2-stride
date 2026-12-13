@@ -4,7 +4,6 @@ import torch
 from go2_stride.genesis.terrain_rewards import (
     climb_posture_scales,
     climb_terrain_mask,
-    exit_landing_reward,
     feet_stumble_mask,
 )
 
@@ -30,18 +29,3 @@ def test_stumble_uses_horizontal_norm_absolute_vertical_force_and_strict_thresho
     force[2, 0] = torch.tensor([0.0, 0.0, -5.0])
     force[3, 3] = torch.tensor([0.0, -2.0, 0.0])
     torch.testing.assert_close(feet_stumble_mask(force), torch.tensor([1, 0, 0, 1, 0]).bool())
-
-
-def test_exit_landing_reward_requires_selected_near_stable_four_foot_contact():
-    base_x = torch.tensor([0.1, 0.9, 0.9, 0.9, 0.9, 0.9])
-    finish_x = torch.full_like(base_x, 1.0)
-    mask = torch.tensor([True, True, True, False, True, True])
-    contact = torch.ones(6, 4, dtype=torch.bool)
-    contact[1, 0] = False
-    upright = torch.tensor([0.99, 0.99, 0.80, 0.99, 0.99, 0.99])
-    vertical_speed = torch.tensor([0.0, 0.0, 0.0, 0.0, 0.50, 0.10])
-    expected = torch.tensor([0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
-    actual = exit_landing_reward(
-        base_x, finish_x, mask, contact, upright, vertical_speed, window_m=0.5
-    )
-    torch.testing.assert_close(actual, expected)

@@ -26,11 +26,8 @@ class PPOConfig:
     epochs: int = 4
     minibatch_size: int = 256
     actor_learning_rate_multiplier: float = 1.0
-    freeze_actor_normalizer: bool = False
 
     def __post_init__(self) -> None:
-        if type(self.freeze_actor_normalizer) is not bool:
-            raise ValueError("freeze_actor_normalizer must be a boolean")
         if self.epochs < 1 or self.minibatch_size < 1:
             raise ValueError("PPO epochs and minibatch_size must be positive")
         if not 0 < self.min_learning_rate <= self.learning_rate <= self.max_learning_rate:
@@ -80,13 +77,6 @@ class PolicyStep:
     @property
     def action(self) -> torch.Tensor:
         return self.raw_action.tanh()
-
-
-@dataclass(frozen=True)
-class ActorSupervision:
-    actions: torch.Tensor
-    selected: torch.Tensor
-    weight: float
 
 
 @dataclass(frozen=True)
@@ -220,8 +210,8 @@ class PPO:
             next_actor_state,
         )
 
-    def update(self, rollout: RolloutBuffer, **supervision: ActorSupervision) -> dict[str, float]:
-        """Fit PPO and independently normalized action labels on the original samples."""
+    def update(self, rollout: RolloutBuffer) -> dict[str, float]:
+        """Run clipped PPO epochs on a full rollout buffer."""
         if rollout.position != rollout.steps:
             raise ValueError("Fill the rollout buffer before updating PPO")
         config = self.config
@@ -247,18 +237,6 @@ class PPO:
         actor_obs = samples(rollout.actor_obs)
         critic_obs = samples(rollout.critic_obs)
         raw_actions = samples(rollout.raw_actions)
-        targets = {}
-        for name, labels in supervision.items():
-            if (
-                labels.actions.shape != rollout.raw_actions.shape
-                or labels.selected.shape != rollout.rewards.shape
-                or labels.selected.dtype != torch.bool
-            ):
-                raise ValueError("Actor supervision needs actions and a boolean mask per sample")
-            targets[name] = ActorSupervision(
-                samples(labels.actions.detach()), samples(labels.selected), labels.weight
-            )
-        supervised_errors = {name: actor_obs.new_zeros(()) for name in targets}
         old_log_probs = samples(rollout.log_probs)
         advantages = samples(advantages)
         returns = samples(returns)
@@ -284,9 +262,7 @@ class PPO:
             if state is not None:
                 mirrored_state = rollout.initial_mirrored_actor_state
                 if mirrored_state is None or mirrored_state.shape != state.shape:
-                    raise ValueError(
-                        "A reflected rollout requires a matching mirrored actor state"
-                    )
+                    raise ValueError("A reflected rollout requires a matching mirrored actor state")
                 state = torch.cat((state, mirrored_state))
                 done = torch.cat((done, done), dim=sample_dim)
 
@@ -319,17 +295,6 @@ class PPO:
                 value_loss = value_loss.mean()
                 entropy = squashed_entropy(distribution).mean()
                 loss = policy_loss + config.value_coef * value_loss - config.entropy_coef * entropy
-                if targets:
-                    # Only the sampled states have teacher labels. The reflected half still
-                    # contributes to PPO without imposing extra symmetry on the teacher.
-                    labeled = (slice(None), original) if sequence_batch else original
-                    actions = distribution.loc[..., : original.numel(), :].tanh()
-                    for name, target in targets.items():
-                        selected = target.selected[labeled]
-                        squared_error = (actions - target.actions[labeled]).square().mean(dim=-1)
-                        batch_error = squared_error.masked_fill(~selected, 0).sum()
-                        loss = loss + target.weight * batch_error / selected.sum().clamp_min(1)
-                        supervised_errors[name] += batch_error.detach()
                 if replay_totals is not None:
                     for index, replay in enumerate(self.actor_replays):
                         error = replay.mean_squared_error(self.policy)
@@ -372,9 +337,7 @@ class PPO:
             if self.reflection is not None
             else (rollout.actor_obs, rollout.critic_obs)
         )
-        self.policy.update_observation_stats(
-            *normalization_obs, freeze_actor=config.freeze_actor_normalizer
-        )
+        self.policy.update_observation_stats(*normalization_obs)
         policy_loss, value_loss, entropy = (totals / sample_count).tolist()
         metrics = {
             "policy_loss": policy_loss,
@@ -386,12 +349,6 @@ class PPO:
         }
         if self.reflection is not None:
             metrics["mirrored_samples_per_epoch"] = rollout.rewards.numel()
-        for name, target in targets.items():
-            supervised_samples = target.selected.sum().item()
-            metrics[f"{name}_samples"] = supervised_samples
-            metrics[f"{name}_mse"] = supervised_errors[name].item() / max(
-                1, supervised_samples * config.epochs
-            )
         if replay_totals is not None:
             for replay, mse in zip(
                 self.actor_replays, (replay_totals / replay_steps).tolist(), strict=True

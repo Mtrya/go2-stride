@@ -92,7 +92,7 @@ def test_demo_lists_and_loads_a_checked_release_member_offline(demo, monkeypatch
     _offline_latest(monkeypatch)
     monkeypatch.setenv("GO2_STRIDE_CACHE_DIR", str(tmp_path / "cache-root"))
     default, presets = demo.load_presets(demo.MANIFEST)
-    assert {"flat-walking", "forward-stop", "rough-pilot"} <= presets.keys()
+    assert {"perceptive-clean-7200", "perceptive-rough-0400", "proprioceptive-v3"} <= presets.keys()
     assert demo.main(["--list"]) == 0
     output = capsys.readouterr().out
     assert f"latest (fallback) -> {presets[default].release_tag}" in output

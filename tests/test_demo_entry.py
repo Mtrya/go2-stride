@@ -8,18 +8,13 @@ from go2_stride import demo
 def test_manifest_selects_release_pointers():
     default, presets = demo.load_presets(demo.MANIFEST)
     pinned = presets[default]
-    assert pinned == presets["perceptive"] == presets["perceptive-rough-0400"]
+    assert pinned == presets["perceptive"] == presets["perceptive-clean-7200"]
     assert pinned.release_tag == "go2-570-local-rerun"
-    assert pinned.asset == "go2-570-local-rerun.tar.gz"
-    assert pinned.checkpoint == "go2-570-local-rerun/570-rerun/full/policy-0400.pt"
-    assert pinned.sha256 == "c53474fdd13bc56afd36e20f6b30fe5ecad297211f38c44cbb17c449890634e2"
+    assert pinned.asset == "go2-final-7200.pt"
+    assert pinned.checkpoint == "go2-final-7200.pt"
+    assert pinned.sha256 == "3814059cc4d28db1cb342977b5c7e81bb73d2d7707c636567dbfa4941435ce48"
     assert (pinned.terrain, pinned.split) == ("flat", "rough-development")
-    assert presets["perceptive-terrain-command"].checkpoint.endswith("/policy-0100.pt")
-    assert presets["perceptive-clean-7200"].asset == "go2-final-7200.pt"
-    assert (
-        presets["perceptive-clean-7200"].sha256
-        == "3814059cc4d28db1cb342977b5c7e81bb73d2d7707c636567dbfa4941435ce48"
-    )
+    assert presets["perceptive-rough-0400"].checkpoint.endswith("/policy-0400.pt")
     assert presets["proprioceptive"] == presets["proprioceptive-v3"]
 
 

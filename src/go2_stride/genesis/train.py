@@ -2,11 +2,9 @@
 
 import argparse
 import json
-from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 from hashlib import file_digest
 from importlib.metadata import version
-from math import isfinite
 from pathlib import Path
 from time import monotonic
 
@@ -27,7 +25,7 @@ from go2_stride.rl.policy import (
     load_policy,
     save_policy,
 )
-from go2_stride.rl.ppo import PPO, ActorSupervision, PPOConfig, RolloutBuffer
+from go2_stride.rl.ppo import PPO, PPOConfig, RolloutBuffer
 from go2_stride.rl.symmetry import Go2SagittalReflection
 
 
@@ -47,20 +45,6 @@ def _command_step_counts(commands: torch.Tensor) -> dict[str, int]:
     return dict(zip(labels, counts, strict=True))
 
 
-def _crossing_reference_targets(
-    commands: torch.Tensor,
-    crossing_envs: torch.Tensor,
-    min_speed_m_s: float,
-    initial_actions: torch.Tensor,
-    crossing_actions: torch.Tensor,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Replace labels for straight terrain crossings within the same motion loss."""
-    straight = commands[..., 1:].eq(0).all(dim=-1)
-    selected = crossing_envs & straight & (commands[..., 0] >= min_speed_m_s)
-    targets = torch.where(selected.unsqueeze(-1), crossing_actions, initial_actions)
-    return targets, selected.sum()
-
-
 @dataclass(frozen=True)
 class TrainingConfig:
     num_envs: int = 1024
@@ -68,9 +52,6 @@ class TrainingConfig:
     rollout_steps: int = 24
     checkpoint_every: int = 50
     seed: int = 1
-    moving_reference_weight: float = 0.0
-    standing_reference_weight: float = 0.0
-    crossing_reference_min_speed_m_s: float | None = None
 
     def __post_init__(self) -> None:
         if min(self.num_envs, self.iterations, self.rollout_steps, self.checkpoint_every) < 1:
@@ -79,13 +60,6 @@ class TrainingConfig:
             )
         if self.seed < 0:
             raise ValueError("The training seed must be nonnegative")
-        if not isfinite(self.moving_reference_weight) or self.moving_reference_weight < 0:
-            raise ValueError("Moving reference weight must be finite and nonnegative")
-        if not isfinite(self.standing_reference_weight) or self.standing_reference_weight < 0:
-            raise ValueError("Standing reference weight must be finite and nonnegative")
-        speed = self.crossing_reference_min_speed_m_s
-        if speed is not None and (not isfinite(speed) or speed <= 0):
-            raise ValueError("Crossing reference speed must be finite and positive")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -101,27 +75,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--iterations", type=int, help="Override the number of PPO updates")
     parser.add_argument("--rollout-steps", type=int, help="Override the number of steps per update")
     parser.add_argument("--seed", type=int, help="Override the random seed")
-    parser.add_argument(
-        "--moving-reference-weight",
-        type=float,
-        help="Fit nonzero motion commands to bounded reference actions (default: --init-policy)",
-    )
-    parser.add_argument(
-        "--auxiliary-reference-policy",
-        "--standing-reference-policy",
-        type=Path,
-        help="Frozen teacher for settled flat standing or straight terrain crossings",
-    )
-    parser.add_argument(
-        "--crossing-reference-min-speed-m-s",
-        type=float,
-        help="Use the auxiliary teacher for straight non-flat motion at or above this speed",
-    )
-    parser.add_argument(
-        "--standing-reference-weight",
-        type=float,
-        help="Mean squared action penalty on flat steps eligible for stand_nominal_pose",
-    )
     parser.add_argument("--actor-history", choices=("none", "window", "gru", "ssm"))
     parser.add_argument("--history-size", type=int, help="Window length or recurrent state width")
     parser.add_argument(
@@ -163,15 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"Unknown config sections: {', '.join(sorted(unknown))}")
     overrides = {
         field: getattr(args, field)
-        for field in (
-            "num_envs",
-            "iterations",
-            "rollout_steps",
-            "seed",
-            "moving_reference_weight",
-            "standing_reference_weight",
-            "crossing_reference_min_speed_m_s",
-        )
+        for field in ("num_envs", "iterations", "rollout_steps", "seed")
         if getattr(args, field) is not None
     }
     training = TrainingConfig(**(settings.get("training", {}) | overrides))
@@ -243,42 +188,6 @@ def main(argv: list[str] | None = None) -> int:
     elif args.allow_action_scale_change:
         parser.error("--allow-action-scale-change requires --init-policy")
 
-    if training.moving_reference_weight and (
-        initial_policy is None or args.init_forward_grid or policy_config.actor_history != "none"
-    ):
-        parser.error("Motion supervision requires a stateless --init-policy with the same inputs")
-    crossing_speed = training.crossing_reference_min_speed_m_s
-    if crossing_speed is not None and (not training.moving_reference_weight or terrain is None):
-        parser.error("Crossing supervision requires terrain and a positive moving reference weight")
-    if crossing_speed is not None and crossing_speed > control.forward_speed_limit_m_s:
-        parser.error("Crossing reference speed exceeds the forward command limit")
-    use_standing = training.standing_reference_weight > 0
-    use_auxiliary = use_standing or crossing_speed is not None
-    if use_auxiliary != (args.auxiliary_reference_policy is not None):
-        parser.error("Provide an auxiliary teacher together with standing or crossing supervision")
-    if use_standing:
-        if not environment.stand_nominal_pose or policy_config.actor_history != "none":
-            parser.error("Standing supervision requires stand_nominal_pose and a stateless actor")
-        if (
-            control.base_height_range_m is None
-            and abs(environment.base_height_target_m - control.standing_height_target_m) > 1e-6
-        ):
-            parser.error("Fixed-height supervision requires the nominal standing height target")
-    auxiliary_teacher = None
-    if args.auxiliary_reference_policy is not None:
-        with args.auxiliary_reference_policy.open("rb") as checkpoint:
-            auxiliary_sha256 = file_digest(checkpoint, "sha256").hexdigest()
-            checkpoint.seek(0)
-            auxiliary_teacher, auxiliary_control = load_policy(checkpoint)
-        if auxiliary_teacher.config != policy_config or auxiliary_control != control:
-            parser.error("The auxiliary teacher must match the training policy and control")
-    if ppo_config.freeze_actor_normalizer and (
-        initial_policy is None
-        or args.init_forward_grid
-        or initial_policy.actor_normalizer is None
-        or initial_policy.actor_normalizer.count.item() <= 0
-    ):
-        parser.error("Freezing actor statistics requires a normalized, trained initial actor")
     if args.device == "cpu":
         torch.set_num_threads(min(4, torch.get_num_threads()))
     gs.init(backend=gs.cuda if args.device == "cuda" else gs.cpu, seed=training.seed)
@@ -309,11 +218,6 @@ def main(argv: list[str] | None = None) -> int:
                 if not args.init_forward_grid:
                     with torch.no_grad():
                         policy.log_std.copy_(initial_policy.log_std)
-        reference = (
-            deepcopy(policy).requires_grad_(False).eval()
-            if training.moving_reference_weight
-            else None
-        )
         reflection = None
         if sagittal_augmentation:
             reflection = Go2SagittalReflection(
@@ -325,12 +229,6 @@ def main(argv: list[str] | None = None) -> int:
         learner = PPO(policy.train(), ppo_config, reflection=reflection)
         rollout = RolloutBuffer(training.rollout_steps, env.num_envs, policy_config, env.device)
         sampled_commands = env.commands.new_empty((training.rollout_steps, *env.commands.shape))
-        if auxiliary_teacher is not None:
-            auxiliary_teacher.to(env.device).requires_grad_(False).eval()
-        if use_standing:
-            sampled_standing = torch.empty_like(rollout.rewards, dtype=torch.bool)
-            # Terrain kinds are fixed per environment even as courses advance.
-            flat_envs = ~env.terrain.crossing if env.terrain is not None else None
         maneuver_phase = env.terrain_maneuver_phase
         sampled_phases = (
             maneuver_phase.new_empty((training.rollout_steps, env.num_envs))
@@ -359,12 +257,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.init_policy is not None:
             config["initial_checkpoint"] = args.init_policy.name
             config["initial_checkpoint_sha256"] = initial_checkpoint_sha256
-        if use_standing:
-            config["standing_checkpoint"] = args.auxiliary_reference_policy.name
-            config["standing_checkpoint_sha256"] = auxiliary_sha256
-        if crossing_speed is not None:
-            config["crossing_checkpoint"] = args.auxiliary_reference_policy.name
-            config["crossing_checkpoint_sha256"] = auxiliary_sha256
         if sagittal_augmentation:
             config["ppo"]["sagittal_augmentation"] = True
         if env.terrain is not None:
@@ -409,9 +301,6 @@ def main(argv: list[str] | None = None) -> int:
                                 reflection.actor(actor_obs), mirrored_actor_state
                             )
                         outcome = env.step(sample.action)
-                        if use_standing:
-                            # Use the just-completed transition, before resets or command changes.
-                            sampled_standing[step].copy_(outcome.nominal_pose_eligible)
                         if sampled_obstacle_onsets is not None:
                             sampled_obstacle_onsets[step].copy_(outcome.obstacle_stop_onsets)
                         next_values = policy.value(outcome.next_critic_obs)
@@ -431,35 +320,7 @@ def main(argv: list[str] | None = None) -> int:
                         falls += outcome.fell.sum()
 
                 count = training.rollout_steps * env.num_envs
-                supervision = {}
-                if auxiliary_teacher is not None:
-                    auxiliary_actions = auxiliary_teacher(rollout.actor_obs)
-                if reference is not None:
-                    motion_actions = reference(rollout.actor_obs)
-                    if crossing_speed is not None:
-                        motion_actions, crossing_samples = _crossing_reference_targets(
-                            sampled_commands,
-                            env.terrain.crossing,
-                            crossing_speed,
-                            motion_actions,
-                            auxiliary_actions,
-                        )
-                    supervision["actor_supervision"] = ActorSupervision(
-                        actions=motion_actions,
-                        selected=sampled_commands.ne(0).any(dim=-1),
-                        weight=training.moving_reference_weight,
-                    )
-                if use_standing:
-                    if flat_envs is not None:
-                        sampled_standing.logical_and_(flat_envs)
-                    supervision["standing_reference"] = ActorSupervision(
-                        actions=auxiliary_actions,
-                        selected=sampled_standing,
-                        weight=training.standing_reference_weight,
-                    )
-                metrics = learner.update(rollout, **supervision)
-                if crossing_speed is not None:
-                    metrics["crossing_reference_samples"] = crossing_samples.item()
+                metrics = learner.update(rollout)
                 metrics.update(
                     iteration=iteration,
                     mean_reward=rollout.rewards.mean().item(),
@@ -491,8 +352,6 @@ def main(argv: list[str] | None = None) -> int:
                     metrics["stall_termination"] = stall
                 if (nominal_pose_steps := env.nominal_pose_steps()) is not None:
                     metrics["nominal_pose_steps"] = nominal_pose_steps
-                if (landing := env.foot_landing_metrics()) is not None:
-                    metrics["foot_landing"] = landing
                 if environment.forward_probe_dropout_probability:
                     metrics["masked_forward_probe_frames"] = masked_frames.item()
                 line = json.dumps(metrics, allow_nan=False)

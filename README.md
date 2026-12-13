@@ -8,11 +8,11 @@ Train a Unitree Go2 quadruped controller from scratch with self-implemented PPO 
 
 ## Published Policies
 
-| Preset | Command | Sensors | Official Dev / Held-out (orig. contacts) | Highlights & Trade-offs |
-| --- | --- | --- | ---: | --- |
-| **`perceptive` (default, `0400`)** | `uv run --locked go2-demo` | Proprioception + 16 × 10 forward height grid | **20/21** / **17/21** | Highest official acceptance score; `24/24` zero-fall on demo stairs/rough/rubble; crouching (`0.9 mm` RMSE) & `2.8 m/s` sprint. Hind legs squat slightly at rest; obstacle-platform stopping remains hard. |
-| **`perceptive-clean-7200`** | `uv run --locked go2-demo --policy perceptive-clean-7200` | Proprioception + 16 × 10 forward height grid | 18/22 / 15/21 | Zero-teacher clean-curriculum policy: level upright standing (`-97%` calf-angle gap), `24%` flight-phase sprint, `19/20` five-speed demo traversal, `24/25` independent adversarial stress test (`stairs-down-2.0`, `obstacles-up-1.5`, `rough-up-1.8`). |
-| **`proprioceptive` (`v3`)** | `uv run --locked go2-demo --policy proprioceptive` | Proprioception only | 11/21 / 8/21 | Frozen pure-proprioceptive baseline: standing, walk-to-trot, crouch (`6.2 mm` RMSE), ramp/rough, high-speed turns, and `2.8 m/s` sprint-stop. |
+| Preset | Command | Sensors | Highlights & Trade-offs |
+| --- | --- | --- | --- |
+| **`perceptive` (default, `7200`)** | `uv run --locked go2-demo` | Proprioception + 16 × 10 forward height grid | Zero-teacher clean-curriculum policy: level upright standing (`-97%` calf-angle gap), `24%` flight-phase sprint (`2.85 m/s`), `19/20` five-speed demo traversal, `24/25` independent adversarial stress test (`stairs-down-2.0`, `obstacles-up-1.5`, `rough-up-1.8`). Original-contact acceptance: `18/22` dev, `15/21` held-out. |
+| **`perceptive-rough-0400`** | `uv run --locked go2-demo --policy perceptive-rough-0400` | Proprioception + 16 × 10 forward height grid | Earlier perceptive baseline preserved for comparison: highest original-contact acceptance score (`20/21` dev, `17/21` held-out) and `24/24` zero-fall on demo stairs/rough/rubble, with slight hind-leg squat at rest. |
+| **`proprioceptive` (`v3`)** | `uv run --locked go2-demo --policy proprioceptive` | Proprioception only | Frozen pure-proprioceptive baseline (`11/21` dev, `8/21` held-out): standing, walk-to-trot, crouch (`6.2 mm` RMSE), ramp/rough, high-speed turns, and `2.8 m/s` sprint-stop. |
 
 ## Try the current policy
 
@@ -25,7 +25,7 @@ uv run --locked go2-demo
 The first launch fetches the recommended policy from a GitHub release and verifies its SHA-256; later launches reuse the cached checkpoint and scenes. The terminal prints the policy's source, digest, command limits, and controls before the MuJoCo viewer opens. Common switches:
 
 ```sh
-uv run --locked go2-demo --policy perceptive-clean-7200 # zero-teacher upright-stance perceptive policy
+uv run --locked go2-demo --policy perceptive-rough-0400 # earlier 0400 perceptive baseline
 uv run --locked go2-demo --policy proprioceptive        # pure-proprioceptive v3 baseline
 uv run --locked go2-demo --policy perceptive --terrain rough
 uv run --locked go2-demo --terrain stairs               # climb, cross the platform and descend
@@ -35,7 +35,7 @@ uv run --locked go2-demo --list                         # available policies and
 
 With no arguments, the demo selects the newest GitHub Release carrying a `go2-demo.json` marker. If it cannot check GitHub, it uses the last resolved release or, on a machine without that record, the pinned `default` in [demo_presets.toml](src/go2_stride/demo_presets.toml). Offline use requires the selected checkpoint and robot assets to be cached. Run `uv run --locked go2-demo --policy perceptive --smoke-steps 20` online to prepare the current pinned checkpoint.
 
-`--policy perceptive` and the pinned fallback both select [0400](https://github.com/Mtrya/go2-stride/releases/tag/go2-570-local-rerun). Use `--policy perceptive-terrain-command` to replay the earlier 0100 policy, or `--checkpoint /path/to/policy.pt` for a local checkpoint. Save a live session with `--record runs/my-demo` and replay it offline with the following command.
+`--policy perceptive` and the pinned fallback both select [perceptive-clean-7200](https://github.com/Mtrya/go2-stride/releases/tag/go2-570-local-rerun). Use `--policy perceptive-rough-0400` for the earlier `0400` perceptive baseline, or `--checkpoint /path/to/policy.pt` for a local checkpoint. Save a live session with `--record runs/my-demo` and replay it offline with the following command.
 
 ```sh
 uv run --locked go2-demo --replay runs/my-demo --no-video

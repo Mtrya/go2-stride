@@ -1,11 +1,4 @@
-"""Keep the 9-level terrain curriculum continuable from a scaled flat policy.
-
-The reference settings below are copied verbatim from the published
-``scaled-flat-foot-slip-cpu`` release (``slip-05/config.json``; checkpoint
-``slip-05/policy-0030.pt``, SHA-256
-286b793956f50713623e5123162eb19713a6ff815bfc64f3b773ea24c42b42ed). They are
-also the settings of the #146 GPU anchor and its later CPU continuations.
-"""
+"""Verify terrain curriculum continuation compatibility and check_init_policy CLI."""
 
 from __future__ import annotations
 
@@ -23,14 +16,13 @@ from go2_stride.genesis.continuation import (
     continuation_report,
     read_settings,
 )
-from go2_stride.interface import ACTION_SIZE, OBSERVATION_SIZE, ControlConfig
+from go2_stride.interface import ControlConfig
 from go2_stride.perception import HEIGHT_PROBES_M
-from go2_stride.rl.policy import ActorCritic, PolicyConfig, load_policy, save_policy
+from go2_stride.rl.policy import ActorCritic, load_policy, save_policy
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIGS = REPO / "configs"
-SCALED_CONFIG = CONFIGS / "rough-terrain-scaled-curriculum.toml"
-LEGACY_CONFIG = CONFIGS / "rough-terrain-curriculum.toml"
+SCALED_CONFIG = CONFIGS / "perceptive-final-continuation.toml"
 CHECK_TOOL = REPO / "tools" / "check_init_policy.py"
 
 TERRAIN_PROBE_COUNT = len(HEIGHT_PROBES_M)
@@ -38,27 +30,20 @@ TERRAIN_PROBE_COUNT = len(HEIGHT_PROBES_M)
 
 @pytest.fixture
 def reference_checkpoint(tmp_path: Path) -> Path:
-    """Write a checkpoint with the published scaled flat-ground settings."""
-    control = ControlConfig(
-        action_scale_rad=0.5,
-        observation_scales={
-            "command": [2.0, 2.0, 0.25],
-            "ang_vel": 0.25,
-            "dof_pos": 1.0,
-            "dof_vel": 0.05,
-            "lin_vel": 2.0,
-        },
-    )
-    config = PolicyConfig(
-        actor_obs_size=OBSERVATION_SIZE,
-        critic_obs_size=OBSERVATION_SIZE + 3,
-        action_size=ACTION_SIZE,
-        hidden_sizes=(256, 128, 64),
-        initial_std=0.8,
-        normalize_observations=False,
+    """Write a flat checkpoint compatible with the canonical perceptive continuation config."""
+    model = build_model_settings(
+        read_settings(SCALED_CONFIG), terrain_probe_count=TERRAIN_PROBE_COUNT
     )
     path = tmp_path / "policy-0200.pt"
-    save_policy(path, ActorCritic(config), control)
+    save_policy(path, ActorCritic(model.flat_policy_config), model.control)
+    return path
+
+
+@pytest.fixture
+def legacy_config(tmp_path: Path) -> Path:
+    """Write a minimal unscaled terrain config that must reject a scaled checkpoint."""
+    path = tmp_path / "legacy-terrain.toml"
+    path.write_text("[terrain]\ncourse_split = 'rough-development'\n", encoding="utf-8")
     return path
 
 
@@ -68,21 +53,21 @@ def test_scaled_terrain_config_accepts_published_checkpoint(reference_checkpoint
     assert report["has_terrain"] is True
     assert report["compatible"] is True, report["mismatches"]
     assert report["mismatches"] == []
-    assert report["control"]["action_scale_rad"] == 0.5
+    assert report["control"]["action_scale_rad"] == 0.85
     assert report["control"]["observation_scales"]["command"] == (2.0, 2.0, 0.25)
-    assert report["policy"]["hidden_sizes"] == (256, 128, 64)
-    assert report["policy"]["initial_std"] == 0.8
+    assert report["policy"]["hidden_sizes"] == (512, 256, 128)
+    assert report["policy"]["initial_std"] == 0.5
 
 
-def test_legacy_terrain_config_is_rejected(reference_checkpoint):
-    """The pre-scaling configs cannot initialise from a #126-series checkpoint."""
-    report = continuation_report(LEGACY_CONFIG, reference_checkpoint)
+def test_legacy_terrain_config_is_rejected(reference_checkpoint, legacy_config):
+    """Unscaled configs cannot initialize from a scaled perceptive checkpoint."""
+    report = continuation_report(legacy_config, reference_checkpoint)
 
     assert report["compatible"] is False
     fields = {entry["field"] for entry in report["mismatches"]}
     assert "control.observation_scales" in fields
+    assert "control.action_scale_rad" in fields
     assert "policy.hidden_sizes" in fields
-    assert "policy.initial_std" in fields
 
 
 def test_wider_height_command_range_stays_compatible():
@@ -152,8 +137,8 @@ def test_actor_only_resume_accepts_a_critic_input_width_mismatch(tmp_path: Path)
     assert report["actor_only"] is True
     assert report["mismatches"] == []
 
-    wide_actor = replace(wide, actor_obs_size=wide.actor_obs_size + 1)
-    save_policy(checkpoint, ActorCritic(wide_actor), model.control)
+    narrow_actor = replace(wide, actor_obs_size=wide.actor_obs_size - 1)
+    save_policy(checkpoint, ActorCritic(narrow_actor), model.control)
     report = continuation_report(SCALED_CONFIG, checkpoint, actor_only=True)
     assert report["compatible"] is False
     assert "policy.actor_obs_size" in {entry["field"] for entry in report["mismatches"]}
@@ -170,12 +155,12 @@ def _run_tool(config: Path, checkpoint: Path, *flags: str) -> tuple[int, dict]:
     return result.returncode, json.loads(result.stdout)
 
 
-def test_check_init_policy_cli(reference_checkpoint):
+def test_check_init_policy_cli(reference_checkpoint, legacy_config):
     status, report = _run_tool(SCALED_CONFIG, reference_checkpoint)
     assert status == 0
     assert report["compatible"] is True
 
-    status, report = _run_tool(LEGACY_CONFIG, reference_checkpoint)
+    status, report = _run_tool(legacy_config, reference_checkpoint)
     assert status == 1
     assert report["compatible"] is False
 

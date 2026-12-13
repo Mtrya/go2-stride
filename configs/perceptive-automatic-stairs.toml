@@ -1,8 +1,8 @@
 [training]
 num_envs = 1024
-iterations = 800
+iterations = 3200
 rollout_steps = 24
-checkpoint_every = 100
+checkpoint_every = 400
 seed = 1
 
 [environment]
@@ -64,7 +64,7 @@ downhill_fraction = 0.25
 maneuver_fraction = 0.12
 maneuver_stop_s = 3.5
 maneuver_stairs = true
-stair_fixed_max_fraction = 0.50
+stair_fixed_max_fraction = 0.0
 obstacle_fixed_max_fraction = 0.50
 ramp_angles_deg = [2.0, 3.5, 5.0, 6.5, 8.0]
 stair_rises_m = [0.020, 0.045, 0.070, 0.095, 0.120]
@@ -103,7 +103,6 @@ forward_height_encoder_sizes = [8, 16, 24]
 [ppo]
 sagittal_augmentation = true
 minibatch_size = 4096
-learning_rate = 0.00006
-max_learning_rate = 0.00012
-actor_learning_rate_multiplier = 0.25
-freeze_actor_normalizer = true
+learning_rate = 0.00015
+max_learning_rate = 0.00030
+actor_learning_rate_multiplier = 0.75

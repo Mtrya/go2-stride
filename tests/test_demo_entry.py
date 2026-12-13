@@ -15,6 +15,11 @@ def test_manifest_selects_release_pointers():
     assert pinned.sha256 == "c53474fdd13bc56afd36e20f6b30fe5ecad297211f38c44cbb17c449890634e2"
     assert (pinned.terrain, pinned.split) == ("flat", "rough-development")
     assert presets["perceptive-terrain-command"].checkpoint.endswith("/policy-0100.pt")
+    assert presets["perceptive-clean-7200"].asset == "go2-final-7200.pt"
+    assert (
+        presets["perceptive-clean-7200"].sha256
+        == "3814059cc4d28db1cb342977b5c7e81bb73d2d7707c636567dbfa4941435ce48"
+    )
     assert presets["proprioceptive"] == presets["proprioceptive-v3"]
 
 
